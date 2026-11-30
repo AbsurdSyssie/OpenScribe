@@ -354,6 +354,9 @@ def test_legacy_pii_lookup_preserves_historical_match(db_session, make_user, mon
     assert checked == list(reversed(legacy_ids))
     assert entities[0].id is not None
     assert (entities[0].start_index, entities[0].end_index) == (0, len("John Smith"))
+    assert transcript_service.redacted_transcript_copy_text(
+        db_session, owner, transcript_id=transcript.id, expected_revision=0,
+    ) == "[PHI-1] reports asthma."
 
 
 def test_pii_digest_invalidates_after_unsnapshotted_draft_edit(db_session, make_user):
@@ -374,7 +377,5 @@ def test_pii_digest_invalidates_after_unsnapshotted_draft_edit(db_session, make_
         db_session, transcript=transcript, plaintext="John Smith reports a changed condition.",
     )
     db_session.commit()
-    entities = transcript_pii_entities_response(db_session, transcript)
-    assert entities[0].id is None
-    assert entities[0].start_index is None
-    assert entities[0].end_index is None
+    assert transcript.source_revision > 0
+    assert transcript_pii_entities_response(db_session, transcript) == []

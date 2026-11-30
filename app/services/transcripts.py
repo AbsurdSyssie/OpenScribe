@@ -49,7 +49,14 @@ from app.models import (
     transcript_expiry,
     utcnow,
 )
-from app.schemas.transcripts import EMIS_WORKING_NOTE_SECTION_KEYS, TranscriptCreate, TranscriptStart, WorkingNoteUpdate
+from app.schemas.transcripts import (
+    EMIS_WORKING_NOTE_SECTION_KEYS,
+    TranscriptCreate,
+    TranscriptDraftAck,
+    TranscriptDraftUpdate,
+    TranscriptStart,
+    WorkingNoteUpdate,
+)
 from app.services.audio import (
     WHOLE_FILE_MAX_DURATION_SECONDS,
     enforce_whole_file_duration_limit,
@@ -693,6 +700,43 @@ def start_transcript(
     is_example: bool = False,
     transcript_id: UUID | None = None,
 ) -> Transcript:
+    if payload.operation_id is not None:
+        # Keep lookup, eligibility and empty root allocation in the
+        # same owner-serialized transaction. Reconciliation can commit, so
+        # check meaningful content directly while holding the owner lock.
+        owner = db.scalar(
+            select(User).where(User.id == owner.id).with_for_update().execution_options(populate_existing=True)
+        ) or owner
+        existing = db.scalar(select(Transcript).where(
+            Transcript.owner_user_id == owner.id,
+            Transcript.draft_start_operation_id == payload.operation_id,
+        ))
+        if existing is not None:
+            if transcript_is_expired(existing):
+                raise AppError(404, "not_found", "Transcript not found")
+            return existing
+        latest = _latest_owner_transcript(db, owner)
+        if latest is not None and not _transcript_has_meaningful_content(db, latest):
+            raise AppError(409, "business_rule_violation", "Finish or delete the current empty session before creating a new one")
+        transcript = _create_transcript_row(
+            db,
+            owner=owner,
+            title=payload.title,
+            current_draft_text_encrypted=None,
+            structured_context_json=payload.structured_context_json,
+            ingestion_mode=payload.ingestion_mode,
+            commit=False,
+            is_example=is_example,
+            transcript_id=transcript_id,
+        )
+        transcript.draft_start_operation_id = payload.operation_id
+        if commit:
+            db.commit()
+            db.refresh(transcript)
+        else:
+            db.flush()
+        return transcript
+
     allowed, message = can_create_new_session(db, owner)
     if not allowed:
         raise AppError(409, "business_rule_violation", message or "Cannot create a new transcript session")
@@ -916,7 +960,7 @@ def _create_or_reuse_transcript_version_from_text(
 
 def _attempt_preview_redaction(db: Session, *, transcript_version: TranscriptVersion) -> None:
     try:
-        ensure_redaction_run_for_transcript_version(db, transcript_version=transcript_version)
+        ensure_redaction_run_for_transcript_version(db, transcript_version=transcript_version, serialize_flat_redaction=True)
     except AppError as exc:
         transcript_redaction_logger.warning(
             "preview_redaction_failed",
@@ -946,15 +990,17 @@ def _preview_redact_current_draft_if_ready(db: Session, *, transcript: Transcrip
             db, transcript=transcript, allow_empty=True, mark_transcript_ready=False,
         )
     else:
-        current_draft = (transcript_draft_text(db, transcript=transcript) or "").strip()
-        if not current_draft:
+        current_draft = transcript_draft_text(db, transcript=transcript) or ""
+        if not current_draft.strip():
             return
-        version = _create_or_reuse_transcript_version_from_text(
-            db,
-            transcript=transcript,
-            owner_user_id=transcript.owner_user_id,
-            plaintext=current_draft,
-        )
+        version = current_saved_transcript_version(db, transcript=transcript, draft_text=current_draft)
+        if version is None:
+            version = _create_transcript_version_from_text(
+                db,
+                transcript=transcript,
+                owner_user_id=transcript.owner_user_id,
+                plaintext=current_draft,
+            )
     db.add(transcript)
     db.commit()
     if not current_draft.strip():
@@ -971,6 +1017,27 @@ def transcript_draft_text(db: Session, *, transcript: Transcript) -> str | None:
         record_id=transcript.id,
         stored_value=transcript.current_draft_text_encrypted,
     )
+
+
+def current_saved_transcript_version(
+    db: Session, *, transcript: Transcript, draft_text: str | None,
+) -> TranscriptVersion | None:
+    """Return the latest immutable flat version if it represents this draft."""
+    if draft_text is None:
+        return None
+    version = db.scalar(
+        select(TranscriptVersion)
+        .where(TranscriptVersion.transcript_id == transcript.id)
+        .order_by(TranscriptVersion.version_no.desc())
+        .limit(1)
+    )
+    if (
+        version is not None
+        and version.structured_turns_encrypted is None
+        and transcript_version_text(db, transcript_version=version) == draft_text
+    ):
+        return version
+    return None
 
 
 def transcript_structured_context(db: Session, *, transcript: Transcript) -> dict | None:
@@ -1301,6 +1368,7 @@ def set_transcript_draft_text(db: Session, *, transcript: Transcript, plaintext:
         if plaintext is not None
         else None
     )
+    transcript.source_revision += 1
     if plaintext and plaintext.strip():
         mark_first_content_saved(db, transcript_id=transcript.id, owner_user_id=transcript.owner_user_id)
 
@@ -1630,20 +1698,31 @@ def get_active_owner_transcript(db: Session, owner: User, *, transcript_id: UUID
     return _get_owner_transcript_for_ingestion(db, owner, transcript_id=transcript_id)
 
 
-def redacted_transcript_copy_text(db: Session, owner: User, *, transcript_id: UUID) -> str:
+def redacted_transcript_copy_text(
+    db: Session, owner: User, *, transcript_id: UUID, expected_revision: int | None = None,
+) -> str:
     """Return the current saved transcript's redacted text for owner clipboard use.
 
     This deliberately reads an already persisted successful redaction boundary;
     copying never starts provider work or falls back to the unredacted draft.
     """
-    transcript = get_active_owner_transcript(db, owner, transcript_id=transcript_id)
+    if expected_revision is not None:
+        transcript = _lock_split_source_writer_transcript(db, owner, transcript_id=transcript_id)
+        assert_current_transcript_source_revision(transcript, expected_revision)
+        assert_no_unresolved_stream_session(db, transcript_id=transcript.id)
+    else:
+        transcript = get_active_owner_transcript(db, owner, transcript_id=transcript_id)
     if transcript.status is not TranscriptStatus.ready:
         raise AppError(409, "redacted_transcript_unavailable", "A current redacted transcript is not available yet")
     current_text = transcript_draft_text(db, transcript=transcript) or ""
     if not current_text.strip():
         raise AppError(409, "redacted_transcript_unavailable", "A non-empty redacted transcript is not available yet")
 
-    transcript_version = _latest_matching_transcript_version(db, transcript=transcript, plaintext=current_text)
+    transcript_version = (
+        current_saved_transcript_version(db, transcript=transcript, draft_text=current_text)
+        if transcript.source_revision > 0 and transcript.current_draft_turns_encrypted is None
+        else _latest_matching_transcript_version(db, transcript=transcript, plaintext=current_text)
+    )
     if transcript_version is None:
         raise AppError(409, "redacted_transcript_unavailable", "A current redacted transcript is not available yet")
 
@@ -2202,6 +2281,75 @@ def update_transcript(
     db.commit()
     db.refresh(transcript)
     return transcript
+
+
+def assert_current_transcript_source_revision(transcript: Transcript, expected_revision: int | None) -> None:
+    if expected_revision is not None and transcript.source_revision != expected_revision:
+        raise AppError(
+            409, "transcript_revision_conflict", "Transcript changed; reload before editing",
+            {"current_revision": transcript.source_revision},
+        )
+
+
+def save_transcript_draft(
+    db: Session, owner: User, *, transcript_id: UUID, payload: TranscriptDraftUpdate,
+) -> TranscriptDraftAck:
+    transcript = _lock_split_source_writer_transcript(db, owner, transcript_id=transcript_id)
+    ack_fields = dict(owner_user_id=owner.id, table="transcripts", field="draft_last_ack_encrypted", record_id=transcript.id)
+    if transcript.draft_last_operation_id == payload.operation_id:
+        saved_ack = decrypt_json_for_owner(db, stored_value=transcript.draft_last_ack_encrypted, **ack_fields)
+        if saved_ack["expected_revision"] != payload.expected_revision:
+            raise AppError(409, "transcript_operation_conflict", "Transcript operation was already used")
+        version_id = saved_ack["version_id"]
+        if version_id is not None:
+            version = db.scalar(select(TranscriptVersion).where(
+                TranscriptVersion.transcript_id == transcript.id,
+                TranscriptVersion.id == UUID(version_id),
+            ))
+            if version is None:
+                raise AppError(500, "draft_ack_unavailable", "Saved transcript acknowledgment is unavailable")
+            text = transcript_version_text(db, transcript_version=version)
+        else:
+            text = saved_ack["text"]
+        if text != payload.text:
+            raise AppError(409, "transcript_operation_conflict", "Transcript operation was already used")
+        return TranscriptDraftAck(revision=saved_ack["revision"], version_id=version_id, text=text)
+    assert_current_transcript_source_revision(transcript, payload.expected_revision)
+    assert_no_unresolved_stream_session(db, transcript_id=transcript.id)
+    if transcript.status is not TranscriptStatus.ready or _resolved_transcript_status(db, transcript=transcript) is not TranscriptStatus.ready:
+        raise AppError(409, "business_rule_violation", "Transcript editing is available after transcription finishes", {"code": "transcript_not_ready"})
+    if transcript.current_draft_turns_encrypted is not None:
+        raise AppError(
+            409, "business_rule_violation", "Structured speaker turns must be edited one turn at a time",
+            {"code": "structured_transcript_requires_turn_edits"},
+        )
+
+    draft_text = transcript_draft_text(db, transcript=transcript)
+    if payload.text == (draft_text or ""):
+        version = current_saved_transcript_version(db, transcript=transcript, draft_text=draft_text)
+    else:
+        set_transcript_draft_text(db, transcript=transcript, plaintext=payload.text)
+        version = _create_transcript_version_from_text(
+            db, transcript=transcript, owner_user_id=owner.id, plaintext=payload.text,
+        )
+    ack = TranscriptDraftAck(
+        revision=transcript.source_revision, text=payload.text, version_id=version.id if version else None,
+    )
+    ack_metadata = {
+        "expected_revision": payload.expected_revision,
+        "revision": ack.revision,
+        "version_id": str(version.id) if version else None,
+    }
+    if version is None:
+        # A versionless legacy draft can still acknowledge a no-op without
+        # minting a version. Keep its frozen text encrypted on the root.
+        ack_metadata["text"] = ack.text
+    transcript.draft_last_operation_id = payload.operation_id
+    transcript.draft_last_ack_encrypted = encrypt_json_for_owner(
+        db, plaintext=ack_metadata, **ack_fields,
+    )
+    db.commit()
+    return ack
 
 
 def commit_transcript_text(

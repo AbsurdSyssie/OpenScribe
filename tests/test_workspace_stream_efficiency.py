@@ -80,7 +80,7 @@ def test_workspace_sse_serializes_only_changed_payloads(monkeypatch):
 
 def test_workspace_detail_can_reuse_already_reconciled_transcript(monkeypatch):
     transcript = SimpleNamespace(
-        id="synthetic", multiple_problems=False,
+        id="synthetic", multiple_problems=False, source_revision=0,
         status=TranscriptStatus.ready, ingestion_mode=TranscriptIngestionMode.whole_file,
     )
     reconcile = Mock(return_value=transcript)
@@ -93,6 +93,7 @@ def test_workspace_detail_can_reuse_already_reconciled_transcript(monkeypatch):
     )
     monkeypatch.setattr(workspace, "transcript_draft_text_service", lambda *_a, **_k: "")
     monkeypatch.setattr(workspace, "current_turns_for_response", lambda *_a, **_k: (None, None))
+    monkeypatch.setattr(workspace, "current_saved_transcript_version", lambda *_a, **_k: None)
     monkeypatch.setattr(workspace, "transcript_structured_context_service", lambda *_a, **_k: None)
     monkeypatch.setattr(
         workspace, "TranscriptDetail",

@@ -1218,7 +1218,7 @@ def stub_redaction_pipeline(monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(
         "app.services.templates.ensure_redaction_run_for_transcript_version",
-        lambda db, *, transcript_version: fake_ensure_redaction_run_for_transcript_version(
+        lambda db, *, transcript_version, serialize_flat_redaction=False: fake_ensure_redaction_run_for_transcript_version(
             db,
             transcript_version=transcript_version,
         ),

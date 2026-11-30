@@ -295,15 +295,18 @@ class GenerateTemplateOutputRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     template_id: UUID
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
 
 class GenerateFollowupRequest(BaseModel):
     prompt_text: str = Field(min_length=1, max_length=4000)
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
 
 class GenerateQuickActionRequest(BaseModel):
     quick_action_id: UUID
     context_text: str | None = Field(default=None, max_length=4000)
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
     @field_validator("context_text")
     @classmethod

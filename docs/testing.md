@@ -301,6 +301,8 @@ Also run the affected Deepgram stream, ingestion/snapshot, Working-note autosave
 
 `tests/test_csrf_browser.py` is an optional Playwright-backed regression. It starts FastAPI on localhost, logs in through the real browser form, follows the compatibility `/transcribe` redirect into the canonical `/workspace` Scribe shell, creates a consultation, and verifies that the browser sends the current session-bound `X-CSRF-Token` to the transcript-start API without rotating it during ordinary same-session navigation.
 
+For plain-text transcript editing, run `tests/test_transcript_draft_save.py`, `tests/test_flat_transcript_preview.py`, and `tests/test_transcript_draft_frontend_js.py`. These cover owner and retention checks, atomic creation, retry and conflict protection, delayed PII preview, masking, redacted copy, and persistence after reload.
+
 The suite also expires a session in PostgreSQL and verifies that returning to the tab or starting a consultation sends the user to sign-in. Authorization and provider errors during a valid session leave the user on the workspace.
 
 Run it with:

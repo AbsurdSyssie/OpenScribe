@@ -391,7 +391,7 @@ def _current_server_transcript_binding(
     # This is the mandatory redaction boundary for every current transcript
     # source.  It may commit (and run optional clinical NLP), so callers must
     # re-acquire all mutable state before computing a persistable binding.
-    run = ensure_redaction_run_for_transcript_version(db, transcript_version=version)
+    run = ensure_redaction_run_for_transcript_version(db, transcript_version=version, serialize_flat_redaction=True)
     if requested_redaction_run_id is not None and requested_redaction_run_id != run.id:
         raise AppError(409, "consultation_split_source_stale", "Consultation sources changed before analysis")
     return version, run

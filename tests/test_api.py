@@ -12157,7 +12157,7 @@ def test_process_generated_document_redacts_transcript_and_reidentifies_output(
 
     monkeypatch.setattr(
         "app.services.templates.ensure_redaction_run_for_transcript_version",
-        lambda db, *, transcript_version: run,
+        lambda db, *, transcript_version, serialize_flat_redaction=False: run,
     )
 
     def fake_redact_transient_text(db, text: str, *, team_id, start_index: int):
@@ -12243,7 +12243,7 @@ def test_process_generated_document_applies_manual_pii_before_provider_call(
     db_session.refresh(run)
     monkeypatch.setattr(
         "app.services.templates.ensure_redaction_run_for_transcript_version",
-        lambda db, *, transcript_version: run,
+        lambda db, *, transcript_version, serialize_flat_redaction=False: run,
     )
     monkeypatch.setattr("app.services.templates.reidentify_text", redaction_reidentify_text)
     monkeypatch.setattr(
@@ -12320,7 +12320,7 @@ def test_process_generated_document_redacts_dictation_before_provider_call(
 
     monkeypatch.setattr(
         "app.services.templates.ensure_redaction_run_for_transcript_version",
-        lambda db, *, transcript_version: run,
+        lambda db, *, transcript_version, serialize_flat_redaction=False: run,
     )
 
     def fake_redact_transient_text(db, text: str, *, team_id, start_index: int):
@@ -12528,7 +12528,7 @@ def test_process_generated_document_redaction_boundary_for_static_and_structured
         redacted_text="[PHI-1] attended with low mood.",
         entities=[(1, "PERSON", "John Smith")],
     )
-    monkeypatch.setattr("app.services.templates.ensure_redaction_run_for_transcript_version", lambda db, *, transcript_version: run)
+    monkeypatch.setattr("app.services.templates.ensure_redaction_run_for_transcript_version", lambda db, *, transcript_version, serialize_flat_redaction=False: run)
 
     def fake_redact_transient_text(db, text: str, *, team_id, start_index: int):
         assert "GP" not in text
@@ -12806,7 +12806,7 @@ def test_process_generated_document_fails_on_invalid_placeholder_output(
     )
     monkeypatch.setattr(
         "app.services.templates.ensure_redaction_run_for_transcript_version",
-        lambda db, *, transcript_version: run,
+        lambda db, *, transcript_version, serialize_flat_redaction=False: run,
     )
     monkeypatch.setattr("app.services.templates.reidentify_text", redaction_reidentify_text)
     monkeypatch.setattr(

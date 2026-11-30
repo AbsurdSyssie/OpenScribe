@@ -4,6 +4,7 @@ import os
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool
@@ -184,13 +185,15 @@ def test_standalone_terms_revision_repairs_first_content_schema_without_losing_e
             WHERE user_id = :user_id
         """), {"user_id": ids["owner"]}).one()
         legacy = connection.execute(text("""
-            SELECT track_first_content_at, first_content_at, created_at
+            SELECT track_first_content_at, first_content_at, created_at, source_revision, draft_last_ack_encrypted
             FROM transcripts WHERE id = :id
         """), {"id": ids["transcript"]}).one()
         assert acceptance.version_no == 7
         assert acceptance.accepted_at.isoformat() == "2026-11-20T10:11:12+00:00"
         assert legacy.track_first_content_at is False
         assert legacy.first_content_at is None
+        assert legacy.source_revision == 0
+        assert legacy.draft_last_ack_encrypted is None
 
         new = connection.execute(text("""
             INSERT INTO transcripts (
@@ -216,7 +219,9 @@ def test_standalone_terms_revision_repairs_first_content_schema_without_losing_e
         assert "ix_transcripts_owner_sidebar_timestamp" in {
             index["name"] for index in inspect(connection).get_indexes("transcripts")
         }
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "05e6f7a8b9c0"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == (
+            ScriptDirectory.from_config(config).get_current_head()
+        )
 
     # On the canonical path, 03 already exists before 04. The reconciliation
     # must leave a real first-content timestamp untouched.

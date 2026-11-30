@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
@@ -24,6 +24,7 @@ from app.models import (
     Transcript,
     TranscriptStatus,
     TranscriptVersion,
+    User,
     utcnow,
 )
 from app.services.content_crypto import decrypt_text_for_owner, encrypt_text_for_owner
@@ -698,13 +699,15 @@ def _owner_detected_pii_entity_for_dismissal(
     transcript_id: uuid.UUID,
     entity_id: uuid.UUID,
 ) -> tuple[Transcript, RedactionRun, RedactionEntity]:
-    transcript = db.scalar(
-        select(Transcript)
-        .where(Transcript.id == transcript_id, Transcript.owner_user_id == owner_user_id, Transcript.retention_expires_at > utcnow())
-        .with_for_update()
+    from app.services.consultation_split_locks import lock_consultation_split_source_scope
+    from app.services.transcripts import transcript_is_expired
+
+    scope = lock_consultation_split_source_scope(
+        db, owner_user_id=owner_user_id, transcript_id=transcript_id,
     )
-    if transcript is None:
+    if scope is None or transcript_is_expired(scope.transcript):
         raise AppError(404, "not_found", "Transcript not found", {"resource": "transcript", "transcript_id": str(transcript_id)})
+    transcript = scope.transcript
     row = db.execute(
         select(RedactionRun, RedactionEntity)
         .join(RedactionEntity, RedactionEntity.redaction_run_id == RedactionRun.id)
@@ -742,10 +745,19 @@ def _owner_detected_pii_entity_for_dismissal(
         )
         or ""
     ).strip()
-    # Use the same freshness check for dismissals and workspace PII.
-    from app.services.transcripts import current_pii_transcript_version
+    if transcript.current_draft_turns_encrypted is None and transcript.source_revision > 0:
+        from app.services.transcripts import current_saved_transcript_version
 
-    current_version = current_pii_transcript_version(db, transcript=transcript, plaintext=current_draft_text)
+        current_version = current_saved_transcript_version(
+            db, transcript=transcript, draft_text=current_draft_text,
+        )
+    else:
+        # Keep digest/history lookup for structured revisions and legacy flat roots.
+        from app.services.transcripts import current_pii_transcript_version
+
+        current_version = current_pii_transcript_version(
+            db, transcript=transcript, plaintext=current_draft_text,
+        )
     current_version_id = current_version.id if current_version is not None else None
     latest_run_id = db.scalar(
         select(RedactionRun.id)
@@ -844,19 +856,136 @@ def restore_detected_pii_entity_service(
     return True
 
 
-def ensure_redaction_run_for_transcript_version(db: Session, *, transcript_version: TranscriptVersion) -> RedactionRun:
-    existing = db.scalar(
+def _current_flat_preview_version(
+    db: Session, *, transcript: Transcript, expected_revision: int, create_missing: bool = False,
+) -> TranscriptVersion | None:
+    from app.services.transcripts import (
+        _create_transcript_version_from_text,
+        _resolved_transcript_status,
+        assert_current_transcript_source_revision,
+        assert_no_unresolved_stream_session,
+        current_saved_transcript_version,
+        transcript_draft_text,
+        transcript_is_expired,
+    )
+
+    if transcript_is_expired(transcript):
+        raise AppError(404, "not_found", "Transcript not found")
+    assert_current_transcript_source_revision(transcript, expected_revision)
+    if transcript.current_draft_turns_encrypted is not None:
+        raise AppError(409, "structured_transcript_requires_turn_edits", "This transcript uses structured speaker turns")
+    assert_no_unresolved_stream_session(db, transcript_id=transcript.id)
+    if (
+        transcript.status is not TranscriptStatus.ready
+        or _resolved_transcript_status(db, transcript=transcript) is not TranscriptStatus.ready
+    ):
+        raise AppError(409, "transcript_not_ready", "The transcript is not ready for PII review")
+    draft_text = transcript_draft_text(db, transcript=transcript) or ""
+    if not draft_text.strip():
+        return None
+    version = current_saved_transcript_version(db, transcript=transcript, draft_text=draft_text)
+    if version is None and create_missing:
+        version = _create_transcript_version_from_text(
+            db, transcript=transcript, owner_user_id=transcript.owner_user_id, plaintext=draft_text,
+        )
+    if version is None:
+        raise AppError(409, "transcript_source_conflict", "The current transcript version is unavailable for PII review")
+    return version
+
+
+def preview_flat_transcript_redaction(
+    db: Session, *, actor: User, transcript_id: uuid.UUID, expected_revision: int,
+) -> Transcript:
+    from app.services.transcripts import _lock_split_source_writer_transcript
+
+    transcript = _lock_split_source_writer_transcript(db, actor, transcript_id=transcript_id)
+    version = _current_flat_preview_version(
+        db, transcript=transcript, expected_revision=expected_revision, create_missing=True,
+    )
+    if version is None:
+        return transcript
+
+    # Work on the immutable version after releasing the source-writer locks.
+    version_id = version.id
+    db.commit()
+    version = db.get(TranscriptVersion, version_id)
+    if version is None:
+        raise AppError(404, "not_found", "Transcript not found")
+    ensure_redaction_run_for_transcript_version(
+        db,
+        transcript_version=version,
+        serialize_flat_redaction=True,
+        preview_expected_revision=expected_revision,
+    )
+    transcript = _lock_split_source_writer_transcript(db, actor, transcript_id=transcript_id)
+    current_version = _current_flat_preview_version(db, transcript=transcript, expected_revision=expected_revision)
+    if current_version is None or current_version.id != version_id:
+        raise AppError(409, "transcript_source_conflict", "The transcript changed before PII review")
+    return transcript
+
+
+def _successful_redaction_for_version(db: Session, version_id: uuid.UUID) -> RedactionRun | None:
+    return db.scalar(
         select(RedactionRun)
         .where(
-            RedactionRun.transcript_version_id == transcript_version.id,
+            RedactionRun.transcript_version_id == version_id,
             RedactionRun.status == RedactionRunStatus.succeeded,
         )
         .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
         .limit(1)
     )
+
+
+def transcript_source_is_active(db: Session, transcript_id: uuid.UUID) -> bool:
+    return db.scalar(select(Transcript.id).where(
+        Transcript.id == transcript_id,
+        Transcript.retention_expires_at > utcnow(),
+    )) is not None
+
+
+def ensure_redaction_run_for_transcript_version(
+    db: Session,
+    *,
+    transcript_version: TranscriptVersion,
+    serialize_flat_redaction: bool = False,
+    preview_expected_revision: int | None = None,
+) -> RedactionRun:
+    existing = _successful_redaction_for_version(db, transcript_version.id)
+    serialize = (
+        existing is None
+        and serialize_flat_redaction
+        and transcript_version.structured_turns_encrypted is None
+        and db.get_bind().dialect.name == "postgresql"
+    )
+    if serialize:
+        # Callers opt in after committing source changes and releasing source locks.
+        key = int.from_bytes(transcript_version.id.bytes[:8], byteorder="big", signed=True)
+        db.execute(select(func.pg_advisory_xact_lock(key)))
+        existing = _successful_redaction_for_version(db, transcript_version.id)
+
+    if not transcript_source_is_active(db, transcript_version.transcript_id):
+        raise AppError(404, "not_found", "Transcript not found")
+
+    if preview_expected_revision is not None:
+        # The scan may have waited behind generation or another preview.
+        transcript = db.scalar(
+            select(Transcript)
+            .where(Transcript.id == transcript_version.transcript_id)
+            .execution_options(populate_existing=True)
+        )
+        if transcript is None:
+            raise AppError(404, "not_found", "Transcript not found")
+        current_version = _current_flat_preview_version(
+            db, transcript=transcript, expected_revision=preview_expected_revision,
+        )
+        if current_version is None or current_version.id != transcript_version.id:
+            raise AppError(409, "transcript_source_conflict", "The transcript changed before PII review")
+
     if existing is not None:
         from app.services.clinical_nlp import ensure_optional_clinical_entity_run_for_transcript_version
 
+        if serialize:
+            db.commit()
         clinical_run = ensure_optional_clinical_entity_run_for_transcript_version(
             db,
             transcript_version=transcript_version,
@@ -868,6 +997,7 @@ def ensure_redaction_run_for_transcript_version(db: Session, *, transcript_versi
 
     provider = active_team_deidentification_provider(db, team_id=transcript_version.transcript.team_id)
     run = RedactionRun(
+        id=uuid.uuid4(),
         transcript_id=transcript_version.transcript_id,
         transcript_version_id=transcript_version.id,
         owner_user_id=transcript_version.transcript.owner_user_id,
@@ -875,8 +1005,6 @@ def ensure_redaction_run_for_transcript_version(db: Session, *, transcript_versi
         status=RedactionRunStatus.succeeded,
         api_provider=provider.label,
     )
-    db.add(run)
-    db.flush()
     try:
         transcript_text = (
             decrypt_text_for_owner(
@@ -903,63 +1031,28 @@ def ensure_redaction_run_for_transcript_version(db: Session, *, transcript_versi
             run.api_model_or_version = None
             run.error_code = None
             run.failed_at = None
-            db.add(run)
-            db.commit()
-            db.refresh(run)
-            return run
-        result = redact_text_with_mapping(db, transcript_text, provider=provider)
-        run.redacted_text_encrypted = encrypt_text_for_owner(
-            db,
-            owner_user_id=transcript_version.transcript.owner_user_id,
-            table="redaction_runs",
-            field="redacted_text_encrypted",
-            record_id=run.id,
-            plaintext=result["redacted_text"],
-        )
-        run.mapping_hash = _mapping_hash(result["phi_index"])
-        run.entity_count = int(result["phi_count"])
-        run.api_provider = result["api_provider"]
-        run.api_model_or_version = result["api_model_or_version"]
-        run.error_code = None
-        run.failed_at = None
-        for item in result["phi_index"]:
-            entity_id = uuid.uuid4()
-            db.add(
-                RedactionEntity(
-                    id=entity_id,
-                    redaction_run_id=run.id,
-                    entity_order=int(item["index"]),
-                    entity_type=str(item["type"]),
-                    placeholder=str(item["placeholder"]),
-                    original_value_encrypted=encrypt_text_for_owner(
-                        db,
-                        owner_user_id=transcript_version.transcript.owner_user_id,
-                        table="redaction_entities",
-                        field="original_value_encrypted",
-                        record_id=entity_id,
-                        plaintext=str(item["value"]),
-                    ),
-                    normalized_value_hash=_normalized_value_hash(str(item["value"])),
-                    occurrence_count=1,
-                )
-            )
-        db.add(run)
-        db.commit()
-        db.refresh(run)
+        else:
+            result = redact_text_with_mapping(db, transcript_text, provider=provider)
+            _set_redaction_run_result(db, run=run, result=result)
     except AppError as exc:
         run.status = RedactionRunStatus.failed
         run.error_code = exc.code
         run.failed_at = utcnow()
-        db.add(run)
-        db.commit()
+        _persist_redaction_run(db, run=run, lock_source=serialize)
         raise
     except Exception as exc:  # pragma: no cover
         run.status = RedactionRunStatus.failed
         run.error_code = "redaction_failed"
         run.failed_at = utcnow()
-        db.add(run)
-        db.commit()
+        _persist_redaction_run(db, run=run, lock_source=serialize)
         raise AppError(502, "redaction_failed", "PHI redaction failed") from exc
+
+    # The insert takes foreign-key locks on the source and owner. Keep it
+    # after provider I/O so source writers can continue during the scan.
+    _persist_redaction_run(db, run=run, lock_source=serialize)
+    db.refresh(run)
+    if not transcript_text.strip():
+        return run
 
     from app.services.clinical_nlp import ensure_optional_clinical_entity_run_for_transcript_version
 
@@ -971,6 +1064,58 @@ def ensure_redaction_run_for_transcript_version(db: Session, *, transcript_versi
     )
     db.refresh(run)
     return run
+
+
+def _set_redaction_run_result(db: Session, *, run: RedactionRun, result: dict[str, Any]) -> None:
+    run.redacted_text_encrypted = encrypt_text_for_owner(
+        db,
+        owner_user_id=run.owner_user_id,
+        table="redaction_runs",
+        field="redacted_text_encrypted",
+        record_id=run.id,
+        plaintext=result["redacted_text"],
+    )
+    run.mapping_hash = _mapping_hash(result["phi_index"])
+    run.entity_count = int(result["phi_count"])
+    run.api_provider = result["api_provider"]
+    run.api_model_or_version = result["api_model_or_version"]
+    entities = []
+    for item in result["phi_index"]:
+        entity_id = uuid.uuid4()
+        entities.append(
+            RedactionEntity(
+                id=entity_id,
+                redaction_run_id=run.id,
+                entity_order=int(item["index"]),
+                entity_type=str(item["type"]),
+                placeholder=str(item["placeholder"]),
+                original_value_encrypted=encrypt_text_for_owner(
+                    db,
+                    owner_user_id=run.owner_user_id,
+                    table="redaction_entities",
+                    field="original_value_encrypted",
+                    record_id=entity_id,
+                    plaintext=str(item["value"]),
+                ),
+                normalized_value_hash=_normalized_value_hash(str(item["value"])),
+                occurrence_count=1,
+            )
+        )
+    run.entities.extend(entities)
+
+
+def _persist_redaction_run(db: Session, *, run: RedactionRun, lock_source: bool) -> None:
+    if lock_source:
+        from app.services.consultation_split_locks import lock_consultation_split_source_scope
+        from app.services.transcripts import transcript_is_expired
+
+        scope = lock_consultation_split_source_scope(
+            db, owner_user_id=run.owner_user_id, transcript_id=run.transcript_id,
+        )
+        if scope is None or transcript_is_expired(scope.transcript):
+            raise AppError(404, "not_found", "Transcript not found")
+    db.add(run)
+    db.commit()
 
 
 def next_placeholder_index(run: RedactionRun) -> int:

@@ -130,6 +130,7 @@ from app.services.redaction_primitives import (
 )
 from app.services.security_audit import record_security_event
 from app.services.transcripts import (
+    assert_current_transcript_source_revision,
     assert_no_unresolved_stream_session,
     get_active_owner_transcript,
     manual_pii_entity_value,
@@ -1776,7 +1777,9 @@ def _has_generation_wait_ingestion_jobs(db: Session, *, transcript_id: UUID, cre
     ) is not None
 
 
-def _ensure_generation_can_be_queued(db: Session, *, transcript: Transcript) -> tuple[Transcript, bool]:
+def _ensure_generation_can_be_queued(
+    db: Session, *, transcript: Transcript, expected_source_revision: int | None = None,
+) -> tuple[Transcript, bool]:
     # Generation snapshots the same mutable source state as split analysis.
     # Acquire its parent locks in the shared User -> Transcript -> Dictation
     # order before the later version snapshot, rather than taking Transcript
@@ -1792,6 +1795,7 @@ def _ensure_generation_can_be_queued(db: Session, *, transcript: Transcript) -> 
     if transcript_is_expired(locked_transcript):
         raise AppError(404, "not_found", "Transcript not found", {"resource": "transcript", "transcript_id": str(transcript.id)})
     transcript = locked_transcript
+    assert_current_transcript_source_revision(transcript, expected_source_revision)
     assert_no_unresolved_stream_session(db, transcript_id=transcript.id)
     if transcript.status is TranscriptStatus.recording:
         raise AppError(409, "conflict", "Stop recording before generating from this transcript")
@@ -5020,10 +5024,13 @@ def queue_document_generation_from_template(
     transcript_id: UUID,
     template_id: UUID,
     request: Request | None = None,
+    expected_source_revision: int | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
-    transcript, waiting_for_transcript = _ensure_generation_can_be_queued(db, transcript=transcript)
+    transcript, waiting_for_transcript = _ensure_generation_can_be_queued(
+        db, transcript=transcript, expected_source_revision=expected_source_revision,
+    )
 
     template = _resolve_available_template_for_user(db, actor, template_id=template_id)
     latest_version = _latest_template_version(db, template_id=template.id)
@@ -5093,10 +5100,13 @@ def queue_followup_generation(
     transcript_id: UUID,
     prompt_text: str,
     request: Request | None = None,
+    expected_source_revision: int | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
-    transcript, waiting_for_transcript = _ensure_generation_can_be_queued(db, transcript=transcript)
+    transcript, waiting_for_transcript = _ensure_generation_can_be_queued(
+        db, transcript=transcript, expected_source_revision=expected_source_revision,
+    )
 
     clean_prompt_text = prompt_text.strip()
     if not clean_prompt_text:
@@ -5157,10 +5167,13 @@ def queue_quick_action_generation(
     quick_action_id: UUID,
     context_text: str | None = None,
     request: Request | None = None,
+    expected_source_revision: int | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
-    transcript, waiting_for_transcript = _ensure_generation_can_be_queued(db, transcript=transcript)
+    transcript, waiting_for_transcript = _ensure_generation_can_be_queued(
+        db, transcript=transcript, expected_source_revision=expected_source_revision,
+    )
 
     quick_action = _resolve_available_quick_action_for_user(db, actor, quick_action_id=quick_action_id)
     latest_version = _latest_quick_action_version(db, quick_action_id=quick_action.id)
@@ -6887,7 +6900,9 @@ def _process_generated_document_impl(db: Session, *, document_id: UUID) -> Gener
         raise AppError(422, "business_rule_violation", "Transcript snapshot is missing for this generated document")
     if not document.model_used:
         raise AppError(422, "business_rule_violation", "No resolved LLM model is stored for this generated document")
-    redaction_run = ensure_redaction_run_for_transcript_version(db, transcript_version=transcript_version)
+    redaction_run = ensure_redaction_run_for_transcript_version(
+        db, transcript_version=transcript_version, serialize_flat_redaction=True,
+    )
     document.redaction_run_id = redaction_run.id
     dictation_text = _dictation_text_for_generated_document(
         db,

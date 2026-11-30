@@ -307,7 +307,7 @@ def test_generation_loading_replaces_plain_text_placeholders():
     assert "Transcribing your conversation" in workspace_template
     assert "--note-generation-orbit-duration: 1.45s" in transcribe_css
     assert 'data-transcript-empty' in workspace_template
-    assert "Start a recording to see your transcript" in workspace_template
+    assert "Start a recording or type here" in workspace_template
     assert ".note-generation-loading--idle .note-generation-loading__dot-wrap" in transcribe_css
     assert ".note-generation-loading--idle .note-generation-loading__dot {\ndisplay: none;" in transcribe_css
     assert "transcriptEmpty.hidden = isTranscribing || hasDraft" in app_js

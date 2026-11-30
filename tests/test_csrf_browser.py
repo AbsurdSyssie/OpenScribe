@@ -28,6 +28,7 @@ from app.models import (
     utcnow,
 )
 from app.schemas.transcripts import TranscriptStart
+from app.services.redaction import DeidentificationDetectionResult, Span
 from app.services.transcripts import start_transcript
 
 
@@ -750,3 +751,122 @@ def test_dynamic_cssom_mutations_work_under_strict_style_attribute_csp(live_serv
     finally:
         browser.close()
         playwright.stop()
+
+
+def test_browser_pastes_first_transcript_and_saves_edits_on_blur(
+    live_server, make_team, make_user, monkeypatch
+):
+    def detect_synthetic_name(_db, *, provider, text, **_kwargs):
+        name = "Sample Person"
+        start = text.index(name)
+        return DeidentificationDetectionResult(
+            spans=[Span(start, start + len(name), "PERSON", 0.99)],
+            api_provider=provider.label,
+        )
+
+    monkeypatch.setattr("app.services.redaction._detect_phi", detect_synthetic_name)
+    team = make_team(name="Typed Transcript Clinic")
+    make_user(
+        email="typed-transcript@example.com",
+        password="password-1",
+        team=team,
+        team_role=TeamRole.user,
+        mfa_required=False,
+        mfa_enabled=False,
+    )
+    with playwright_sync.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except playwright_sync.Error as exc:
+            pytest.skip(f"Playwright browser unavailable: {exc}")
+        try:
+            context = browser.new_context(
+                base_url=live_server, permissions=["clipboard-read", "clipboard-write"]
+            )
+            page = context.new_page()
+            page.goto("/login")
+            page.locator('form[action="/login"] input[name="email"]').fill("typed-transcript@example.com")
+            page.locator('form[action="/login"] input[name="password"]').fill("password-1")
+            page.get_by_role("button", name="Sign in").click()
+            page.wait_for_url("**/workspace")
+            transcript_tab = page.get_by_role("tab", name="Transcript")
+            transcript_tab.click()
+
+            field = page.get_by_role("textbox", name="Transcript", exact=True, include_hidden=True)
+            prompt = page.get_by_text("Start a recording or type here", exact=True)
+            expect(prompt).to_be_visible()
+            field.focus()
+            expect(prompt).to_be_hidden()
+            field.fill("  ")
+            transcript_tab.focus()
+            expect(prompt).to_be_visible()
+            assert "transcript_id=" not in page.url
+
+            original = "Synthetic consultation with Sample Person.\nDiscussed the knee."
+            page.evaluate("(text) => navigator.clipboard.writeText(text)", original)
+            field.focus()
+            page.keyboard.press("Control+a")
+            page.keyboard.press("Control+v")
+            expect(field).to_have_value(original)
+            with page.expect_response(lambda response: response.request.method == "PATCH" and response.url.endswith("/draft")) as initial_draft, page.expect_response(
+                lambda response: response.request.method == "POST"
+                and response.url.endswith("/api/v1/transcripts/start")
+            ) as first_save:
+                transcript_tab.focus()
+            assert first_save.value.status == 201
+            assert "current_draft_text_encrypted" not in first_save.value.request.post_data_json
+            assert initial_draft.value.ok
+            assert initial_draft.value.request.post_data_json["text"] == original
+            assert initial_draft.value.request.post_data_json["expected_revision"] == 0
+            page.wait_for_url("**/workspace?transcript_id=*")
+            expect(field).to_be_editable()
+            expect(field).to_have_value(original)
+            assert page.locator("[data-active-draft] + [data-turn-save-status]").count() == 1
+
+            with page.expect_response(
+                lambda response: response.request.method == "POST" and response.url.endswith("/redaction-preview"),
+                timeout=20_000,
+            ) as preview:
+                expect(page.locator("[data-pii-status]")).to_have_text("Redaction check complete.", timeout=20_000)
+            assert preview.value.ok
+            assert preview.value.request.post_data_json == {"expected_revision": 1}
+            entity_value = page.locator("[data-pii-table-wrap] .pii-value")
+            expect(entity_value).to_have_text("Sample Person")
+
+            page.get_by_role("button", name="Hide PII", exact=True).click()
+            expect(field).to_be_hidden()
+            assert field.input_value() == ""
+            assert "Sample Person" not in page.locator("[data-active-draft]").inner_html()
+            assert "Sample Person" not in page.locator("[data-pii-table-wrap]").inner_html()
+            page.get_by_role("button", name="Show PII", exact=True).click()
+            expect(field).to_have_value(original)
+
+            copy_button = page.get_by_role("button", name="Copy redacted transcript", exact=True)
+            with page.expect_response(
+                lambda response: "/copy-redacted?expected_revision=1" in response.url
+            ) as redacted_copy:
+                copy_button.click()
+            assert redacted_copy.value.ok
+            assert "Sample Person" not in redacted_copy.value.json()["text"]
+
+            revised = original + "\nPlan reviewed."
+            field.fill(revised)
+            expect(entity_value).to_have_count(0)
+            copy_button.dispatch_event("click")
+            expect(page.locator(".toast__message").filter(
+                has_text="Wait for the transcript to save and the redaction check to finish before copying.",
+            )).to_be_visible()
+            with page.expect_response(
+                lambda response: response.request.method == "PATCH" and response.url.endswith("/draft")
+            ) as second_save:
+                transcript_tab.focus()
+            assert second_save.value.ok
+            assert second_save.value.request.post_data_json["expected_revision"] == 1
+            expect(page.get_by_text("Transcript saved", exact=True)).to_be_visible()
+
+            page.reload()
+            transcript_tab.click()
+            expect(field).to_have_value(revised)
+            expect(prompt).to_be_hidden()
+        finally:
+            browser.close()

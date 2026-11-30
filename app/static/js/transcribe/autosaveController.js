@@ -5,6 +5,7 @@ export function createAutosaveController({
   onSaved = () => {},
   onFailure = () => {},
   delay = 700,
+  maxDelay = 0,
   timers = window,
 } = {}) {
   if (typeof save !== 'function' || typeof isDirty !== 'function') {
@@ -12,12 +13,26 @@ export function createAutosaveController({
   }
   let editVersion = 0;
   let timer = null;
+  let deadline = null;
   let inFlight = null;
   let queued = false;
   let disposed = false;
 
+  const clearTimers = () => {
+    if (timer !== null) timers.clearTimeout(timer);
+    if (deadline !== null) timers.clearTimeout(deadline);
+    timer = null;
+    deadline = null;
+  };
+
   const schedule = ({ immediate = false } = {}) => {
-    if (disposed || !isDirty()) return;
+    if (disposed || !isDirty()) {
+      clearTimers();
+      return;
+    }
+    if (maxDelay > 0 && deadline === null) {
+      deadline = timers.setTimeout(() => void persist(), maxDelay);
+    }
     if (timer !== null) timers.clearTimeout(timer);
     timer = timers.setTimeout(() => {
       timer = null;
@@ -32,6 +47,7 @@ export function createAutosaveController({
   };
 
   const persist = async ({ keepalive = false, ...context } = {}) => {
+    clearTimers();
     if (disposed || !isDirty()) return null;
     if (inFlight) {
       queued = true;
@@ -61,10 +77,7 @@ export function createAutosaveController({
   const flush = async ({ keepalive = false, ...context } = {}) => {
     let result = null;
     while (!disposed) {
-      if (timer !== null) {
-        timers.clearTimeout(timer);
-        timer = null;
-      }
+      clearTimers();
       if (inFlight) {
         queued = true;
         result = await inFlight;
@@ -81,8 +94,7 @@ export function createAutosaveController({
   const dispose = () => {
     disposed = true;
     queued = false;
-    if (timer !== null) timers.clearTimeout(timer);
-    timer = null;
+    clearTimers();
   };
 
   return {

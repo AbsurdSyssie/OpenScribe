@@ -372,6 +372,7 @@ Full-user owner-scoped routes include:
 - `PATCH /api/v1/transcripts/{transcript_id}`
 - `DELETE /api/v1/transcripts/{transcript_id}`
 - `POST /api/v1/transcripts/{transcript_id}/commit`
+- `PATCH /api/v1/transcripts/{transcript_id}/draft`
 - `POST /api/v1/transcripts/{transcript_id}/audio-chunks`
 - `POST /api/v1/transcripts/{transcript_id}/finalize-live-capture`
 - `POST /api/v1/transcripts/{transcript_id}/deepgram-stream/{session_id}/retry`
@@ -387,6 +388,12 @@ Full-user owner-scoped routes include:
 - `POST /api/v1/transcribe/example-consultation`
 - `GET /api/v1/transcribe/workspace/stream`
 - `POST /api/v1/transcribe/stt-health/recheck`
+
+Transcript details expose `source_revision` and the saved `source_version_id` when one is available. To start a plain-text draft, send an `operation_id` UUID to `POST /api/v1/transcripts/start` to allocate an empty consultation. Retrying that allocation for the same owner returns the same consultation. Send text separately with `PATCH /api/v1/transcripts/{transcript_id}/draft`, which accepts `text`, `expected_revision`, and an `operation_id` UUID. It returns the acknowledged `revision`, `version_id`, and exact `text`. An empty string clears the current draft. A retry of the last accepted save with the same inputs returns its original acknowledgement. A stale revision or reused operation ID with different inputs returns `409`. Editing requires a completed, active, owner-owned plain-text transcript and is blocked during unresolved capture.
+
+`POST /api/v1/transcripts/{transcript_id}/redaction-preview` accepts the source `expected_revision` and returns the checked `source_revision`. It previews the saved plain-text version without requiring the client to resend the text. A stale revision returns `409`. Draft and preview requests use the normal CSRF/origin protections and return no-store responses.
+
+Template generation, follow-ups, Quick Actions, split intents, and problem-plan suggestions and note batches accept an optional `expected_source_revision`. When supplied, a mismatch returns `409` before the request binds the transcript source.
 
 The workspace snapshot and event stream accept `compact_documents=true`. Compact responses include summaries for historical generated documents and full content for one note and one follow-up. Clients can select them with `selected_note_document_id` and `selected_followup_document_id`. Selection is scoped to the active consultation and document kind, with a default chosen from the available documents if a selection is absent or unavailable. In compact responses, `content_hydrated: false` marks a summary. Requests without compact mode continue to return full document content.
 
@@ -406,6 +413,7 @@ Owner working-note/dictation/context routes:
 
 Owner PII/redaction routes:
 
+- `POST /api/v1/transcripts/{transcript_id}/redaction-preview`
 - `POST /api/v1/transcripts/{transcript_id}/manual-pii`
 - `DELETE /api/v1/transcripts/{transcript_id}/manual-pii/{entity_id}`
 - `POST /api/v1/transcripts/{transcript_id}/pii-entities/reveal`

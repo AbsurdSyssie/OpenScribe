@@ -17,6 +17,7 @@ export function attachTelehealthControls({
   getIngestionMode,
   isOtherRecordingActive,
   canUseRecording = () => true,
+  beforeStartRecording = async () => true,
   getPreferences,
   persistPreferences,
   csrfFetch,
@@ -811,8 +812,9 @@ export function attachTelehealthControls({
     await refreshWorkspace?.();
   };
 
+  let startGuardInFlight = false;
   const startRecording = async () => {
-    if (submissionInFlight || discardInFlight) return;
+    if (submissionInFlight || discardInFlight || startGuardInFlight) return;
     if (client?.state === 'transcribing') {
       notice('The consultation is still being transcribed.', 'info');
       return;
@@ -832,6 +834,16 @@ export function attachTelehealthControls({
     }
     const selectedSource = preparedSource;
     const startTranscriptId = getTranscriptId();
+    startGuardInFlight = true;
+    try {
+      if (!(await beforeStartRecording())) {
+        notice('Save the transcript edits before starting Telehealth.', 'error');
+        return;
+      }
+    } finally {
+      startGuardInFlight = false;
+    }
+    if (getTranscriptId() !== startTranscriptId || preparedSource !== selectedSource || !preparedSource?.isLive?.()) return;
     preparedSource = null; // Ownership passes to the recording client below.
     let startingClient = null;
     try {

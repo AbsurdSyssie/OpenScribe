@@ -58,6 +58,7 @@ class ConsultationSplitIntentStartRequest(BaseModel):
     selected_template_id: UUID
     manual_review_requested: StrictBool = False
     retry_failed_analysis: StrictBool = False
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
 
 class ConsultationSplitIntentStartResponse(BaseModel):
@@ -250,12 +251,14 @@ class ConsultationProblemSuggestionRequest(BaseModel):
     expected_revision: int = Field(ge=0)
     selected_template_id: UUID
     retry_failed_analysis: StrictBool = False
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
 
 class ConsultationProblemPlanCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     client_idempotency_key: UUID
     expected_revision: int = Field(ge=0)
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
 
 class ConsultationProblemPlanCreateResponse(BaseModel):

@@ -240,7 +240,7 @@ export function createWorkspaceFetchCoordinator({
         if (
           switchIntent !== latestSwitchIntent
           || (targetTranscriptId && workspace?.active_transcript?.id !== targetTranscriptId)
-          || (targetTranscriptId !== getActiveTranscriptId?.() && !canSwitchTranscript?.())
+          || (targetTranscriptId !== getActiveTranscriptId?.() && !canSwitchTranscript?.(targetTranscriptId))
         ) return null;
       } else if (!matchesActiveTranscript(workspace, activeTranscriptAtRequest)) {
         return null;
@@ -475,6 +475,7 @@ export function createSplitGenerateController({
   getCapabilityAvailable = getCapabilityEnabled,
   getTranscriptId = () => null,
   getTemplateId = () => null,
+  getExpectedSourceRevision = () => undefined,
   saveSources = async () => {},
   refreshWorkspace = async () => null,
   reviewController = null,
@@ -854,6 +855,7 @@ export function createSplitGenerateController({
         body: JSON.stringify({
           client_idempotency_key: candidate.key,
           selected_template_id: candidate.templateId,
+          expected_source_revision: getExpectedSourceRevision(),
           ...(candidate.manualReviewRequested ? { manual_review_requested: true } : {}),
           ...(candidate.retryFailedAnalysis ? { retry_failed_analysis: true } : {}),
         }),

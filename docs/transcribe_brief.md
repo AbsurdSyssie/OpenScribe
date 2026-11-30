@@ -67,7 +67,7 @@ Eligible Deepgram selections use server-relayed streaming for live capture. On f
 
 ## Transcript
 
-The transcript panel contains the owner-authorized current draft and status. Transcript text is populated by ingestion work and encrypted at rest. It is not directly edited through the current Scribe transcript panel.
+The transcript panel contains the owner-authorized current draft and status. Transcript text may come from ingestion or direct plain-text entry and editing; it is encrypted at rest. Working note remains a separate source.
 
 Polling/SSE refresh reconciles status and content. Responses are `no-store`.
 

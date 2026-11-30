@@ -95,6 +95,7 @@ from ..services.structured_transcripts import current_turns_for_response
 from ..services.transcripts import (
     can_create_new_session as can_create_new_session_service,
     can_switch_transcript_ingestion_mode as can_switch_transcript_ingestion_mode_service,
+    current_saved_transcript_version,
     get_active_owner_transcript as get_active_owner_transcript_service,
     latest_ingestion_job_for_transcript as latest_ingestion_job_for_transcript_service,
     ingestion_retry_source_expired as ingestion_retry_source_expired_service,
@@ -798,6 +799,34 @@ def _structured_current_version(db: Session, transcript: Transcript) -> Transcri
     return current_pii_transcript_version_service(db, transcript=transcript)
 
 
+def _flat_current_version(db: Session, transcript: Transcript) -> TranscriptVersion | None:
+    from ..services.transcripts import current_saved_transcript_version
+
+    if transcript.status is not TranscriptStatus.ready:
+        return None
+    draft_text = transcript_draft_text_service(db, transcript=transcript) or ""
+    if not draft_text.strip():
+        return None
+    if transcript.source_revision == 0:
+        # Preserve digest/history lookup for roots that predate fenced editing.
+        return current_pii_transcript_version_service(db, transcript=transcript, plaintext=draft_text)
+    return current_saved_transcript_version(db, transcript=transcript, draft_text=draft_text)
+
+
+def _latest_clinical_run(
+    db: Session, transcript: Transcript, *, flat_version_id: UUID | None,
+) -> ClinicalEntityRun | None:
+    query = select(ClinicalEntityRun).where(
+        ClinicalEntityRun.transcript_id == transcript.id,
+        ClinicalEntityRun.owner_user_id == transcript.owner_user_id,
+    )
+    if transcript.current_draft_turns_encrypted is None:
+        if flat_version_id is None:
+            return None
+        query = query.where(ClinicalEntityRun.transcript_version_id == flat_version_id)
+    return db.scalar(query.order_by(ClinicalEntityRun.created_at.desc(), ClinicalEntityRun.id.desc()).limit(1))
+
+
 def transcript_pii_entities_response(
     db: Session,
     transcript: Transcript | None,
@@ -812,33 +841,28 @@ def transcript_pii_entities_response(
         current_text = transcript_draft_text_service(db, transcript=transcript) or ""
     current_version = (
         current_pii_transcript_version_service(db, transcript=transcript, plaintext=current_text)
-        if structured or (transcript.status is TranscriptStatus.ready and current_text.strip())
-        else None
+        if structured
+        else (_flat_current_version(db, transcript) if transcript.status is TranscriptStatus.ready and current_text.strip() else None)
     )
+    version_id = current_version.id if current_version is not None else None
     query = select(RedactionRun).where(
         RedactionRun.transcript_id == transcript.id,
         RedactionRun.owner_user_id == transcript.owner_user_id,
     )
-    if structured:
-        query = query.where(RedactionRun.transcript_version_id == (current_version.id if current_version else None))
     redaction_run = db.scalar(
-        query
+        query.where(RedactionRun.transcript_version_id == version_id)
         .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
         .limit(1)
-    )
+    ) if version_id is not None else None
     actionable_run_id = None
-    if transcript.status is TranscriptStatus.ready and current_text.strip() and current_version is not None:
-        actionable_run_id = db.scalar(
-            select(RedactionRun.id)
-            .where(
-                RedactionRun.transcript_id == transcript.id,
-                RedactionRun.transcript_version_id == current_version.id,
-                RedactionRun.owner_user_id == transcript.owner_user_id,
-                RedactionRun.status == RedactionRunStatus.succeeded,
-            )
-            .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
-            .limit(1)
-        )
+    if (
+        transcript.status is TranscriptStatus.ready
+        and current_text.strip()
+        and current_version is not None
+        and redaction_run is not None
+        and redaction_run.status is RedactionRunStatus.succeeded
+    ):
+        actionable_run_id = redaction_run.id
     if redaction_run is None or redaction_run.status is not RedactionRunStatus.succeeded:
         detected_entities = []
     else:
@@ -873,15 +897,7 @@ def transcript_pii_entities_response(
             .order_by(TranscriptManualPiiEntity.created_at.asc(), TranscriptManualPiiEntity.id.asc())
         )
     )
-    clinical_run = db.scalar(
-        select(ClinicalEntityRun)
-        .where(
-            ClinicalEntityRun.transcript_id == transcript.id,
-            ClinicalEntityRun.owner_user_id == transcript.owner_user_id,
-        )
-        .order_by(ClinicalEntityRun.created_at.desc(), ClinicalEntityRun.id.desc())
-        .limit(1)
-    )
+    clinical_run = _latest_clinical_run(db, transcript, flat_version_id=version_id)
     clinical_entities = []
     if clinical_run is not None and clinical_run.status is RedactionRunStatus.succeeded:
         for entity in sorted(clinical_run.entities, key=lambda item: item.entity_order):
@@ -911,11 +927,11 @@ def transcript_redaction_status_response(db: Session, transcript: Transcript | N
         RedactionRun.owner_user_id == transcript.owner_user_id,
     )
     structured = transcript.current_draft_turns_encrypted is not None
-    if structured:
-        version = _structured_current_version(db, transcript)
-        query = query.where(RedactionRun.transcript_version_id == (version.id if version else None))
+    version = _structured_current_version(db, transcript) if structured else _flat_current_version(db, transcript)
+    if version is None:
+        return {"status": "not_run", "entity_count": 0, "error_code": None}
     latest_run = db.scalar(
-        query
+        query.where(RedactionRun.transcript_version_id == version.id)
         .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
         .limit(1)
     )
@@ -925,22 +941,15 @@ def transcript_redaction_status_response(db: Session, transcript: Transcript | N
         "status": latest_run.status.value,
         "entity_count": latest_run.entity_count,
         "error_code": latest_run.error_code,
-        **({"transcript_version_id": str(latest_run.transcript_version_id)} if structured else {}),
+        "transcript_version_id": str(latest_run.transcript_version_id),
     }
 
 
 def transcript_clinical_nlp_status_response(db: Session, transcript: Transcript | None) -> dict[str, object]:
     if transcript is None:
         return {"status": "unavailable", "entity_count": 0, "error_code": None}
-    latest_run = db.scalar(
-        select(ClinicalEntityRun)
-        .where(
-            ClinicalEntityRun.transcript_id == transcript.id,
-            ClinicalEntityRun.owner_user_id == transcript.owner_user_id,
-        )
-        .order_by(ClinicalEntityRun.created_at.desc(), ClinicalEntityRun.id.desc())
-        .limit(1)
-    )
+    version = _flat_current_version(db, transcript) if transcript.current_draft_turns_encrypted is None else None
+    latest_run = _latest_clinical_run(db, transcript, flat_version_id=version.id if version else None)
     if latest_run is None:
         return {"status": "not_run", "entity_count": 0, "error_code": None}
     return {
@@ -1343,6 +1352,12 @@ def transcript_detail_response(
     payload["multiple_problems"] = transcript.multiple_problems
     payload["current_draft_text"] = transcript_draft_text_service(db, transcript=transcript)
     revision_id, turns = current_turns_for_response(db, transcript=transcript)
+    payload["source_revision"] = transcript.source_revision
+    if turns is None:
+        version = current_saved_transcript_version(db, transcript=transcript, draft_text=payload["current_draft_text"])
+        payload["source_version_id"] = version.id if version is not None else None
+    else:
+        payload["source_version_id"] = revision_id
     payload["structured_revision_id"] = revision_id
     payload["structured_turns"] = turns
     payload["structured_editable"] = bool(turns is not None and transcript.status is TranscriptStatus.ready)

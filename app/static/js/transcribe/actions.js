@@ -5,8 +5,11 @@ export function attachTranscribeActions({
   dom,
   routeBase,
   getTranscriptId,
+  getExpectedSourceRevision = () => undefined,
   onTranscriptSelectionIntent,
   getTranscriptText,
+  getRedactedCopySource,
+  flushTranscriptDraft,
   getActiveIngestionMode,
   getIsLiveCaptureUiActive,
   getIsRecordingSwitchBlocked,
@@ -492,14 +495,24 @@ export function attachTranscribeActions({
         return;
       }
       const requestedTranscriptId = transcriptId;
+      const source = getRedactedCopySource?.();
+      if (source && !source.available) {
+        showFlash('Wait for the transcript to save and the redaction check to finish before copying.', 'warning');
+        return;
+      }
+      const revisionQuery = source?.revision != null ? `?expected_revision=${source.revision}` : '';
       try {
-        const response = await csrfFetch(`/api/v1/transcripts/${requestedTranscriptId}/copy-redacted`, {
+        const response = await csrfFetch(`/api/v1/transcripts/${requestedTranscriptId}/copy-redacted${revisionQuery}`, {
           method: 'POST',
           credentials: 'include',
         });
         if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not copy the redacted transcript.'));
         const payload = await response.json();
-        if (getTranscriptId?.() !== requestedTranscriptId) return;
+        const currentSource = getRedactedCopySource?.();
+        if (getTranscriptId?.() !== requestedTranscriptId || (source
+          && (!currentSource?.available || currentSource.revision !== source.revision
+            || currentSource.structuredRevision !== source.structuredRevision
+            || currentSource.selection !== source.selection))) return;
         if (!payload || typeof payload.text !== 'string' || !payload.text.trim()) {
           throw new Error('A non-empty redacted transcript is not available yet.');
         }
@@ -640,6 +653,7 @@ export function attachTranscribeActions({
         showFlash('Stop recording before switching consultations.', 'warning');
         return;
       }
+      if (flushTranscriptDraft && !(await flushTranscriptDraft())) return;
       window.location.assign(link.href);
       return;
     }
@@ -676,6 +690,7 @@ export function attachTranscribeActions({
           showFlash('Stop recording before switching consultations.', 'warning');
           return;
         }
+        if (flushTranscriptDraft && !(await flushTranscriptDraft())) return;
         window.location.assign(`${routeBase}?transcript_id=${transcript.id}`);
       } catch (error) {
         showFlash(error instanceof Error ? error.message : 'Could not create a new consultation.', 'error');
@@ -815,6 +830,13 @@ export function attachTranscribeActions({
         }
         dom.uploadForm.dataset.uploadInFlight = 'true';
         try {
+        if (flushTranscriptDraft && !(await flushTranscriptDraft())) {
+          if (dom.pendingAudioRetryButton) dom.pendingAudioRetryButton.disabled = false;
+          showFlash('Save the transcript edits before uploading a recording.', 'error');
+          await fetchWorkspace(transcriptId, { guardTranscriptId: transcriptId });
+          return false;
+        }
+        if (transcriptId !== getTranscriptId()) return false;
         if (dom.pendingAudioRetryButton) dom.pendingAudioRetryButton.disabled = true;
         setVisibleStatus('uploading');
         setSessionProgress('Uploading your recording...');
@@ -892,6 +914,8 @@ export function attachTranscribeActions({
       event.preventDefault();
       const transcriptId = getTranscriptId();
       if (!transcriptId) return;
+      if (flushTranscriptDraft && !(await flushTranscriptDraft())) return;
+      if (transcriptId !== getTranscriptId()) return;
       const retryJobId = dom.retryIngestionJobIdInput?.value || '';
       if (dom.retryIngestionTrigger) dom.retryIngestionTrigger.disabled = true;
       setVisibleStatus('uploading');
@@ -952,13 +976,14 @@ export function attachTranscribeActions({
       if (!transcriptId || !promptText || followupSubmitting) return;
       setFollowupSubmitting(true);
       try {
-        await saveWorkingNoteBeforeGeneration?.();
-        await saveDictationBeforeGeneration?.();
+        await saveWorkingNoteBeforeGeneration?.(transcriptId);
+        await saveDictationBeforeGeneration?.(transcriptId);
+        if (getTranscriptId() !== transcriptId) return;
         const response = await csrfFetch(`/api/v1/transcripts/${transcriptId}/generate-followup`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt_text: promptText }),
+          body: JSON.stringify({ prompt_text: promptText, expected_source_revision: getExpectedSourceRevision() }),
         });
         if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not create the follow-up.'));
         await finishQueuedFollowup(await response.json());
@@ -1118,13 +1143,18 @@ export function attachTranscribeActions({
       if (followupSubmitting) return;
       setFollowupSubmitting(true);
       try {
-        await saveWorkingNoteBeforeGeneration?.();
-        await saveDictationBeforeGeneration?.();
+        await saveWorkingNoteBeforeGeneration?.(transcriptId);
+        await saveDictationBeforeGeneration?.(transcriptId);
+        if (getTranscriptId() !== transcriptId) return;
         const response = await csrfFetch(`/api/v1/transcripts/${transcriptId}/run-quick-action`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ quick_action_id: quickActionId, context_text: quickActionContextText || null }),
+          body: JSON.stringify({
+            quick_action_id: quickActionId,
+            context_text: quickActionContextText || null,
+            expected_source_revision: getExpectedSourceRevision(),
+          }),
         });
         if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not create the follow-up.'));
         await finishQueuedFollowup(await response.json());

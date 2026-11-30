@@ -298,7 +298,7 @@ def test_generation_loading_replaces_plain_text_placeholders():
     assert "Your follow-up is waiting to be written." not in app_js
     assert "Your follow-up is being written." not in app_js
     assert "generationLoadingHtml" in documents_js
-    assert "structured.js?v=20260918-retired-note-workspace" in app_js
+    assert "structured.js?v=20261129-freeform-editor-surface" in app_js
     assert "documents.js?v=20261123-selection-race-fence" in app_js
     assert re.search(r"/static/js/transcribe/app\.js\?v=[^\"\s]+", shell_extras)
     assert ".note-generation-loading" in transcribe_css

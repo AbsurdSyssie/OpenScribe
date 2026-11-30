@@ -2360,6 +2360,66 @@ flex: 1 1 0;
 }
 }
 
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel {
+display: flex;
+flex: 1 0 auto;
+flex-direction: column;
+}
+
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel[hidden] {
+display: none;
+}
+
+.structured-workspace__body.generated-freeform-note-active {
+display: flex;
+flex-direction: column;
+}
+
+.structured-workspace__body.generated-freeform-note-active .assistant-subsection[data-note-selector-wrap] {
+display: flex;
+flex: 1 0 auto;
+flex-direction: column;
+}
+
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel .freeform-note-list {
+flex: 1 0 auto;
+cursor: text;
+}
+
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel .statement-row:not(.statement-row--drag-chosen, .statement-row--drag-ghost) {
+background: transparent;
+box-shadow: none;
+opacity: 1;
+}
+
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel .statement-row {
+border-bottom: 0;
+transition: none;
+}
+
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel .statement-row:not(.is-blank-line, :hover, :focus-within) .statement-drag-handle {
+opacity: 0.55;
+}
+
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel .statement-row.is-blank-line .statement-checkbox {
+visibility: hidden;
+}
+
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel .statement-row:is(.is-unchecked, .unchecked) .statement-editor {
+color: var(--muted);
+}
+
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel :is(.statement-drag-handle, .statement-checkbox input):focus-visible {
+outline: 2px solid var(--accent);
+outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+.structured-workspace__body.generated-freeform-note-active .freeform-note-panel :is(.statement-drag-handle, .statement-checkbox input, .statement-editor):focus-visible {
+outline: 2px solid Highlight;
+}
+}
+
 .freeform-note-panel {
 margin-top: 0.8rem;
 overflow: hidden;

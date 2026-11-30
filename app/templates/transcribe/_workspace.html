@@ -433,7 +433,7 @@ data-settings-url="/workspace/library/templates?scope={% if template.scope.value
 </div>
 </div>
 <button type="button" class="mobile-sheet-scrim" data-mobile-note-versions-close aria-label="Close note versions" tabindex="-1" hidden></button>
-<div class="structured-workspace__body">
+<div class="structured-workspace__body{% if latest_generated_document and latest_generated_document.status.value == 'ready' and latest_generated_document.document_mode.value == 'freeform' %} generated-freeform-note-active{% endif %}">
 <div class="assistant-subsection space-y-2" data-note-selector-wrap data-tour-target="working-note-source"{% if not active_transcript %} hidden{% endif %}>
 <div id="mobile-note-selector-sheet" data-mobile-note-selector-sheet>
 <div class="mobile-sheet-heading"><span>Note versions</span><button type="button" data-mobile-note-versions-close aria-label="Close note versions"><i data-lucide="x" aria-hidden="true"></i></button></div>
@@ -492,6 +492,7 @@ class="assistant-flat-output{% if not latest_generated_document %} assistant-fla
 data-latest-generated-output
 data-latest-generated-status="{{ latest_generated_document.status.value if latest_generated_document else '' }}"
 data-latest-generated-id="{{ latest_generated_document.id if latest_generated_document else '' }}"
+data-latest-generated-kind="{{ 'generated_note' if latest_generated_document else '' }}"
 data-latest-generated-mode="{{ latest_generated_document.document_mode.value if latest_generated_document else '' }}"
 data-latest-generated-updated-at="{{ latest_generated_document.updated_at.isoformat() if latest_generated_document else '' }}"
 {% if latest_generated_document and latest_generated_document.status.value == "ready" and (latest_generated_document.document_mode.value == "structured" and latest_generated_document.sections or latest_generated_document.document_mode.value == "freeform" and latest_generated_document.edited_output_text) %}hidden{% endif %}>

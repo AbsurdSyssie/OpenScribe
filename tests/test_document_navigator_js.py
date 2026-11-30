@@ -865,7 +865,7 @@ def test_note_regeneration_controls_and_scroll_rail_contract():
     shell = (root / "app/templates/transcribe/_shell_extras.html").read_text(encoding="utf-8")
     assert "actions.js?v=20261108-final-merge-review" in app
     assert "documents.js?v=20261123-selection-race-fence" in app
-    assert "structured.js?v=20260918-retired-note-workspace" in app
+    assert "structured.js?v=20261129-freeform-editor-surface" in app
     assert re.search(r"app\.js\?v=[^\"\s]+", shell)
 
 

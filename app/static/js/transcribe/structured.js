@@ -1,5 +1,11 @@
 import { clearDelayedGenerationStatus, formatWorkspaceCreatedAt, generationFailureDetailsHtml, generationFailureMessage, generationLoadingHtml, scheduleDelayedGenerationStatus } from './documents.js?v=20261029-preserved-note-version';
 
+// SortableJS temporarily clones touch-dragged rows with this class. Never treat
+// that presentation-only clone as a note row while reading or updating the DOM.
+const STRUCTURED_NOTE_ROW_SELECTOR = '[data-structured-statement-row]:not(.sortable-fallback)';
+const FREEFORM_NOTE_ROW_SELECTOR = '[data-freeform-note-row]:not(.sortable-fallback)';
+const NOTE_ROW_SELECTOR = `${STRUCTURED_NOTE_ROW_SELECTOR}, ${FREEFORM_NOTE_ROW_SELECTOR}`;
+
 export function createStructuredEditor({
   dom,
   structuredSectionDefinitions,
@@ -60,7 +66,7 @@ export function createStructuredEditor({
 
   const autosizeStatementEditorsIn = (container) => {
     if (!(container instanceof HTMLElement)) return;
-    const textareas = [...container.querySelectorAll('textarea')];
+    const textareas = [...container.querySelectorAll('textarea')].filter((textarea) => !textarea.closest('.sortable-fallback'));
     if (!textareas.length) return;
 
     if (!('IntersectionObserver' in window)) {
@@ -86,6 +92,36 @@ export function createStructuredEditor({
       statementAutosizeObserver.observe(textarea);
     });
   };
+
+  let generatedFreeformWidthObserver = null;
+  let lastGeneratedFreeformWidth = null;
+  if (dom.generatedFreeformPanel && 'ResizeObserver' in window) {
+    generatedFreeformWidthObserver = new ResizeObserver((entries) => {
+      const entry = entries.find((item) => item.target === dom.generatedFreeformPanel);
+      const output = dom.latestGeneratedOutput;
+      if (!entry || dom.generatedFreeformPanel.hidden
+        || output?.dataset.latestGeneratedKind !== 'generated_note'
+        || output?.dataset.latestGeneratedStatus !== 'ready'
+        || output?.dataset.latestGeneratedMode !== 'freeform') return;
+      const width = entry.contentRect.width;
+      if (lastGeneratedFreeformWidth === null) {
+        lastGeneratedFreeformWidth = width;
+        return;
+      }
+      if (lastGeneratedFreeformWidth === width) return;
+      lastGeneratedFreeformWidth = width;
+      window.requestAnimationFrame(() => {
+        const currentOutput = dom.latestGeneratedOutput;
+        if (dom.generatedFreeformPanel.hidden
+          || currentOutput?.dataset.latestGeneratedKind !== 'generated_note'
+          || currentOutput?.dataset.latestGeneratedStatus !== 'ready'
+          || currentOutput?.dataset.latestGeneratedMode !== 'freeform') return;
+        disconnectStatementAutosizeObserver();
+        autosizeStatementEditorsIn(dom.generatedFreeformPanel);
+      });
+    });
+    generatedFreeformWidthObserver.observe(dom.generatedFreeformPanel);
+  }
 
   const focusStatementEditor = (textarea) => {
     if (!(textarea instanceof HTMLTextAreaElement)) return;
@@ -136,12 +172,12 @@ export function createStructuredEditor({
       return null;
     }
     if (activeElement.hasAttribute('data-structured-line-input')) {
-      const row = activeElement.closest('[data-structured-statement-row]');
+      const row = activeElement.closest(STRUCTURED_NOTE_ROW_SELECTOR);
       const section = activeElement.closest('[data-generated-structured-section]');
       if (!(row instanceof HTMLElement) || !(section instanceof HTMLElement)) {
         return null;
       }
-      const rows = [...section.querySelectorAll('[data-structured-statement-row]')];
+      const rows = [...section.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR)];
       return {
         mode: 'structured',
         sectionKey: section.dataset.sectionKey || '',
@@ -151,11 +187,11 @@ export function createStructuredEditor({
       };
     }
     if (activeElement.hasAttribute('data-freeform-note-input')) {
-      const row = activeElement.closest('[data-freeform-note-row]');
+      const row = activeElement.closest(FREEFORM_NOTE_ROW_SELECTOR);
       if (!(row instanceof HTMLElement) || !dom.generatedFreeformRows) {
         return null;
       }
-      const rows = [...dom.generatedFreeformRows.querySelectorAll('[data-freeform-note-row]')];
+      const rows = [...dom.generatedFreeformRows.querySelectorAll(FREEFORM_NOTE_ROW_SELECTOR)];
       return {
         mode: 'freeform',
         sectionKey: '',
@@ -170,8 +206,8 @@ export function createStructuredEditor({
   const restoreEditorFocusState = (focusState) => {
     if (!focusState) return;
     const selector = focusState.mode === 'structured'
-      ? `[data-generated-structured-section][data-section-key="${window.CSS?.escape ? window.CSS.escape(focusState.sectionKey || '') : (focusState.sectionKey || '')}"] [data-structured-statement-row] [data-structured-line-input]`
-      : '[data-generated-freeform-rows] [data-freeform-note-row] [data-freeform-note-input]';
+      ? `[data-generated-structured-section][data-section-key="${window.CSS?.escape ? window.CSS.escape(focusState.sectionKey || '') : (focusState.sectionKey || '')}"] ${STRUCTURED_NOTE_ROW_SELECTOR} [data-structured-line-input]`
+      : `[data-generated-freeform-rows] ${FREEFORM_NOTE_ROW_SELECTOR} [data-freeform-note-input]`;
     const inputs = [...document.querySelectorAll(selector)];
     const target = inputs[focusState.lineIndex];
     if (!(target instanceof HTMLTextAreaElement)) {
@@ -229,11 +265,11 @@ export function createStructuredEditor({
   const copyReviewContentBoundary = (target) => {
     if (!(target instanceof HTMLElement)) return target;
     if (target.hasAttribute('data-generated-structured-section')) {
-      const rows = target.querySelectorAll('[data-structured-statement-row]');
+      const rows = target.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR);
       return rows[rows.length - 1] || target;
     }
     if (target.hasAttribute('data-generated-freeform-panel')) {
-      const rows = target.querySelectorAll('[data-freeform-note-row]');
+      const rows = target.querySelectorAll(FREEFORM_NOTE_ROW_SELECTOR);
       return rows[rows.length - 1] || target;
     }
     return target;
@@ -282,6 +318,7 @@ export function createStructuredEditor({
   const normalizedCopyReviewLines = (container, selector) => {
     if (!(container instanceof HTMLElement)) return [];
     return [...container.querySelectorAll(selector)]
+      .filter((input) => !input.closest('.sortable-fallback'))
       .map((input) => String(input?.value || '').trim())
       .filter((value) => value.length > 0);
   };
@@ -583,7 +620,7 @@ export function createStructuredEditor({
     document.querySelectorAll('[data-generated-structured-section]').forEach((section) => {
       const sectionKey = section.dataset.sectionKey || '';
       if (!sectionKey) return;
-      const lines = [...section.querySelectorAll('[data-structured-statement-row]')]
+      const lines = [...section.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR)]
         .map((row) => {
           const checkbox = row.querySelector('[data-structured-line-checkbox]');
           const input = row.querySelector('[data-structured-line-input]');
@@ -600,16 +637,16 @@ export function createStructuredEditor({
 
   const syncStructuredEditorAvailability = () => {
     const disabled = !getTranscriptId();
-    document.querySelectorAll('[data-structured-line-checkbox]').forEach((input) => {
+    document.querySelectorAll(`[data-generated-structured-section] ${STRUCTURED_NOTE_ROW_SELECTOR} [data-structured-line-checkbox]`).forEach((input) => {
       input.disabled = disabled;
     });
-    document.querySelectorAll('[data-structured-line-input]').forEach((input) => {
+    document.querySelectorAll(`[data-generated-structured-section] ${STRUCTURED_NOTE_ROW_SELECTOR} [data-structured-line-input]`).forEach((input) => {
       input.disabled = disabled;
     });
-    document.querySelectorAll('[data-freeform-note-checkbox]').forEach((input) => {
+    document.querySelectorAll(`[data-generated-freeform-panel] ${FREEFORM_NOTE_ROW_SELECTOR} [data-freeform-note-checkbox]`).forEach((input) => {
       input.disabled = disabled;
     });
-    document.querySelectorAll('[data-freeform-note-input]').forEach((input) => {
+    document.querySelectorAll(`[data-generated-freeform-panel] ${FREEFORM_NOTE_ROW_SELECTOR} [data-freeform-note-input]`).forEach((input) => {
       input.disabled = disabled;
     });
   };
@@ -629,7 +666,7 @@ export function createStructuredEditor({
     let siblingSection = direction === 'previous' ? currentSection.previousElementSibling : currentSection.nextElementSibling;
     while (siblingSection) {
       if (siblingSection instanceof HTMLElement && siblingSection.hasAttribute('data-generated-structured-section')) {
-        const rows = [...siblingSection.querySelectorAll('[data-structured-statement-row]')];
+        const rows = [...siblingSection.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR)];
         if (rows.length > 0) {
           return direction === 'previous' ? rows[rows.length - 1] : rows[0];
         }
@@ -645,7 +682,7 @@ export function createStructuredEditor({
     let siblingSection = direction === 'previous' ? currentSection.previousElementSibling : currentSection.nextElementSibling;
     while (siblingSection) {
       if (siblingSection instanceof HTMLElement && siblingSection.hasAttribute('data-generated-structured-section')) {
-        const rows = [...siblingSection.querySelectorAll('[data-structured-statement-row]')];
+        const rows = [...siblingSection.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR)];
         const targetRow = direction === 'previous' ? rows[rows.length - 1] : rows[0];
         if (targetRow) {
           focusStatementEditor(targetRow.querySelector('[data-structured-line-input]'));
@@ -660,7 +697,7 @@ export function createStructuredEditor({
   const statementRowForEvent = (event, container) => {
     const target = event.target;
     if (!(target instanceof Element)) return null;
-    const row = target.closest('[data-structured-statement-row], [data-freeform-note-row]');
+    const row = target.closest(NOTE_ROW_SELECTOR);
     return row instanceof HTMLElement && container.contains(row) ? row : null;
   };
 
@@ -745,6 +782,18 @@ export function createStructuredEditor({
     container.addEventListener('click', (event) => {
       const row = statementRowForEvent(event, container);
       const target = event.target;
+      const generatedFreeformReady = dom.latestGeneratedOutput?.dataset.latestGeneratedKind === 'generated_note'
+        && dom.latestGeneratedOutput?.dataset.latestGeneratedStatus === 'ready'
+        && dom.latestGeneratedOutput?.dataset.latestGeneratedMode === 'freeform';
+      if (!row && container === dom.generatedFreeformPanel && generatedFreeformReady
+        && (target === container || target === dom.generatedFreeformRows)) {
+        const inputs = [...(dom.generatedFreeformRows?.querySelectorAll(
+          `${FREEFORM_NOTE_ROW_SELECTOR} [data-freeform-note-input]`,
+        ) || [])];
+        const lastNonblankInput = inputs.filter((input) => String(input.value || '').trim()).at(-1);
+        focusStatementEditor(lastNonblankInput || inputs.at(-1));
+        return;
+      }
       if (!row || target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement || target instanceof HTMLButtonElement) {
         return;
       }
@@ -895,7 +944,7 @@ export function createStructuredEditor({
 
   const buildFreeformDraftFromDom = () => {
     if (!dom.generatedFreeformRows) return null;
-    const rows = [...dom.generatedFreeformRows.querySelectorAll('[data-freeform-note-row]')].map((row) => {
+    const rows = [...dom.generatedFreeformRows.querySelectorAll(FREEFORM_NOTE_ROW_SELECTOR)].map((row) => {
       const checkbox = row.querySelector('[data-freeform-note-checkbox]');
       const textarea = row.querySelector('[data-freeform-note-input]');
       return {
@@ -957,7 +1006,7 @@ export function createStructuredEditor({
     const sections = [...dom.generatedStructuredSections.querySelectorAll('[data-generated-structured-section]')].map((section) => ({
       sectionKey: section.dataset.sectionKey || '',
       sectionLabel: section.dataset.sectionLabel || 'Section',
-      lines: [...section.querySelectorAll('[data-structured-statement-row]')].map((row) => {
+      lines: [...section.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR)].map((row) => {
         const checkbox = row.querySelector('[data-structured-line-checkbox]');
         const textarea = row.querySelector('[data-structured-line-input]');
         return {
@@ -975,7 +1024,7 @@ export function createStructuredEditor({
   };
 
   const ensureSectionHasEditableRow = (sectionContainer) => {
-    const rows = [...sectionContainer.querySelectorAll('[data-structured-statement-row]')];
+    const rows = [...sectionContainer.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR)];
     if (rows.length === 0) {
       addGeneratedStructuredLine(sectionContainer, '', null, true);
     }
@@ -987,7 +1036,7 @@ export function createStructuredEditor({
     generatedStructuredDraft.sections = sections.map((section) => ({
       sectionKey: section.dataset.sectionKey || '',
       sectionLabel: section.dataset.sectionLabel || 'Section',
-      lines: [...section.querySelectorAll('[data-structured-statement-row]')].map((row, lineIndex) => {
+      lines: [...section.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR)].map((row, lineIndex) => {
         const checkbox = row.querySelector('[data-structured-line-checkbox]');
         const textarea = row.querySelector('[data-structured-line-input]');
         const line = row._openscribeDraftLine || {};
@@ -1002,7 +1051,7 @@ export function createStructuredEditor({
 
   const syncGeneratedFreeformDraftFromDom = () => {
     if (!generatedFreeformDraft || !dom.generatedFreeformRows) return;
-    generatedFreeformDraft.lines = [...dom.generatedFreeformRows.querySelectorAll('[data-freeform-note-row]')].map((row, lineIndex) => {
+    generatedFreeformDraft.lines = [...dom.generatedFreeformRows.querySelectorAll(FREEFORM_NOTE_ROW_SELECTOR)].map((row, lineIndex) => {
       const checkbox = row.querySelector('[data-freeform-note-checkbox]');
       const textarea = row.querySelector('[data-freeform-note-input]');
       const line = row._openscribeDraftLine || {};
@@ -1117,7 +1166,7 @@ export function createStructuredEditor({
   const removePlaceholderRowIfFilled = (container) => {
     if (!(container instanceof HTMLElement)) return;
     const rows = [
-      ...container.querySelectorAll('[data-structured-statement-row], [data-freeform-note-row]'),
+      ...container.querySelectorAll(NOTE_ROW_SELECTOR),
     ];
     const filledRows = rows.filter((row) => String(rowInput(row)?.value || '').trim().length > 0);
     if (!filledRows.length) return;
@@ -1150,7 +1199,7 @@ export function createStructuredEditor({
     },
     onMergeWithPrevious: (currentRow) => {
       const previousRow = currentRow.previousElementSibling;
-      if (!(previousRow instanceof HTMLElement) || !previousRow.matches('[data-structured-statement-row]')) {
+      if (!(previousRow instanceof HTMLElement) || !previousRow.matches(STRUCTURED_NOTE_ROW_SELECTOR)) {
         return;
       }
       const previousInput = previousRow.querySelector('[data-structured-line-input]');
@@ -1169,7 +1218,7 @@ export function createStructuredEditor({
     },
     onMergeWithNext: (currentRow) => {
       const nextRow = currentRow.nextElementSibling;
-      if (!(nextRow instanceof HTMLElement) || !nextRow.matches('[data-structured-statement-row]')) {
+      if (!(nextRow instanceof HTMLElement) || !nextRow.matches(STRUCTURED_NOTE_ROW_SELECTOR)) {
         return;
       }
       const currentInput = currentRow.querySelector('[data-structured-line-input]');
@@ -1226,7 +1275,7 @@ export function createStructuredEditor({
     },
     onMergeWithPrevious: (currentRow) => {
       const previousRow = currentRow.previousElementSibling;
-      if (!(previousRow instanceof HTMLElement) || !previousRow.matches('[data-freeform-note-row]')) {
+      if (!(previousRow instanceof HTMLElement) || !previousRow.matches(FREEFORM_NOTE_ROW_SELECTOR)) {
         return;
       }
       const previousInput = previousRow.querySelector('[data-freeform-note-input]');
@@ -1245,7 +1294,7 @@ export function createStructuredEditor({
     },
     onMergeWithNext: (currentRow) => {
       const nextRow = currentRow.nextElementSibling;
-      if (!(nextRow instanceof HTMLElement) || !nextRow.matches('[data-freeform-note-row]')) {
+      if (!(nextRow instanceof HTMLElement) || !nextRow.matches(FREEFORM_NOTE_ROW_SELECTOR)) {
         return;
       }
       const currentInput = currentRow.querySelector('[data-freeform-note-input]');
@@ -1318,7 +1367,7 @@ export function createStructuredEditor({
 
   const ensureFreeformHasEditableRow = () => {
     if (!dom.generatedFreeformRows) return;
-    const rows = [...dom.generatedFreeformRows.querySelectorAll('[data-freeform-note-row]')];
+    const rows = [...dom.generatedFreeformRows.querySelectorAll(FREEFORM_NOTE_ROW_SELECTOR)];
     if (rows.length === 0) {
       addGeneratedFreeformLine('', null, true);
     }
@@ -1326,7 +1375,7 @@ export function createStructuredEditor({
 
   const focusLine = (rowOrInput, target = 'handle') => {
     const row = rowOrInput instanceof HTMLTextAreaElement
-      ? rowOrInput.closest('[data-structured-statement-row], [data-freeform-note-row]')
+      ? rowOrInput.closest(NOTE_ROW_SELECTOR)
       : rowOrInput;
     if (!(row instanceof HTMLElement)) return;
     const focusTarget = target === 'textarea'
@@ -1343,7 +1392,7 @@ export function createStructuredEditor({
 
   const getLineContextFromInput = (input) => {
     if (!(input instanceof HTMLTextAreaElement)) return null;
-    const structuredRow = input.closest('[data-structured-statement-row]');
+    const structuredRow = input.closest(STRUCTURED_NOTE_ROW_SELECTOR);
     if (structuredRow instanceof HTMLElement) {
       const section = input.closest('[data-generated-structured-section]');
       return {
@@ -1354,7 +1403,7 @@ export function createStructuredEditor({
         checkbox: rowCheckbox(structuredRow),
       };
     }
-    const freeformRow = input.closest('[data-freeform-note-row]');
+    const freeformRow = input.closest(FREEFORM_NOTE_ROW_SELECTOR);
     if (freeformRow instanceof HTMLElement) {
       return {
         mode: 'freeform',
@@ -1373,7 +1422,7 @@ export function createStructuredEditor({
       syncGeneratedFreeformDraftFromDom();
     } else {
       document.querySelectorAll('[data-generated-structured-section]').forEach((section) => {
-        section.querySelectorAll('[data-structured-statement-row]').forEach((row) => {
+        section.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR).forEach((row) => {
           syncMovedRowSectionMetadata(row);
         });
         ensureSectionHasEditableRow(section);
@@ -1438,7 +1487,7 @@ export function createStructuredEditor({
     const sectionElements = [...dom.generatedStructuredSections.querySelectorAll('[data-generated-structured-section]')];
     sectionElements.forEach((sectionElement) => {
       const draftSection = generatedStructuredDraft.sections.find((section) => section.sectionKey === (sectionElement.dataset.sectionKey || ''));
-      const rows = [...sectionElement.querySelectorAll('[data-structured-statement-row]')];
+      const rows = [...sectionElement.querySelectorAll(STRUCTURED_NOTE_ROW_SELECTOR)];
       rows.forEach((row, lineIndex) => {
         const checkbox = row.querySelector('[data-structured-line-checkbox]');
         const textarea = row.querySelector('[data-structured-line-input]');
@@ -1462,7 +1511,7 @@ export function createStructuredEditor({
   const hydrateFreeformRowsFromDom = () => {
     if (!dom.generatedFreeformRows || !dom.generatedFreeformPanel || !generatedFreeformDraft) return;
     disconnectStatementAutosizeObserver();
-    const rows = [...dom.generatedFreeformRows.querySelectorAll('[data-freeform-note-row]')];
+    const rows = [...dom.generatedFreeformRows.querySelectorAll(FREEFORM_NOTE_ROW_SELECTOR)];
     rows.forEach((row, lineIndex) => {
       const checkbox = row.querySelector('[data-freeform-note-checkbox]');
       const textarea = row.querySelector('[data-freeform-note-input]');
@@ -1576,6 +1625,13 @@ export function createStructuredEditor({
 
   const renderGeneratedOutput = (generatedDocument, structuredContext = {}) => {
     if (!dom.latestGeneratedOutput || !dom.generatedStructuredPanel || !dom.generatedFreeformPanel) return;
+    dom.generatedFreeformPanel.closest('.structured-workspace__body')?.classList.toggle(
+      'generated-freeform-note-active',
+      Boolean(generatedDocument)
+        && (generatedDocument.kind || 'generated_note') === 'generated_note'
+        && generatedDocument.status === 'ready'
+        && generatedDocument.document_mode === 'freeform',
+    );
     clearDelayedGenerationStatus(dom.latestGeneratedOutput);
     currentRenderedDocument = generatedDocument || null;
     currentRenderRequiresCopyReview = Boolean(generatedDocument?.id && generatedDocument?.kind !== 'working_note');
@@ -1757,9 +1813,9 @@ export function createStructuredEditor({
   };
 
   const clearStructuredSelection = () => {
-    document.querySelectorAll('[data-generated-structured-section] [data-structured-line-checkbox], [data-generated-freeform-panel] [data-freeform-note-checkbox]').forEach((checkbox) => {
+    document.querySelectorAll(`[data-generated-structured-section] ${STRUCTURED_NOTE_ROW_SELECTOR} [data-structured-line-checkbox], [data-generated-freeform-panel] ${FREEFORM_NOTE_ROW_SELECTOR} [data-freeform-note-checkbox]`).forEach((checkbox) => {
       checkbox.checked = false;
-      syncStatementRowVisualState(checkbox.closest('[data-structured-statement-row], [data-freeform-note-row]'));
+      syncStatementRowVisualState(checkbox.closest(NOTE_ROW_SELECTOR));
     });
     if (dom.structuredCopyStatus) {
       dom.structuredCopyStatus.textContent = noteCopyStatusDefault;
@@ -1769,9 +1825,9 @@ export function createStructuredEditor({
   };
 
   const selectStructuredSelection = () => {
-    document.querySelectorAll('[data-generated-structured-section] [data-structured-line-checkbox], [data-generated-freeform-panel] [data-freeform-note-checkbox]').forEach((checkbox) => {
+    document.querySelectorAll(`[data-generated-structured-section] ${STRUCTURED_NOTE_ROW_SELECTOR} [data-structured-line-checkbox], [data-generated-freeform-panel] ${FREEFORM_NOTE_ROW_SELECTOR} [data-freeform-note-checkbox]`).forEach((checkbox) => {
       checkbox.checked = true;
-      syncStatementRowVisualState(checkbox.closest('[data-structured-statement-row], [data-freeform-note-row]'));
+      syncStatementRowVisualState(checkbox.closest(NOTE_ROW_SELECTOR));
     });
     if (dom.structuredCopyStatus) {
       dom.structuredCopyStatus.textContent = noteCopyStatusDefault;
@@ -1783,7 +1839,7 @@ export function createStructuredEditor({
   const collectSelectedNoteLines = ({ includeUnselected = false, mode = 'all' } = {}) => {
     const rows = [];
     if (mode === 'all' || mode === 'structured') {
-      document.querySelectorAll('[data-generated-structured-section] [data-structured-statement-row]').forEach((row) => {
+      document.querySelectorAll(`[data-generated-structured-section] ${STRUCTURED_NOTE_ROW_SELECTOR}`).forEach((row) => {
         const checkbox = row.querySelector('[data-structured-line-checkbox]');
         const textarea = row.querySelector('[data-structured-line-input]');
         const checked = Boolean(checkbox?.checked);
@@ -1798,7 +1854,7 @@ export function createStructuredEditor({
       });
     }
     if (mode === 'all' || mode === 'freeform') {
-      document.querySelectorAll('[data-generated-freeform-panel] [data-freeform-note-row]').forEach((row) => {
+      document.querySelectorAll(`[data-generated-freeform-panel] ${FREEFORM_NOTE_ROW_SELECTOR}`).forEach((row) => {
         const checkbox = row.querySelector('[data-freeform-note-checkbox]');
         const textarea = row.querySelector('[data-freeform-note-input]');
         const checked = Boolean(checkbox?.checked);

@@ -52,7 +52,7 @@ def test_response_timing_keeps_recovery_outcomes_and_full_range_statistics(
         db_session.flush()
         return document
 
-    def attempt(document, *, submitted, observations, backup=None):
+    def attempt(document, *, submitted, observations, backup=None, provider=None, model=None):
         submitted_at = document.created_at + timedelta(seconds=submitted)
         row = reserve_provider_attempt(
             db_session, team_id=team.id, owner_user_id=owner.id, transcript_id=transcript.id,
@@ -64,6 +64,8 @@ def test_response_timing_keeps_recovery_outcomes_and_full_range_statistics(
         )
         mark_provider_attempt_submitted(db_session, attempt_id=row.id, now=submitted_at,
                                         deadline_at=submitted_at + timedelta(minutes=2))
+        row.provider_adapter = provider
+        row.provider_model = model
         row.transport_events_json = [
             {
                 "occurred_at": (document.created_at + timedelta(seconds=seconds)).isoformat(),
@@ -82,10 +84,12 @@ def test_response_timing_keeps_recovery_outcomes_and_full_range_statistics(
     failed.error_code = "private-error-sentinel"
     recovered = job(90, minutes_ago=3)
     recovered.worker_received_at = recovered.created_at + timedelta(seconds=10)
-    primary = attempt(recovered, submitted=15, observations=[(65, "timeout", 504)])
+    primary = attempt(recovered, submitted=15, observations=[(65, "timeout", 504)],
+                      provider="adapter-a", model="model-a")
     settle_provider_attempt_unknown_tokens(db_session, attempt_id=primary.id, now=recovered.created_at + timedelta(seconds=65))
     primary.error_code = "llm_provider_timeout"
-    backup = attempt(recovered, submitted=66, observations=[(85, "success", None)], backup=primary)
+    backup = attempt(recovered, submitted=66, observations=[(85, "success", None)], backup=primary,
+                     provider="adapter-b", model="model-b")
     settle_provider_attempt_tokens(db_session, attempt_id=backup.id, reported_total_tokens=5, now=recovered.completed_at)
 
     followup = job(40, minutes_ago=2, kind=GeneratedDocumentGeneratorType.followup)
@@ -118,6 +122,10 @@ def test_response_timing_keeps_recovery_outcomes_and_full_range_statistics(
             {"key": "finalising", "duration_ms": 5_000},
         ],
         "failures": ["Primary · HTTP 504"],
+        "providers": [
+            {"stage": "generation", "provider": "adapter-a", "model": "model-a"},
+            {"stage": "generation", "provider": "adapter-b", "model": "model-b"},
+        ],
     }
     assert {"label": "Primary · HTTP 504", "count": 1} in notes["failure_counts"]
     assert result["followups"]["total_count"] == 1
@@ -126,3 +134,25 @@ def test_response_timing_keeps_recovery_outcomes_and_full_range_statistics(
     assert "private-error-sentinel" not in str(result)
     assert "Draft body sentinel" not in str(result)
     assert str(owner.id) not in str(result)
+
+
+def test_provider_provenance_keeps_stage_and_distinct_pairs_in_order():
+    from types import SimpleNamespace
+
+    attempts = [
+        SimpleNamespace(submitted_at=utcnow(), attempt_kind=AttemptKind.llm_generation,
+                        provider_adapter="adapter-a", provider_model="model-a"),
+        SimpleNamespace(submitted_at=utcnow(), attempt_kind=AttemptKind.llm_generation,
+                        provider_adapter="adapter-a", provider_model="model-a"),
+        SimpleNamespace(submitted_at=utcnow(), attempt_kind=AttemptKind.llm_hallucination_check,
+                        provider_adapter=None, provider_model="checker-model"),
+        SimpleNamespace(submitted_at=None, attempt_kind=AttemptKind.llm_generation,
+                        provider_adapter="unsubmitted", provider_model="ignored"),
+        SimpleNamespace(submitted_at=utcnow(), attempt_kind=AttemptKind.llm_generation,
+                        provider_adapter=None, provider_model=None),
+    ]
+
+    assert admin_generation_timing._providers(attempts) == [
+        {"stage": "generation", "provider": "adapter-a", "model": "model-a"},
+        {"stage": "checking", "provider": None, "model": "checker-model"},
+    ]

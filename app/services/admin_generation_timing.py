@@ -151,6 +151,26 @@ def _provider_span(attempts, completed_at: datetime) -> tuple[datetime | None, d
     )
 
 
+def _providers(attempts) -> list[dict[str, str | None]]:
+    """Project distinct submitted provider/model pairs in execution order."""
+    providers = []
+    seen = set()
+    for attempt in attempts:
+        if attempt.submitted_at is None:
+            continue
+        stage = "checking" if attempt.attempt_kind == AttemptKind.llm_hallucination_check else "generation"
+        provider = attempt.provider_adapter
+        model = attempt.provider_model
+        if provider is None and model is None:
+            continue
+        key = (stage, provider, model)
+        if key in seen:
+            continue
+        seen.add(key)
+        providers.append({"stage": stage, "provider": provider, "model": model})
+    return providers
+
+
 def _stages(document, attempts, total_ms: int) -> list[dict]:
     completed = document.completed_at
     generation = [attempt for attempt in attempts if attempt.attempt_kind == AttemptKind.llm_generation]
@@ -202,6 +222,7 @@ def _read_attempts(db: Session, job_ids: list[UUID]):
     ranked = select(
         ProviderAttempt.generated_document_id, ProviderAttempt.id, ProviderAttempt.attempt_kind,
         ProviderAttempt.outcome, ProviderAttempt.error_code, ProviderAttempt.provider_http_status,
+        ProviderAttempt.provider_adapter, ProviderAttempt.provider_model,
         ProviderAttempt.transport_events_json, ProviderAttempt.backup_of_attempt_id,
         ProviderAttempt.repair_of_attempt_id, ProviderAttempt.submitted_at, ProviderAttempt.settled_at,
         func.row_number().over(
@@ -271,6 +292,7 @@ def generation_response_timing(
             jobs.append({
                 "at": document.completed_at.astimezone(UTC).isoformat(), "total_ms": total,
                 "stages": _stages(document, attempts, total), "outcome": outcome, "failures": failures,
+                "providers": _providers(attempts),
             })
         outcomes = Counter(job["outcome"] for job in jobs)
         failure_counts = Counter(label for job in jobs for label in job["failures"])

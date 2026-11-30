@@ -1263,6 +1263,7 @@ def render_admin(
             monitor_reference=monitor_reference,
             monitor_since=monitor_since,
             monitor_lookup_error=monitor_lookup_error,
+            include_generation_timing=usage_page_view == "response-times",
         )
         usage_context["usage_monitor_since"] = monitor_since_text
     audit_context = {

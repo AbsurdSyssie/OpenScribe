@@ -346,9 +346,17 @@ def test_note_selection_announces_after_existing_selection_flow_completes():
     documents = read("app/static/js/transcribe/documents.js")
     mobile_js = read("app/static/js/transcribe/mobile.js")
 
-    assert "persistNoteEditsSilently" in documents
-    assert "setState({ selectedNoteDocumentId: documentId });" in documents
-    assert "new window.CustomEvent('transcribe:document-selected'" in documents
+    save_index = documents.index("const savedDocument = await persistNoteEditsSilently?.();")
+    hydration_index = documents.index('loadHydratedSelection("note", intent, transcriptId, documentId)')
+    selection_index = documents.index(
+        "setState({ selectedNoteDocumentId: documentId, selectedNoteSlotKey:"
+    )
+    render_index = documents.index("renderSelectedNote();", selection_index)
+    dispatch_index = documents.index(
+        "new window.CustomEvent('transcribe:document-selected', { detail: { kind: 'note', documentId } })"
+    )
+
+    assert save_index < hydration_index < selection_index < render_index < dispatch_index
     assert "if (event.detail?.kind === 'note') closeSheets();" in mobile_js
 
 

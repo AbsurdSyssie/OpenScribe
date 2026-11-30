@@ -1664,6 +1664,7 @@ def admin_usage_overview(
     db: Session, *, team_id: UUID | None = None, range_key: str = "30d",
     monitor_reference: str | None = None, monitor_since: datetime | None = None,
     monitor_lookup_error: str | None = None,
+    include_generation_timing: bool = True,
 ) -> dict[str, object]:
     now = utcnow()
     range_definitions = {
@@ -1780,7 +1781,7 @@ def admin_usage_overview(
         "usage_provider_rows": _provider_usage_rows(db, since=range_since, team_id=team_id),
         "generation_response_timing": generation_response_timing(
             db, since=range_since, until=now, team_id=team_id, bucket=range_bucket,
-        ),
+        ) if include_generation_timing else {},
         "usage_generation_latency_rows": _generation_latency_rows(db, since=range_since, until=now, team_id=team_id),
         "usage_generator_rows": _generator_usage_rows(db, since=range_since, team_id=team_id),
         "usage_ingestion_rows": _ingestion_usage_rows(db, since=range_since, team_id=team_id),

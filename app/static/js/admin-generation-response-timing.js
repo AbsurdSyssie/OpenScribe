@@ -11,6 +11,9 @@
     checking: "#80520a", finalising: "#246b46", unknown: "#56616f",
   };
   const fmtSeconds = (ms) => Number.isFinite(ms) ? `${(ms / 1000).toFixed(1)} s` : "Unknown";
+  const providerLabels = (job) => (job.providers || []).map(({ stage, provider, model }) =>
+    `${stageNames[stage]} · ${provider || "Unknown provider"} / ${model || "Unknown model"}`
+  );
   const outcomeLabels = {
     ready: "Draft ready", retry: "Recovered by retry", backup: "Recovered by backup",
     warning: "Draft ready with a failure", failed: "Failed", unknown: "Unknown outcome",
@@ -96,7 +99,7 @@
       };
       stageChart = window.echarts.init(stageEl, null, { renderer: "svg" });
       stageChart.setOption({ ...common, legend: { top: 0, left: 0, textStyle: { color: "#3f4854", fontSize: 11 } }, series: stages });
-      stageEl.setAttribute("aria-label", "Stacked stage durations in completion order. Select a job for the outcome and exact timing values.");
+      stageEl.setAttribute("aria-label", "Stacked stage durations in completion order. Select a job for its outcome, providers, models and exact timing values.");
       window.addEventListener("resize", () => stageChart.resize());
       const key = document.querySelector(`[data-generation-markers="${source}"]`);
       if (key && markData.length) {
@@ -156,7 +159,7 @@
       const tr = document.createElement("tr");
       const stages = Array.isArray(job.stages) ? job.stages : [];
       const failures = Array.isArray(job.failures) ? job.failures.map((cause) => String(cause)) : [];
-      const cells = [document.createElement("td"), document.createElement("td"), document.createElement("td"), document.createElement("td"), document.createElement("td")];
+      const cells = Array.from({ length: 6 }, () => document.createElement("td"));
       cells[0].textContent = dateLabel(job.at);
       cells[1].textContent = fmtSeconds(job.total_ms);
       const outcome = String(job.outcome || "unknown").toLowerCase();
@@ -164,14 +167,23 @@
       cells[2].className = `generation-timing__outcome generation-timing__outcome--${Object.hasOwn(outcomeLabels, outcome) ? outcome : "unknown"}`;
       cells[3].className = "generation-timing__stage-list";
       cells[3].textContent = stages.map((stage) => `${stageNames[stage.key] || stage.key}: ${fmtSeconds(stage.duration_ms)}`).join("; ") || "No stage data";
+      const providers = providerLabels(job);
+      cells[4].className = "generation-timing__providers";
+      if (providers.length) {
+        providers.forEach((provider) => {
+          const item = document.createElement("span");
+          item.textContent = provider;
+          cells[4].append(item);
+        });
+      } else cells[4].textContent = "Unavailable";
       if (failures.length) {
         failures.forEach((cause) => {
           const span = document.createElement("span");
           span.className = "generation-timing__cause";
           span.textContent = cause;
-          cells[4].append(span);
+          cells[5].append(span);
         });
-      } else cells[4].textContent = "—";
+      } else cells[5].textContent = "—";
       cells.forEach((cell) => tr.append(cell));
       return tr;
     });
@@ -191,6 +203,23 @@
       const stage = document.createElement("p");
       stage.textContent = `Stages: ${(Array.isArray(job.stages) ? job.stages : []).map((item) => `${stageNames[item.key] || item.key}: ${fmtSeconds(item.duration_ms)}`).join("; ") || "Unknown"}`;
       selected.append(stage);
+      const providers = providerLabels(job);
+      if (providers.length) {
+        const providerHeading = document.createElement("p");
+        providerHeading.textContent = "Recorded provider attempts";
+        const list = document.createElement("ul");
+        list.className = "generation-timing__providers";
+        providers.forEach((provider) => {
+          const item = document.createElement("li");
+          item.textContent = provider;
+          list.append(item);
+        });
+        selected.append(providerHeading, list);
+      } else {
+        const unavailable = document.createElement("p");
+        unavailable.textContent = "Provider and model unavailable for this job.";
+        selected.append(unavailable);
+      }
       const failures = document.createElement("p");
       failures.textContent = job.failures?.length ? job.failures.join(" · ") : "No failures recorded";
       selected.append(failures);

@@ -1834,6 +1834,12 @@ export function createAudioCaptureController({
     attachDomListeners,
     handlePageLifecycleExit,
     syncDisplayedDuration: renderTimer,
+    getElapsedDurationMs: () => {
+      const id = getState().transcriptId;
+      return id && startedAt && recordingTranscriptId === id
+        ? accumulatedBeforeCurrentSegmentMs + Math.max(0, Date.now() - startedAt)
+        : (id ? storedDurationMsForTranscript(id) : 0);
+    },
     setExternalMicLevel,
     resetExternalMicLevel,
     isCaptureUiActive: () => (

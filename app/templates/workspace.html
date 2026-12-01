@@ -26,6 +26,7 @@
     {% include "workspace/_sidebar.html" %}{% include "workspace/_mobile_header.html" %}
     {% if active_workspace_section == 'scribe' %}
       {% include "transcribe/_workspace.html" %}
+      {% include "transcribe/_evidence_links.html" %}
     {% else %}
       <main {% if active_workspace_section == 'help' %}id="workspace-main" tabindex="-1"{% endif %} class="workspace-main"><div class="workspace-section workspace-section--settings settings-content">
         {% if scribe_terms_required %}{% include "transcribe/_terms_acceptance.html" %}
@@ -49,7 +50,7 @@
   {% if active_workspace_section != 'scribe' %}<form id="new-session-form" method="post" action="{{ new_consultation_url|default('/transcribe/sessions') }}" hidden><input type="hidden" name="ingestion_mode" value="{{ preferred_recording_mode or 'whole_file' }}"></form>{% endif %}
   {% if active_workspace_section == 'scribe' %}{% include "transcribe/_shell_extras.html" %}{% else %}<script src="/static/js/generated-password.js?v=20260712-infield-controls"></script>{% include "_template_editor_script.html" %}{% include "_csrf_script.html" %}{% if scribe_terms_required %}<script src="/static/js/scribe-terms.js?v=20261121-dialog-focus" defer></script>{% endif %}{% endif %}
   <script type="module" src="/static/js/workspace/app.js?v=20261018-help-pointer-resize"></script>
-  {% if active_workspace_section != 'scribe' %}<script type="module" src="/static/js/settings/app.js?v=20260918-library-help"></script><script type="module" src="/static/js/settings/controls.js?v=20261022-diarization-preferences"></script>{% endif %}
+  {% if active_workspace_section != 'scribe' %}<script type="module" src="/static/js/settings/app.js?v=20260918-library-help"></script><script type="module" src="/static/js/settings/controls.js?v=20261201-evidence-links"></script>{% endif %}
   {% if active_workspace_section == 'smart-phrases' %}<script type="module" src="/static/js/settings/smart-phrases.js?v=20260718-library-editor"></script>{% endif %}
   {% if not scribe_terms_required %}{% include "_legal_footer_banner.html" %}{% endif %}
 </body></html>

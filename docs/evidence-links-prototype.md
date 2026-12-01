@@ -3,7 +3,7 @@
 Status: **experimental, default-off backend; not clinically validated**.
 This branch includes default-off user preference persistence via the existing
 app-preferences API. The backend includes owner-encrypted checkpoint jobs and a dedicated worker.
-The consultation sidebar and browser checkpoint hooks are not yet connected. Team policy and independent provider/model selection are
+The consultation sidebar and browser checkpoint hooks are connected. Team policy and independent provider/model selection are
 available through system-admin API endpoints and the provider-policy UI.
 Users have a separate toggle in Workspace Preferences. The release gate defaults off. Do not deploy the
 prototype as a clinical feature until the remaining work and safety gates
@@ -57,9 +57,8 @@ decision should be based on absence of a link. NICE content is not copied.
   send patient-specific content to NICE, log prompts or store plaintext
   topics. Bound request length, timeout and output tokens; use established
   provider execution/credential/telemetry/quota handling.
-- Add owner-scoped GET/status endpoints and a collapsible right-hand panel
-  to templates/transcribe/_workspace.html and the existing transcribe JS
-  controllers. Collapse is presentation only; opt-out stops processing.
+- Owner-scoped GET/status endpoints and a collapsible right-hand panel
+  are connected to the transcribe JS controller. Collapse is presentation only; opt-out stops processing.
   Show approved links and pending/failed/empty status. Treat model outcomes
   no_meaningful_content and no_matching_reference as successful empty results,
   not errors or reasons to retry immediately. Never imply that absence of
@@ -87,3 +86,7 @@ required before enabling this workflow. Existing SAFETY.md identifies
 OpenScribe's current Class I registration; this proposed extension is not
 assumed to be covered by the existing safety case. No patient-specific
 evidence summary is within this prototype.
+
+## Browser timing limitations
+
+Timed checkpoints use the ordinary recording clock or elapsed active capture observed in the current tab for telehealth. Final capture completion waits for ready status and saved edits; explicit ordinary note generation also requests the completion checkpoint after saving. Notes-only sessions without recording use the explicit generation checkpoint, not minute timers. Existing ready consultations are not automatically reprocessed on opening. Browser timers can be delayed by tab suspension; server-side unique stages and a durable queue prevent duplicate submissions, but a tab closed before requesting a checkpoint does not guarantee that checkpoint. The starter index and clinical safety gates remain outstanding.

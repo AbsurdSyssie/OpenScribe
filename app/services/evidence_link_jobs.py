@@ -296,6 +296,7 @@ def process_next_evidence_job(db: Session) -> None:
         mark_provider_attempt_submitted(db, attempt_id=attempt.id,
             deadline_at=now + timedelta(seconds=PROVIDER_SECONDS), now=now)
         attempt_id = attempt.id
+        frozen_adapter_kind = current.config.adapter_kind
         locked.status = "submitted"
         locked.deadline_at = now + timedelta(seconds=PROVIDER_SECONDS)
         locked.source_encrypted = None
@@ -306,7 +307,7 @@ def process_next_evidence_job(db: Session) -> None:
     parsed, usage, timed_out = None, None, False
     try:
         with provider_attempt_execution(db, attempt_id=attempt_id, maximum_seconds=PROVIDER_SECONDS):
-            raw, usage = _invoke_frozen_llm(config=config, adapter_kind=config.adapter_kind,
+            raw, usage = _invoke_frozen_llm(config=config, adapter_kind=frozen_adapter_kind,
                 base_url=snapshot["base_url"], provider_config=snapshot["provider_config"],
                 credential=credential, request_body=request_body)
         parsed = parse_classification(raw)

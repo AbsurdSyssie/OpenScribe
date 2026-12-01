@@ -2,7 +2,7 @@ import { attachTranscribeActions } from './actions.js?v=20261108-final-merge-rev
 import { readTranscribeBootstrap } from './bootstrap.js?v=20261005-multiple-problems';
 import { clearDelayedGenerationStatus, createDocumentNavigator, createInitialNoteRenderPreserver, formatWorkspaceCreatedAt, generationFailureDetailsHtml, generationFailureMessage, generationLoadingHtml, scheduleDelayedGenerationStatus } from './documents.js?v=20261123-selection-race-fence';
 import { createTranscribeLayout } from './layout.js?v=20260810-followups-accessibility';
-import { createAudioCaptureController } from './media.js?v=20261106-patient-audio-meter';
+import { createAudioCaptureController } from './media.js?v=20261201-evidence-clock';
 import { attachTelehealthControls } from './telehealthUI.js?v=20261121-first-audio-save';
 import { DeepgramLiveStream, trimPinnedVadSpeechBuffer } from './deepgramLiveStream.js?v=20261027-dictation-live-preview';
 import { createOwnedMicStream, createVadCaptureOptions } from './vadCapture.js?v=20261027-shared-vad-capture';
@@ -15,6 +15,7 @@ import { csrfFetch, csrfToken } from '../csrf.js';
 import { isWorkingNoteTargetId, workingNoteTargetId } from './noteTargets.js?v=20260520-working-note-template-guard';
 import { captureNoteDirtyBaseline, noteBaselineForSave } from './noteSaveState.js?v=20261029-empty-note-version';
 import { createTemplateSuggestionController } from './templateSuggestions.js?v=20260830-template-suggestion-preference';
+import { createEvidenceLinksController } from './evidenceLinks.js?v=20261201';
 import { createExampleConsultationBoundary, createExampleConsultationInitializer } from './exampleConsultation.js?v=20261021-example-consultation';
 import { createTranscriptTurnsEditor } from './transcriptTurnsEditor.js?v=20261108-source-warning';
 import { createAutosaveController } from './autosaveController.js?v=20261022-diarized-turn-editor';
@@ -391,6 +392,7 @@ import {
       let currentTranscriptTitle = (renameTitleInput?.value || '').trim();
       let captureController = null;
       let telehealthUi = null;
+      let evidenceLinksController = null;
       let localStatusLabel = null;
       let micIssue = null;
       let dictationModalOpener = null;
@@ -5054,6 +5056,7 @@ let statusDetailsHideTimer = null;
             if (transcriptId !== generationTranscriptId || !dictationContextIsCurrent()) return false;
             await saveDictationBeforeGeneration(generationTranscriptId);
             if (transcriptId !== generationTranscriptId || !dictationContextIsCurrent()) return false;
+            evidenceLinksController?.requestCompletionFor(generationTranscriptId);
             const response = await csrfFetch(`/api/v1/transcripts/${generationTranscriptId}/generate-output`, {
               method: 'POST',
               credentials: 'include',
@@ -5271,7 +5274,10 @@ let statusDetailsHideTimer = null;
         latestSplitAnalysis = workspace.consultation_split_analysis || null;
         latestSplitIntent = workspace.consultation_split_intent || null;
         latestSplitBatch = workspace.consultation_split_batch || null;
-        if (activeTranscriptChanged) templateSuggestionController.onTranscriptChanged();
+        if (activeTranscriptChanged) {
+          templateSuggestionController.onTranscriptChanged();
+          evidenceLinksController?.onTranscriptChanged();
+        }
         workspaceTranscriptPiiEntities = transcriptTurnsEditor?.dirty
           ? []
           : uniquePiiEntities(workspace.active_transcript_pii_entities || []);
@@ -6304,6 +6310,19 @@ let statusDetailsHideTimer = null;
         showNotice: showFlash,
       });
       telehealthUi.setOrdinaryControlsSync?.(() => setMicButtons(Boolean(captureController?.isCaptureUiActive?.())));
+      evidenceLinksController = createEvidenceLinksController({
+        panel: document.querySelector('[data-evidence-links-panel]'),
+        getTranscriptId: () => transcriptId,
+        isEnabled: () => userAppPreferences.evidence_links_enabled === true,
+        isCapturing: () => Boolean(captureController?.isCaptureUiActive?.() || telehealthUi?.isRecording?.()),
+        getElapsedMs: () => captureController?.getElapsedDurationMs?.() || 0,
+        getStatus: () => currentTranscriptStatus,
+        isReadyForCompletion: (explicit) => !isConsultationCaptureActive()
+          && (currentTranscriptStatus === 'ready' || (explicit && currentTranscriptStatus !== 'transcribing'))
+          && !transcriptTurnsEditor?.dirty && !noteEditorDirty && !noteAutosave.pending
+          && !workingNoteSaveAttempts.pending && !workingNoteClearAttempts.pending,
+      });
+      evidenceLinksController.attach();
 
       createGuidedTour({
         dom: {

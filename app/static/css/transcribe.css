@@ -4066,7 +4066,52 @@ flex-direction: column;
 min-width: 0;
 min-height: 0;
 padding: 1.4rem 1.5rem 1.5rem;
-overflow: hidden;
+overflow: auto;
+}
+
+.followup-output-v3 [hidden] { display: none !important; }
+
+.followup-request-v3 {
+flex: 0 0 auto;
+max-block-size: 55%;
+margin-block-start: 0.5rem;
+padding: 0.4rem 0.25rem;
+overflow: auto;
+}
+
+.followup-request-v3 summary {
+width: fit-content;
+color: var(--accent);
+cursor: pointer;
+font-weight: 650;
+}
+
+.followup-request-v3__text {
+max-inline-size: 72ch;
+margin-block: 0.3rem 0.5rem;
+overflow-wrap: anywhere;
+white-space: pre-wrap;
+}
+
+.followup-request-v3__label {
+display: block;
+margin-block: 0.25rem;
+font-weight: 650;
+}
+
+.followup-request-editor-v3 textarea {
+width: 100%;
+padding: 0.5rem 0.75rem;
+resize: vertical;
+border: 1px solid var(--border-strong);
+border-radius: 0.72rem;
+background: var(--card);
+line-height: 1.35;
+}
+
+.followup-output-card-v2.followup-request-editor-v3 {
+flex: 0 0 auto;
+gap: 0.65rem;
 }
 
 .followup-output-card-v2 {
@@ -4084,6 +4129,17 @@ height: 100%;
 min-height: 0;
 overflow: auto;
 resize: none;
+}
+
+[data-latest-followup-output][data-latest-followup-status="ready"] {
+flex: 0 0 auto;
+}
+
+[data-latest-followup-status="ready"] .followup-output-body-input-v2 {
+field-sizing: content;
+height: auto;
+min-height: 1.85em;
+max-height: min(24rem, 40vh);
 }
 
 .followup-delete-action-v3,

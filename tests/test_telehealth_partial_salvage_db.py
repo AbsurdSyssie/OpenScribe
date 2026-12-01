@@ -591,3 +591,32 @@ def test_partial_source_listing_is_oldest_first_paginated_and_owner_filtered(
     assert page.next_offset == 2
     assert [item.capture_session_id for item in next_page.items] == [captures[2].id]
     assert next_page.next_offset is None
+
+
+def test_transferred_partial_capture_remains_readable_only_to_owner(db_session, make_team, make_user):
+    from app.services.team_transfer_scope import move_consultation_scope
+    from app.services.telehealth_api import partial_telehealth_capture_details, telehealth_capture_detail
+
+    source = make_team(name="Partial capture source")
+    destination = make_team(name="Partial capture destination")
+    owner = make_user(email="partial-transfer@example.com", password="password-1", team=source)
+    other = make_user(email="partial-transfer-other@example.com", password="password-1", team=destination)
+    transcript = _transcript(db_session, owner)
+    capture, parts, _jobs = _capture(db_session, owner, transcript)
+    capture.status = "partial"
+    db_session.flush()
+    moved_at = utcnow()
+    move_consultation_scope(db_session, owner=owner, source_team_id=source.id,
+                            destination_team_id=destination.id, now=moved_at)
+    owner.team_id = destination.id
+    db_session.flush()
+
+    detail = telehealth_capture_detail(db_session, owner, transcript_id=transcript.id, capture_session_id=capture.id)
+    page = partial_telehealth_capture_details(db_session, owner, transcript_id=transcript.id)
+    assert [item.capture_session_id for item in page.items] == [capture.id]
+    assert {part.id for part in detail.parts} == {part.id for part in parts.values()}
+    assert not any(part.retry_available for part in detail.parts)
+    assert capture.team_id == source.id and all(part.team_id == source.id for part in parts.values())
+    with pytest.raises(AppError) as denied:
+        telehealth_capture_detail(db_session, other, transcript_id=transcript.id, capture_session_id=capture.id)
+    assert denied.value.status_code == 403

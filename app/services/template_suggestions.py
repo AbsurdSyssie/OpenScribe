@@ -170,6 +170,8 @@ def queue_template_suggestion(
     db: Session, actor: User, *, transcript_id: UUID, selected_template_id: UUID | None = None,
 ) -> TemplateSuggestionJob | None:
     """Claim the transcript once and commit job, quota, and outbox atomically."""
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     _log("template_suggestion_queue_started", transcript_id=transcript_id)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
     transcript = db.scalar(select(Transcript).where(Transcript.id == transcript.id).with_for_update())
@@ -180,7 +182,11 @@ def queue_template_suggestion(
         db.commit()
         _log("template_suggestion_queue_skipped", transcript_id=transcript.id, reason_code="preference_disabled")
         return None
-    existing = db.scalar(select(TemplateSuggestionJob).where(TemplateSuggestionJob.transcript_id == transcript.id))
+    existing = db.scalar(select(TemplateSuggestionJob).where(
+        TemplateSuggestionJob.transcript_id == transcript.id,
+        TemplateSuggestionJob.team_id == transcript.team_id,
+        (TemplateSuggestionJob.created_at >= transcript.last_team_transfer_at) if transcript.last_team_transfer_at is not None else True,
+    ).order_by(TemplateSuggestionJob.created_at.desc()).limit(1))
     if existing is not None:
         db.commit()
         _log("template_suggestion_queue_reused", job=existing, status=existing.status.value)
@@ -308,7 +314,7 @@ def queue_template_suggestion(
 
 
 def get_template_suggestion(db: Session, actor: User, *, transcript_id: UUID) -> tuple[TemplateSuggestionJob | None, dict | None]:
-    get_active_owner_transcript(db, actor, transcript_id=transcript_id)
+    transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
     if not template_suggestions_enabled(db, actor):
         _log("template_suggestion_status_read", transcript_id=transcript_id, status="not_eligible", has_suggestion=False, reason_code="preference_disabled")
         return None, None
@@ -316,7 +322,8 @@ def get_template_suggestion(db: Session, actor: User, *, transcript_id: UUID) ->
         TemplateSuggestionJob.transcript_id == transcript_id,
         TemplateSuggestionJob.owner_user_id == actor.id,
         TemplateSuggestionJob.team_id == actor.team_id,
-    ))
+        (TemplateSuggestionJob.created_at >= transcript.last_team_transfer_at) if transcript.last_team_transfer_at is not None else True,
+    ).order_by(TemplateSuggestionJob.created_at.desc()).limit(1))
     if job is None or job.status is not TemplateSuggestionStatus.completed:
         _log(
             "template_suggestion_status_read",

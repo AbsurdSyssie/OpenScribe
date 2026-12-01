@@ -124,6 +124,7 @@ from ..services.stt import (
 from ..services.templates import (
     GPT_OSS_CHECKER_MIN_COMPLETION_TOKENS,
     NOTE_GENERATION_LENGTH_TOKEN_CAPS,
+    generated_document_follow_up_context,
     generated_document_llm_request_payload as generated_document_llm_request_payload_service,
     generated_document_section_text as generated_document_section_text_service,
     generated_document_text as generated_document_text_service,
@@ -641,6 +642,8 @@ def generated_document_response(
             # title remains the safe fallback.
             pass
     payload["content_hydrated"] = include_content
+    payload["follow_up_prompt_text"] = None
+    payload["follow_up_context_text"] = None
     payload["hallucination_check_bucket"] = _hallucination_check_bucket(document.hallucination_check_status)
     payload["structured_section_definitions_json"] = (
         document.structured_section_definitions_json
@@ -650,7 +653,9 @@ def generated_document_response(
     # Decrypting all historical documents on every SSE tick scales with total
     # consultation history, even when the clinician views only one document.
     if include_content:
-        payload["follow_up_prompt_text"] = generated_document_text_service(db, document=document, field="follow_up_prompt_text") or None
+        if actor is not None and actor.id == document.owner_user_id:
+            payload["follow_up_prompt_text"] = generated_document_text_service(db, document=document, field="follow_up_prompt_text") or None
+            payload["follow_up_context_text"] = generated_document_follow_up_context(db, document=document)
         payload["original_output_text"] = generated_document_text_service(db, document=document, field="original_output_text_encrypted")
         payload["edited_output_text"] = generated_document_text_service(db, document=document, field="edited_output_text_encrypted")
         payload["llm_request_payload_json"] = generated_document_llm_request_payload_service(db, document=document)
@@ -678,7 +683,6 @@ def generated_document_response(
         ]
     else:
         payload.update({
-            "follow_up_prompt_text": None,
             "original_output_text": "",
             "edited_output_text": "",
             "llm_request_payload_json": None,
@@ -1067,6 +1071,7 @@ def render_admin(
     usage_page_view: str = "team",
     admin_create_team_open: bool = False,
     admin_create_team_values: dict[str, object] | None = None,
+    team_transfer: dict[str, object] | None = None,
     legal_context: dict[str, object] | None = None,
 ):
     workspace_team_tabs = {"overview", "members", "quotas", "provider-policy", "stt", "llm", "deidentification", "security-data"}
@@ -1420,6 +1425,7 @@ def render_admin(
         "users": users,
         "selected_team": selected_team,
         "selected_team_users": selected_team_users,
+        "team_transfer": team_transfer,
         "scribe_terms_acceptances_by_user": scribe_terms_acceptances_by_user,
         "selected_quota_member": selected_quota_member,
         "eligible_quota_users": eligible_quota_users,

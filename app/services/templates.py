@@ -4520,6 +4520,20 @@ def _generation_steering_text(db: Session, *, document: GeneratedDocument) -> st
     ).strip()
 
 
+def generated_document_follow_up_context(db: Session, *, document: GeneratedDocument) -> str | None:
+    if document.generator_type not in {
+        GeneratedDocumentGeneratorType.followup,
+        GeneratedDocumentGeneratorType.quick_action,
+    }:
+        return None
+    if document.generation_steering_text_encrypted is not None:
+        return _generation_steering_text(db, document=document) or None
+    if document.generator_type is GeneratedDocumentGeneratorType.quick_action:
+        _, _, legacy_context = (document.prompt_snapshot_text or "").partition(QUICK_ACTION_CONTEXT_MARKER)
+        return legacy_context.strip() or None
+    return None
+
+
 def _redact_dynamic_prompt_text(
     db: Session,
     text: str | None,
@@ -5027,6 +5041,8 @@ def queue_document_generation_from_template(
     expected_source_revision: int | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
     transcript, waiting_for_transcript = _ensure_generation_can_be_queued(
         db, transcript=transcript, expected_source_revision=expected_source_revision,
@@ -5103,6 +5119,8 @@ def queue_followup_generation(
     expected_source_revision: int | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
     transcript, waiting_for_transcript = _ensure_generation_can_be_queued(
         db, transcript=transcript, expected_source_revision=expected_source_revision,
@@ -5170,6 +5188,8 @@ def queue_quick_action_generation(
     expected_source_revision: int | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
     transcript, waiting_for_transcript = _ensure_generation_can_be_queued(
         db, transcript=transcript, expected_source_revision=expected_source_revision,
@@ -5343,9 +5363,11 @@ def _queue_template_document_regeneration(
         raise AppError(422, "business_rule_violation", "Only template notes can be regenerated")
     if source_document.status not in {GeneratedDocumentStatus.ready, GeneratedDocumentStatus.failed}:
         raise AppError(409, "conflict", "This note is still being generated")
+    if (source_document.team_id != scope.transcript.team_id or
+        (scope.transcript.last_team_transfer_at is not None and source_document.created_at < scope.transcript.last_team_transfer_at)):
+        raise AppError(409, "generation_source_transferred", "Generate a new note using a template available in your current team.")
     if (
         source_document.transcript_id != scope.transcript.id
-        or source_document.team_id != scope.transcript.team_id
         or source_document.retention_expires_at != scope.transcript.retention_expires_at
     ):
         raise AppError(
@@ -5567,10 +5589,13 @@ def queue_generated_document_regeneration(
     generated_document_id: UUID,
     steering_text: str | None = None,
     steering_preset: RegenerationSteeringPreset | None = None,
+    follow_up_prompt_text: str | None = None,
     request: Request | None = None,
 ) -> GeneratedDocument:
     """Queue a new immutable revision for one generated document."""
     _require_team_member(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     source_document = db.get(GeneratedDocument, generated_document_id)
     if source_document is None:
         raise AppError(
@@ -5588,6 +5613,23 @@ def queue_generated_document_regeneration(
             "forbidden",
             "Generated document access is restricted to the owning user",
         )
+    replacement_prompt_text = None
+    if follow_up_prompt_text is not None:
+        if source_document.generator_type is not GeneratedDocumentGeneratorType.followup:
+            raise AppError(
+                422,
+                "business_rule_violation",
+                "Only custom follow-ups accept a replacement request",
+                {"field": "follow_up_prompt_text"},
+            )
+        replacement_prompt_text = follow_up_prompt_text.strip()
+        if not replacement_prompt_text or len(replacement_prompt_text) > 4000:
+            raise AppError(
+                422,
+                "validation_error",
+                "Follow-up text must be between 1 and 4000 characters",
+                {"field": "follow_up_prompt_text"},
+            )
     clean_steering_text = _combined_regeneration_steering(
         steering_text=steering_text,
         steering_preset=steering_preset,
@@ -5624,6 +5666,9 @@ def queue_generated_document_regeneration(
         actor,
         transcript_id=source_document.transcript_id,
     )
+    if (source_document.team_id != transcript.team_id or
+        (transcript.last_team_transfer_at is not None and source_document.created_at < transcript.last_team_transfer_at)):
+        raise AppError(409, "generation_source_transferred", "Create a new follow-up using an action available in your current team.")
     transcript, waiting_for_transcript = _ensure_generation_can_be_queued(
         db,
         transcript=transcript,
@@ -5636,7 +5681,7 @@ def queue_generated_document_regeneration(
         )
 
     if source_document.generator_type is GeneratedDocumentGeneratorType.followup:
-        base_prompt_text = generated_document_text(
+        base_prompt_text = replacement_prompt_text or generated_document_text(
             db,
             document=source_document,
             field="follow_up_prompt_text",

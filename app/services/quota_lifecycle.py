@@ -391,14 +391,16 @@ def _fail_document(db: Session, document_id: UUID, error_code: str, now: datetim
     root = db.scalar(select(Transcript).where(Transcript.id == identity.transcript_id).with_for_update())
     document = db.scalar(select(GeneratedDocument).where(GeneratedDocument.id == document_id).with_for_update())
     permitted = {GeneratedDocumentStatus.queued}
-    if error_code == PROVIDER_ATTEMPT_OUTCOME_UNKNOWN:
+    if error_code in {PROVIDER_ATTEMPT_OUTCOME_UNKNOWN, "team_transfer_cancelled"}:
         permitted.add(GeneratedDocumentStatus.processing)
     if document is None or document.status not in permitted:
         return False
     checkpoint = (document.document_mode is TemplateMode.structured and document.validated_draft_at is not None
         and document.original_output_text_encrypted and document.edited_output_text_encrypted
         and bool(document.sections) and all(section.original_text_encrypted and section.edited_text_encrypted for section in document.sections))
-    if checkpoint and root is not None and root.retention_expires_at > now and error_code == PROVIDER_ATTEMPT_OUTCOME_UNKNOWN:
+    if checkpoint and root is not None and root.retention_expires_at > now and error_code in {
+        PROVIDER_ATTEMPT_OUTCOME_UNKNOWN, "team_transfer_cancelled",
+    }:
         document.status = GeneratedDocumentStatus.ready
         document.error_code = None
         document.error_message = None
@@ -434,7 +436,7 @@ def _fail_ingestion_job(db: Session, job_id: UUID, error_code: str, now: datetim
     transcript = db.scalar(select(Transcript).where(Transcript.id == identity.transcript_id).with_for_update())
     job = db.scalar(select(TranscriptIngestionJob).where(TranscriptIngestionJob.id == job_id).with_for_update())
     permitted = {TranscriptIngestionJobStatus.queued}
-    if error_code == PROVIDER_ATTEMPT_OUTCOME_UNKNOWN:
+    if error_code in {PROVIDER_ATTEMPT_OUTCOME_UNKNOWN, "team_transfer_cancelled"}:
         permitted.add(TranscriptIngestionJobStatus.processing)
     if job is None or job.status not in permitted:
         return False

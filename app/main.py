@@ -830,6 +830,7 @@ def _is_scribe_clinical_api_path(path: str) -> bool:
         "/api/v1/transcripts",
         "/api/v1/transcribe",
         "/api/v1/generated-documents",
+        "/api/v1/capture-activity",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in prefixes)
 

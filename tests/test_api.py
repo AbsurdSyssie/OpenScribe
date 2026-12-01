@@ -11869,6 +11869,51 @@ def test_followup_regeneration_uses_fresh_sources_new_steering_and_current_provi
         "edited_output_text_encrypted",
     ) == "DO NOT REUSE THIS EDITED OUTPUT"
 
+    assert regenerated.json()["follow_up_context_text"] == "Use plain language."
+    replacement = client.post(
+        f"/api/v1/generated-documents/{regenerated_document.id}/regenerate",
+        json={"follow_up_prompt_text": "  Write a reminder to book a review.  "},
+    )
+    assert replacement.status_code == 202
+    replacement_payload = replacement.json()
+    assert replacement_payload["follow_up_prompt_text"] == "Write a reminder to book a review."
+    assert replacement_payload["follow_up_context_text"] is None
+    replacement_document = process_generated_document(
+        db_session, document_id=UUID(replacement_payload["id"])
+    )
+    assert replacement_document.status is GeneratedDocumentStatus.ready
+    assert is_encrypted_envelope(replacement_document.follow_up_prompt_text)
+    replacement_request = json.dumps(provider_requests[-1])
+    assert "Write a reminder to book a review." in replacement_request
+    assert "Write a patient follow-up message." not in replacement_request
+    assert "Use plain language." not in replacement_request
+
+    history = client.get(f"/api/v1/transcripts/{transcript_id}/generated-documents")
+    assert history.status_code == 200
+    documents_by_id = {document["id"]: document for document in history.json()}
+    assert documents_by_id[str(source_document.id)]["edited_output_text"] == "DO NOT REUSE THIS EDITED OUTPUT"
+    assert documents_by_id[str(regenerated_document.id)]["follow_up_prompt_text"] == "Write a patient follow-up message."
+    assert documents_by_id[str(regenerated_document.id)]["follow_up_context_text"] == "Use plain language."
+
+    workspace = client.get(
+        "/api/v1/transcribe/workspace",
+        params={
+            "transcript_id": str(transcript_id),
+            "compact_documents": "true",
+            "selected_followup_document_id": str(regenerated_document.id),
+        },
+    )
+    assert workspace.status_code == 200
+    compact_documents = {document["id"]: document for document in workspace.json()["generated_documents"]}
+    selected = compact_documents[str(regenerated_document.id)]
+    assert selected["content_hydrated"] is True
+    assert selected["follow_up_prompt_text"] == "Write a patient follow-up message."
+    assert selected["follow_up_context_text"] == "Use plain language."
+    summary = compact_documents[str(source_document.id)]
+    assert summary["content_hydrated"] is False
+    assert summary["follow_up_prompt_text"] is None
+    assert summary["follow_up_context_text"] is None
+
 
 def test_quick_action_regeneration_discards_legacy_steering_and_enforces_owner_and_terminal_state(
     client,
@@ -11961,6 +12006,8 @@ def test_quick_action_regeneration_discards_legacy_steering_and_enforces_owner_a
         },
     )
     assert queued.status_code == 202
+    assert queued.json()["follow_up_context_text"] == "New-format steering."
+    assert queued.json()["follow_up_prompt_text"] is None
     source_document = db_session.get(GeneratedDocument, UUID(queued.json()["id"]))
     assert source_document is not None
     still_running = client.post(
@@ -12001,10 +12048,24 @@ def test_quick_action_regeneration_discards_legacy_steering_and_enforces_owner_a
     source_document.generation_steering_text_encrypted = None
     db_session.add(source_document)
     db_session.commit()
+    listed = client.get(f"/api/v1/transcripts/{transcript_id}/generated-documents")
+    assert listed.status_code == 200
+    assert listed.json()[0]["follow_up_context_text"] == "LEGACY STEERING MUST NOT BE REUSED"
+    invalid = client.post(
+        f"/api/v1/generated-documents/{source_document.id}/regenerate",
+        json={"follow_up_prompt_text": "Replace the reusable Quick Action instructions."},
+    )
+    assert_error(
+        invalid,
+        status_code=422,
+        code="business_rule_violation",
+        message="Only custom follow-ups accept a replacement request",
+    )
     regenerated = client.post(
         f"/api/v1/generated-documents/{source_document.id}/regenerate"
     )
     assert regenerated.status_code == 202
+    assert regenerated.json()["follow_up_context_text"] is None
     regenerated_document = db_session.get(
         GeneratedDocument,
         UUID(regenerated.json()["id"]),
@@ -12025,6 +12086,20 @@ def test_quick_action_regeneration_discards_legacy_steering_and_enforces_owner_a
     assert "LEGACY STEERING MUST NOT BE REUSED" not in regenerated_request
     assert "New-format steering." not in regenerated_request
     assert "EDITED ASSET INSTRUCTION MUST NOT BE REUSED" not in regenerated_request
+
+    revised = client.post(
+        f"/api/v1/generated-documents/{source_document.id}/regenerate",
+        json={"steering_text": "Include the review date."},
+    )
+    assert revised.status_code == 202
+    assert revised.json()["follow_up_context_text"] == "Include the review date."
+    revised_document = process_generated_document(db_session, document_id=UUID(revised.json()["id"]))
+    assert revised_document.status is GeneratedDocumentStatus.ready
+    assert is_encrypted_envelope(revised_document.generation_steering_text_encrypted)
+    revised_request = json.dumps(provider_requests[-1])
+    assert "Write a short patient update." in revised_request
+    assert "Include the review date." in revised_request
+    assert "LEGACY STEERING MUST NOT BE REUSED" not in revised_request
 
     client.post("/api/v1/auth/logout")
     login(client, email=other.email, password="password-3")

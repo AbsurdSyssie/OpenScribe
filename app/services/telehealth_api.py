@@ -29,7 +29,6 @@ def telehealth_capture_detail(
         TelehealthCaptureSession.id == capture_session_id,
         TelehealthCaptureSession.transcript_id == transcript.id,
         TelehealthCaptureSession.owner_user_id == owner.id,
-        TelehealthCaptureSession.team_id == transcript.team_id,
     ))
     if capture is None:
         raise AppError(404, "not_found", "Telehealth capture was not found.")
@@ -37,7 +36,7 @@ def telehealth_capture_detail(
         TelehealthCapturePart.session_id == capture.id,
         TelehealthCapturePart.transcript_id == transcript.id,
         TelehealthCapturePart.owner_user_id == owner.id,
-        TelehealthCapturePart.team_id == transcript.team_id,
+        TelehealthCapturePart.team_id == capture.team_id,
     ).order_by(TelehealthCapturePart.channel.asc(), TelehealthCapturePart.sequence_no.asc())))
     jobs = {
         job.id: job for job in db.scalars(select(TranscriptIngestionJob).where(
@@ -48,6 +47,10 @@ def telehealth_capture_detail(
     }
     now = utcnow()
     submitted = any(part.ingestion_job_id is not None for part in parts)
+    current_capture = capture.team_id == transcript.team_id and (
+        transcript.last_team_transfer_at is None
+        or capture.created_at >= transcript.last_team_transfer_at
+    )
     return TelehealthCaptureDetail(
         capture_session_id=capture.id,
         transcript_id=transcript.id,
@@ -67,7 +70,8 @@ def telehealth_capture_detail(
             source_audio_duration_seconds=part.source_audio_duration_seconds,
             ingestion_job_id=part.ingestion_job_id,
             retry_available=bool(
-                (job := jobs.get(part.ingestion_job_id)) is not None
+                current_capture
+                and (job := jobs.get(part.ingestion_job_id)) is not None
                 and job.status is TranscriptIngestionJobStatus.failed
                 and job.source_audio_vault_ref
                 and job.source_audio_expires_at is not None
@@ -79,7 +83,7 @@ def telehealth_capture_detail(
                 and job.applied_at is not None
             ),
         ) for part in parts],
-        can_use_available_transcript=capture.status == "failed" and submitted,
+        can_use_available_transcript=current_capture and capture.status == "failed" and submitted,
         recording_started_at=capture.recording_started_at,
         recording_stopped_at=capture.recording_stopped_at,
     )
@@ -133,7 +137,6 @@ def partial_telehealth_capture_details(
     rows = list(db.scalars(select(TelehealthCaptureSession.id).where(
         TelehealthCaptureSession.transcript_id == transcript.id,
         TelehealthCaptureSession.owner_user_id == owner.id,
-        TelehealthCaptureSession.team_id == transcript.team_id,
         TelehealthCaptureSession.status == "partial",
     ).order_by(
         TelehealthCaptureSession.created_at.asc(),

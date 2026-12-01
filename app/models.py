@@ -1690,6 +1690,7 @@ class Transcript(Base):
         Enum(TranscriptStatus), default=TranscriptStatus.recording, nullable=False
     )
     next_live_chunk_sequence_no_applied: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    last_team_transfer_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retention_days_applied: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
     retention_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -1725,8 +1726,8 @@ class Transcript(Base):
         back_populates="transcript",
         cascade="all, delete-orphan",
     )
-    template_suggestion_job: Mapped["TemplateSuggestionJob | None"] = relationship(
-        back_populates="transcript", uselist=False, cascade="all, delete-orphan"
+    template_suggestion_jobs: Mapped[list["TemplateSuggestionJob"]] = relationship(
+        back_populates="transcript", cascade="all, delete-orphan"
     )
     post_consultation_dictation: Mapped["PostConsultationDictation | None"] = relationship(
         back_populates="transcript",
@@ -2132,7 +2133,7 @@ class TranscriptManualPiiEntity(Base):
 class TemplateSuggestionJob(Base):
     __tablename__ = "template_suggestion_jobs"
     __table_args__ = (
-        UniqueConstraint("transcript_id", name="uq_template_suggestion_jobs_transcript"),
+        Index("ix_template_suggestion_jobs_transcript", "transcript_id"),
         CheckConstraint(
             "(status = 'queued' AND started_at IS NULL AND completed_at IS NULL) OR "
             "(status = 'processing' AND started_at IS NOT NULL AND completed_at IS NULL) OR "
@@ -2170,7 +2171,7 @@ class TemplateSuggestionJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
-    transcript: Mapped[Transcript] = relationship(back_populates="template_suggestion_job")
+    transcript: Mapped[Transcript] = relationship(back_populates="template_suggestion_jobs")
 
 
 class TranscriptIngestionJob(Base):
@@ -3391,3 +3392,4 @@ def transcript_expiry(days: int) -> datetime:
 # Register owner-scoped telehealth metadata with the shared SQLAlchemy Base.
 # Keep these new capture tables independent of legacy ingestion-job ordering.
 from .models_telehealth import TelehealthCaptureSession, TelehealthCapturePart  # noqa: E402,F401
+from .models_team_transfer import TeamTransferRequest, ConsultationFormerTeam, CaptureActivityLease  # noqa: E402,F401

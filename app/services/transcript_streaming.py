@@ -310,6 +310,11 @@ def start_transcript_stream(
         raise ValueError("invalid stream purpose")
     snapshot = _selection_snapshot(selection_snapshot)
     locked_owner, transcript = _lock_owner_transcript(db, owner_user_id=owner.id, transcript_id=transcript_id, now=now)
+    from app.services.capture_activity import assert_no_active_capture
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+
+    assert_owner_transfer_admission_open(db, owner_user_id=locked_owner.id)
+    assert_no_active_capture(db, owner_user_id=locked_owner.id)
     if purpose == "conversation" and transcript.ingestion_mode is not TranscriptIngestionMode.live_chunked:
         raise AppError(409, "stream_transcript_mode_unsupported", "Transcript is not configured for live capture")
     if purpose == "conversation" and transcript.status not in {TranscriptStatus.recording, TranscriptStatus.ready, TranscriptStatus.transcribing}:

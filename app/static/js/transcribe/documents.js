@@ -439,6 +439,7 @@ export function createDocumentNavigator({
     const focusAction = priorOpenMenu?.contains(priorFocus)
       ? (priorFocus === priorSummary ? 'summary'
         : priorFocus.closest('[data-followup-copy]') ? 'copy'
+          : priorFocus.closest('[data-followup-history-edit]') ? 'edit'
           : priorFocus.closest('[data-followup-delete]') ? 'delete' : null)
       : null;
     const preserveMenu = Boolean(priorDocumentId && priorTranscriptId
@@ -467,6 +468,7 @@ export function createDocumentNavigator({
           <summary aria-label="More actions for ${escapeHtml(title)}" aria-haspopup="menu" aria-expanded="false" title="More actions"><i data-lucide="ellipsis-vertical" aria-hidden="true"></i></summary>
           <div role="menu">
             <button type="button" role="menuitem" data-followup-copy>Copy</button>
+            <button type="button" role="menuitem" data-followup-history-edit ${['ready', 'failed'].includes(item.status) ? '' : 'disabled'}>Edit instructions</button>
             <button type="button" role="menuitem" class="followup-history-menu-v3__delete" data-followup-delete data-generated-document-id="${escapeHtml(item.id || '')}">Delete</button>
           </div>
         </details>
@@ -483,11 +485,13 @@ export function createDocumentNavigator({
       if (details) {
         details.open = true;
         details.querySelector('summary')?.setAttribute('aria-expanded', 'true');
-        focusAfterRender = focusAction === 'copy'
-          ? details.querySelector('[data-followup-copy]')
-          : focusAction === 'delete'
-            ? details.querySelector('[data-followup-delete]')
-            : focusAction === 'summary' ? details.querySelector('summary') : null;
+        const actionSelector = {
+          summary: 'summary',
+          copy: '[data-followup-copy]',
+          edit: '[data-followup-history-edit]:not([disabled])',
+          delete: '[data-followup-delete]',
+        }[focusAction];
+        if (actionSelector) focusAfterRender = details.querySelector(actionSelector) || details.querySelector('summary');
       }
     }
     window.document.dispatchEvent(new window.CustomEvent('transcribe:followup-history-rendered'));

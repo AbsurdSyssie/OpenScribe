@@ -883,3 +883,30 @@ Reconciled on 19 October 2026 against `97da191926db1da74fdf741e01f4f8490d60f6c8`
 - The quota bars included inline `style="width: ..."` attributes, which strict style-attribute CSP blocks and the existing security test detects.
 - Resolution: removed the redundant inline attributes while retaining the bounded `data-style-width-pct` values and progress-bar ARIA. Existing `applyPercentageStyle` and `setQuotaBarWidths` code in `app/templates/admin_mockup.html` applies these values through CSSOM for initial and dynamically loaded quota views.
 - Verification: `tests/test_csrf_browser.py::test_dynamic_cssom_mutations_work_under_strict_style_attribute_csp` passed as part of the final browser pair (2 passed, 4 warnings).
+
+### OPENAI-COMPATIBLE-429-ERROR-ENVELOPE — 2026-11-24
+
+- Discovery commit: `41941202fbd45c983716737a30d21a5bde812e88` (working-tree capacity smoke).
+- Location: `app/services/llm_adapters/runtime.py::translate_openai_generation_error` and `_retry_details`, with the pinned OpenAI SDK 2.26.0.
+- Exact excerpts: the SDK uses `data = body.get("error", body)`; the adapter then uses `error = body.get("error")` on the exception body.
+- Observed problem: a synthetic HTTP 429 with the conventional wire envelope `{"error":{"code":"rate_limit_exceeded"}}` reached the app as a 429 without the temporary-capacity flag. Two queued jobs in the disposable smoke each received one such response and failed without replay. A synthetic SDK mock confirmed that the adapter recognizes the code when the exception body still contains a nested error.
+- Likely impact: OpenAI-compatible providers using the conventional envelope can lose the temporary-capacity retry even when they return a recognized code. Live provider behavior was not measured.
+- Follow-up: assess the provider error normalization contract and cover the real SDK exception shape with a synthetic transport test while preserving hard-quota and unknown-error rules. The capacity harness exercises the current retry behavior with a synthetic envelope the adapter recognizes. The runtime adapter was left outside this benchmark change.
+
+### TRANSCRIPT-RENDER-GUARD-ASSERTION-DRIFT — 2026-11-30
+
+- Discovery commit: `54c0f4489e6170046374f8319b409194f451b579` (baseline with existing transcript editor changes in the working tree).
+- Location: `tests/test_web_refactor.py::test_transcribe_transcript_render_guard_owns_transcript_dom_updates` and `app/static/js/transcribe/app.js::renderDraft`.
+- Observed problem: the assertion expects a direct `renderHighlightedTranscript(nextText, ...)` call. The existing masked preview path passes `piiMasked ? transcriptDraftEditor.savedSourceText : nextText` instead. The static assertion fails and does not establish a runtime masking defect.
+- Scope: transcript rendering is outside the Follow Ups change.
+- Follow-up: reconcile the assertion with the masked preview behavior and verify that masked rendering uses the saved source.
+- Resolution: the rendering assertion now requires the masked branch to use the saved transcript source.
+
+### TRANSCRIPT-CLINICAL-NLP-ASSERTION-DRIFT — 2026-11-30
+
+- Discovery commit: `54c0f4489e6170046374f8319b409194f451b579` (baseline with existing transcript editor changes in the working tree).
+- Location: `tests/test_admin_ui.py::test_transcribe_frontend_uses_global_template_selector_for_generation_controls` and the workspace refresh in `app/static/js/transcribe/app.js`.
+- Observed problem: the test expects an unconditional assignment from `workspace.active_transcript_clinical_nlp_status`. The existing code gates the assignment on `sourceMatchesWorkspace`, so the static assertion fails.
+- Scope: Clinical NLP refresh behavior is outside the Follow Ups change.
+- Follow-up: verify that stale workspace payloads cannot replace the current transcript's Clinical NLP status, then update the assertion to cover that behavior.
+- Resolution: the assertion now requires the workspace to clear Clinical NLP status when the response does not match the current source.

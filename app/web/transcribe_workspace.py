@@ -113,6 +113,7 @@ from ..services.transcripts import (
     working_note_detail as working_note_detail_service,
 )
 from ..services.redaction import (
+    current_redaction_scope_filters,
     detected_pii_dismissed_entity_ids,
     redaction_entity_original_value as redaction_entity_original_value_service,
     redaction_source_offsets,
@@ -800,8 +801,6 @@ def _structured_current_version(db: Session, transcript: Transcript) -> Transcri
 
 
 def _flat_current_version(db: Session, transcript: Transcript) -> TranscriptVersion | None:
-    from ..services.transcripts import current_saved_transcript_version
-
     if transcript.status is not TranscriptStatus.ready:
         return None
     draft_text = transcript_draft_text_service(db, transcript=transcript) or ""
@@ -819,7 +818,10 @@ def _latest_clinical_run(
     query = select(ClinicalEntityRun).where(
         ClinicalEntityRun.transcript_id == transcript.id,
         ClinicalEntityRun.owner_user_id == transcript.owner_user_id,
+        ClinicalEntityRun.team_id == transcript.team_id,
     )
+    if transcript.last_team_transfer_at is not None:
+        query = query.where(ClinicalEntityRun.created_at >= transcript.last_team_transfer_at)
     if transcript.current_draft_turns_encrypted is None:
         if flat_version_id is None:
             return None
@@ -848,6 +850,7 @@ def transcript_pii_entities_response(
     query = select(RedactionRun).where(
         RedactionRun.transcript_id == transcript.id,
         RedactionRun.owner_user_id == transcript.owner_user_id,
+        *current_redaction_scope_filters(transcript),
     )
     redaction_run = db.scalar(
         query.where(RedactionRun.transcript_version_id == version_id)
@@ -925,6 +928,7 @@ def transcript_redaction_status_response(db: Session, transcript: Transcript | N
     query = select(RedactionRun).where(
         RedactionRun.transcript_id == transcript.id,
         RedactionRun.owner_user_id == transcript.owner_user_id,
+        *current_redaction_scope_filters(transcript),
     )
     structured = transcript.current_draft_turns_encrypted is not None
     version = _structured_current_version(db, transcript) if structured else _flat_current_version(db, transcript)

@@ -74,6 +74,7 @@ from app.services.content_crypto import (
     keyed_digest_for_owner,
 )
 from app.services.redaction import (
+    current_redaction_scope_filters,
     effective_redaction_text_and_phi_index,
     ensure_redaction_run_for_transcript_version,
     next_placeholder_index,
@@ -625,6 +626,8 @@ def _create_transcript_row(
     ) or owner
     if owner.is_system_admin or owner.team_id is None:
         raise AppError(403, "forbidden", "System-admin accounts cannot own transcript content")
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
     if owner.team is None:
         raise AppError(404, "not_found", "Team not found", {"resource": "team", "team_id": str(owner.team_id)})
 
@@ -933,29 +936,6 @@ def _latest_matching_transcript_version(
         elif existing_text.strip() == plaintext.strip():
             return version
     return None
-
-
-def _create_or_reuse_transcript_version_from_text(
-    db: Session,
-    *,
-    transcript: Transcript,
-    owner_user_id: UUID,
-    plaintext: str,
-) -> TranscriptVersion:
-    existing = _latest_matching_transcript_version(db, transcript=transcript, plaintext=plaintext)
-    if existing is not None:
-        if existing.content_digest is None:
-            existing.content_digest = _transcript_version_content_digest(
-                db, owner_user_id=owner_user_id, transcript_id=transcript.id, plaintext=plaintext,
-            )
-            db.add(existing)
-        return existing
-    return _create_transcript_version_from_text(
-        db,
-        transcript=transcript,
-        owner_user_id=owner_user_id,
-        plaintext=plaintext,
-    )
 
 
 def _attempt_preview_redaction(db: Session, *, transcript_version: TranscriptVersion) -> None:
@@ -1732,6 +1712,7 @@ def redacted_transcript_copy_text(
             RedactionRun.transcript_id == transcript.id,
             RedactionRun.transcript_version_id == transcript_version.id,
             RedactionRun.owner_user_id == owner.id,
+            *current_redaction_scope_filters(transcript),
         )
         .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
         .limit(1)
@@ -1795,6 +1776,9 @@ def _lock_split_source_writer_transcript(db: Session, owner: User, *, transcript
             "Transcript not found",
             {"resource": "transcript", "transcript_id": str(transcript_id)},
         )
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+
+    assert_owner_transfer_admission_open(db, owner_user_id=scope.owner.id)
     return scope.transcript
 
 
@@ -2608,6 +2592,8 @@ def queue_audio_chunk_ingestion(
     stream_session = None
     stream_recovery_deadline = None
     if _stream_recovery_window_id is None:
+        from app.services.team_transfer import assert_owner_transfer_admission_open
+        assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
         assert_no_unresolved_stream_session(db, transcript_id=transcript.id)
     else:
         stream_window = db.scalar(select(TranscriptStreamWindow).where(
@@ -3031,6 +3017,10 @@ def retry_audio_file_ingestion(
     latest_job = latest_ingestion_job_for_transcript(db, transcript_id=transcript.id)
     if latest_job is None or latest_job.job_kind is not TranscriptIngestionJobKind.audio_file:
         raise AppError(409, "ingestion_retry_unavailable", "There is no failed uploaded audio available to retry for this session")
+    # A transferred file retry creates a new destination-scoped job and must
+    # not reuse the old team's diarization policy snapshot.
+    transferred_job = (latest_job.team_id != transcript.team_id or
+        (transcript.last_team_transfer_at is not None and latest_job.created_at < transcript.last_team_transfer_at))
     # Legacy file retry requeues a NEW ordinary job. A telehealth source must
     # instead retry its original job so channel provenance and session finalization
     # cannot be detached or applied as unlabelled audio.
@@ -3059,7 +3049,7 @@ def retry_audio_file_ingestion(
         source_audio_vault_ref=latest_job.source_audio_vault_ref,
         source_audio_expires_at=latest_job.source_audio_expires_at,
         exclude_job_ids=(latest_job.id,),
-        _diarisation_snapshot_job=latest_job,
+        _diarisation_snapshot_job=None if transferred_job else latest_job,
     )
     latest_job.source_audio_blob = None
     latest_job.source_audio_vault_ref = None
@@ -3108,6 +3098,18 @@ def retry_failed_audio_ingestion(
     if locked is None:
         raise AppError(409, "ingestion_retry_unavailable", "The failed audio is no longer available to retry. Provide the audio again.")
     job, transcript = locked
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+    if (job.team_id != transcript.team_id or
+        (transcript.last_team_transfer_at is not None and job.created_at < transcript.last_team_transfer_at)):
+        latest = latest_ingestion_job_for_transcript(db, transcript_id=transcript.id)
+        is_telehealth = db.scalar(select(TelehealthCapturePart.id).where(
+            TelehealthCapturePart.ingestion_job_id == job.id,
+        ).limit(1)) is not None
+        if job.job_kind is TranscriptIngestionJobKind.audio_file and not is_telehealth and latest is not None and latest.id == job.id:
+            transcript, fresh_job, _, _ = retry_audio_file_ingestion(db, owner, transcript_id=transcript.id)
+            return transcript, fresh_job
+        raise AppError(409, "ingestion_retry_unavailable", "Provide the audio again after a team transfer.")
     if job.status is not TranscriptIngestionJobStatus.failed or not _retry_source_available(job):
         _release_ingestion_transaction(db)
         raise AppError(409, "ingestion_retry_unavailable", "The failed audio is no longer available to retry. Provide the audio again.")

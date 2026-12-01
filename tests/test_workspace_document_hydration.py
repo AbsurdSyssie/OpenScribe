@@ -50,9 +50,11 @@ def test_compact_document_summary_never_decrypts_clinical_text(
     document_decrypt = Mock(side_effect=AssertionError("historical document text was decrypted"))
     section_decrypt = Mock(side_effect=AssertionError("historical section was decrypted"))
     request_decrypt = Mock(side_effect=AssertionError("historical request payload was decrypted"))
+    followup_context = Mock(side_effect=AssertionError("historical follow-up context was decrypted"))
     monkeypatch.setattr(presentation, "generated_document_text_service", document_decrypt)
     monkeypatch.setattr(presentation, "generated_document_section_text_service", section_decrypt)
     monkeypatch.setattr(presentation, "generated_document_llm_request_payload_service", request_decrypt)
+    monkeypatch.setattr(presentation, "generated_document_follow_up_context", followup_context)
 
     summary = presentation.generated_document_response(
         db_session, doc, actor=owner, include_content=False,
@@ -65,10 +67,13 @@ def test_compact_document_summary_never_decrypts_clinical_text(
     assert summary.original_output_text == ""
     assert summary.edited_output_text == ""
     assert summary.llm_request_payload_json is None
+    assert summary.follow_up_prompt_text is None
+    assert summary.follow_up_context_text is None
     assert summary.sections == []
     document_decrypt.assert_not_called()
     section_decrypt.assert_not_called()
     request_decrypt.assert_not_called()
+    followup_context.assert_not_called()
 
 
 def test_compact_workspace_hydrates_only_selected_document_ids():

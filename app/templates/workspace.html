@@ -5,10 +5,11 @@
   <link rel="stylesheet" href="/static/css/tokens.css?v=20260902-control-height">
   <link rel="stylesheet" href="/static/css/components.css?v=20260902-shared-fields">
   <link rel="stylesheet" href="/static/css/workspace.css?v=20261018-help-pointer-resize">
-  {% if active_workspace_section == 'scribe' %}{% include "transcribe/_head_assets.html" %}<link rel="stylesheet" href="/static/css/transcribe-mobile.css?v=20260930-detected-pii-override">{% if telehealth_feature_enabled %}<link rel="stylesheet" href="/static/css/telehealth.css?v=20261108-patient-label">{% endif %}{% else %}<link rel="stylesheet" href="/static/css/settings.css?v=20260902-account-dialogs-4">{% endif %}
+  {% if active_workspace_section == 'scribe' %}{% include "transcribe/_head_assets.html" %}<link rel="stylesheet" href="/static/css/transcribe-mobile.css?v=20261130-followup-instructions">{% if telehealth_feature_enabled %}<link rel="stylesheet" href="/static/css/telehealth.css?v=20261108-patient-label">{% endif %}{% else %}<link rel="stylesheet" href="/static/css/settings.css?v=20260902-account-dialogs-4">{% endif %}
   {% if active_workspace_section == 'smart-phrases' %}<link rel="stylesheet" href="/static/css/settings-smart-phrases.css?v=20260724-import-celebration">{% endif %}
   {% if active_workspace_section == 'help' %}<link rel="stylesheet" href="/static/css/workspace-help.css?v=20261018-help-responsive-diagram">{% endif %}
   {% if scribe_terms_required %}<link rel="stylesheet" href="/static/css/scribe-terms.css?v=20261121-terms-dialog">{% endif %}
+  {% if team_transfer_notice %}<link rel="stylesheet" href="/static/css/team-transfer-notice.css">{% endif %}
   <script src="/static/vendor/lucide/1.8.0/lucide.min.js"></script>
 </head>
 <body class="workspace-page{% if active_workspace_section == 'scribe' %} workspace-page--scribe h-screen overflow-hidden{% endif %}{% if active_workspace_section in ['templates', 'quick-actions', 'smart-phrases'] %} workspace-page--library{% endif %}" data-workspace-section="{{ active_workspace_section }}" data-active-transcript-id="{{ active_transcript_id or '' }}">
@@ -46,6 +47,15 @@
       </div></main>
     {% endif %}
   </div>
+  {% if team_transfer_notice %}
+  <dialog class="team-transfer-notice" open aria-labelledby="team-transfer-notice-title" data-team-transfer-dialog>
+    <h2 id="team-transfer-notice-title">Your team has changed</h2>
+    <p>You moved from <strong>{{ team_transfer_notice.old_team_name }}</strong> to <strong>{{ team_transfer_notice.new_team_name }}</strong> as a {{ 'team leader' if team_transfer_notice.new_role == 'leader' else 'regular member' }}.</p>
+    <p>Your available consultations stay in your account. New processing uses your new team's settings.</p>
+    <form method="dialog"><button class="btn-primary-sm" autofocus>Continue to workspace</button></form>
+  </dialog>
+  <script src="/static/js/team-transfer-dialog.js" defer></script>
+  {% endif %}
   {% if active_workspace_section != 'scribe' %}<form id="new-session-form" method="post" action="{{ new_consultation_url|default('/transcribe/sessions') }}" hidden><input type="hidden" name="ingestion_mode" value="{{ preferred_recording_mode or 'whole_file' }}"></form>{% endif %}
   {% if active_workspace_section == 'scribe' %}{% include "transcribe/_shell_extras.html" %}{% else %}<script src="/static/js/generated-password.js?v=20260712-infield-controls"></script>{% include "_template_editor_script.html" %}{% include "_csrf_script.html" %}{% if scribe_terms_required %}<script src="/static/js/scribe-terms.js?v=20261121-dialog-focus" defer></script>{% endif %}{% endif %}
   <script type="module" src="/static/js/workspace/app.js?v=20261018-help-pointer-resize"></script>

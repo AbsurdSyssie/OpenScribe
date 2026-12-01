@@ -20,13 +20,20 @@ def test_vad_inactivity_prompt_dismiss_rearms_and_resets(tmp_path):
             const captureHelpersSource = fs.readFileSync(`${{root}}/app/static/js/transcribe/vadCapture.js`, 'utf8').replaceAll('export function ', 'function ');
             const mediaSource = fs.readFileSync(mediaPath, 'utf8')
               .replace("import {{ csrfFetch, csrfToken }} from '../csrf.js';", `
-                const csrfFetch = async (url) => url.endsWith('/capture-settings')
+                const captureActivityRequests = globalThis.captureActivityRequests;
+                const csrfFetch = async (url, init = {{}}) => {{
+                  if (String(url).includes('/capture-activity')) {{
+                    captureActivityRequests.push({{ url: String(url), method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null }});
+                    return {{ ok: true, json: async () => ({{ id: 'capture-lease-1' }}) }};
+                  }}
+                  return url.endsWith('/capture-settings')
                   ? {{ ok: true, json: async () => ({{
                     capture_settings_id: 'capture-settings-1',
                     connection_type: 'batch',
                     diarisation_enabled: false,
                   }}) }}
                   : {{ ok: true, json: async () => ({{}}) }};
+                }};
                 const csrfToken = () => 'test-csrf-token';
               `)
               .replace("import {{ DeepgramLiveStream, trimPinnedVadSpeechBuffer }} from './deepgramLiveStream.js?v=20261017-deepgram-live-stream';", `
@@ -54,6 +61,7 @@ def test_vad_inactivity_prompt_dismiss_rearms_and_resets(tmp_path):
               const callbacks = [];
               const instances = [];
               const microphoneStreams = [];
+              const captureActivityRequests = [];
               const documentListeners = {{}};
 
               const setTimeoutFake = (callback, delay = 0) => {{
@@ -95,6 +103,7 @@ def test_vad_inactivity_prompt_dismiss_rearms_and_resets(tmp_path):
                 Number,
                 Promise,
                 console,
+                captureActivityRequests,
                 document: {{
                   hidden: false,
                   createDocumentFragment: () => ({{ appendChild() {{}} }}),
@@ -201,11 +210,16 @@ def test_vad_inactivity_prompt_dismiss_rearms_and_resets(tmp_path):
                 assert.equal(instances[0]?.started, true, 'controller starts listening before silence timing begins');
               }};
 
-              return {{ advance, callbacks, controller, dom, documentListeners, instances, microphoneStreams, start }};
+              return {{ advance, callbacks, controller, dom, documentListeners, instances, microphoneStreams, captureActivityRequests, start }};
             }};
 
             const dismissHarness = makeHarness();
             await dismissHarness.start();
+            assert.equal(
+              JSON.stringify(dismissHarness.captureActivityRequests[0]),
+              JSON.stringify({{ url: '/api/v1/capture-activity', method: 'POST', body: {{ transcript_id: 'transcript-1', source: 'live_chunk' }} }}),
+              'browser live-chunk capture acquires a server lease before opening the microphone',
+            );
             assert.equal(dismissHarness.microphoneStreams.length, 1, 'VAD startup acquires a microphone stream');
             assert.equal(dismissHarness.dom.silencePrompt.hidden, true);
             dismissHarness.advance(50);
@@ -220,6 +234,11 @@ def test_vad_inactivity_prompt_dismiss_rearms_and_resets(tmp_path):
             assert.equal(dismissHarness.dom.silencePrompt.hidden, false, 'new silent interval re-arms after speech');
             dismissHarness.dom.recordToggleButton.click();
             assert.equal(dismissHarness.microphoneStreams[0].tracks[0].stopped, true, 'stopping capture releases the microphone stream');
+            for (let attempt = 0; attempt < 10; attempt += 1) await Promise.resolve();
+            assert.ok(
+              dismissHarness.captureActivityRequests.some((request) => request.method === 'DELETE'),
+              'server capture lease releases only after live-chunk finalization',
+            );
             dismissHarness.advance(200);
             assert.equal(dismissHarness.dom.silencePrompt.hidden, true, 'stop resets prompt and timer');
 

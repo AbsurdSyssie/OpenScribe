@@ -327,6 +327,8 @@ def _queue_or_reuse_prepared_split_analysis(
     reservation, and outbox row below remains uncommitted for the caller to
     combine with another root record, such as an idempotent Generate intent.
     """
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     cached = find_cached_prepared_consultation_split_analysis(db, actor, prepared=prepared)
     if cached is not None:
         if retry_failed_analysis and cached.status is ConsultationSplitAnalysisStatus.failed:

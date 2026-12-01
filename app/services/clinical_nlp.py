@@ -267,6 +267,8 @@ def ensure_clinical_entity_run_for_transcript_version(
         select(ClinicalEntityRun)
         .where(
             ClinicalEntityRun.transcript_version_id == transcript_version.id,
+            ClinicalEntityRun.redaction_run_id == (redaction_run.id if redaction_run is not None else None),
+            ClinicalEntityRun.team_id == transcript_version.transcript.team_id,
             ClinicalEntityRun.provider_id == provider.id,
             ClinicalEntityRun.status == RedactionRunStatus.succeeded,
         )

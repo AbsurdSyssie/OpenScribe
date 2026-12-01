@@ -433,8 +433,10 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "legal_document_roots",
         "legal_document_versions",
         "legal_document_version_holds",
+        "capture_activity_leases",
         "clinical_entities",
         "clinical_entity_runs",
+        "consultation_former_teams",
         "consultation_split_analyses",
         "consultation_split_intents",
         "consultation_problem_plans",
@@ -484,6 +486,7 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "team_llm_backup_selections",
         "team_stt_configs",
         "team_stt_selections",
+        "team_transfer_requests",
         "template_versions",
         "templates",
         "template_suggestion_jobs",
@@ -4353,6 +4356,102 @@ def test_problem_plan_revision_repair_fails_closed_on_preexisting_unknown_revisi
         if item["name"] == "ck_consultation_split_intents_plan_revision"
     )
     assert "IS NOT NULL" in repaired_check
+
+
+@pytest.mark.migration
+def test_deployed_draft_revision_upgrades_with_only_transfer_schema():
+    reset_public_schema()
+    config = alembic_config()
+    deployed = "82bad342a6e1"
+    transfer = "17a8b9c0d1e2"
+    head = "dc6a41fe32b7"
+    scripts = ScriptDirectory.from_config(config)
+    assert scripts.get_heads() == [head]
+    assert scripts.get_revision(head).down_revision == (transfer, deployed)
+    assert scripts.get_revision(transfer).down_revision == "05e6f7a8b9c0"
+    assert scripts.get_revision(deployed).down_revision == "7ca9e231d4b0"
+    assert scripts.get_revision("7ca9e231d4b0").down_revision == "06f7a8b9c0d1"
+
+    command.upgrade(config, deployed)
+    production_tables = current_tables()
+    with engine.begin() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == deployed
+        ids = _seed_problem_plan_owner(connection)
+        data = {
+            "id": ids["transcript"],
+            "start": "00000000-0000-0000-0000-000000009205",
+            "last": "00000000-0000-0000-0000-000000009206",
+            "version": "00000000-0000-0000-0000-000000009207",
+            "digest": "a" * 64,
+        }
+        connection.execute(text("""
+            UPDATE transcripts SET current_draft_has_content = true, source_revision = 7,
+                draft_start_operation_id = :start, draft_last_operation_id = :last,
+                draft_last_ack_encrypted = 'synthetic-ack', current_draft_text_encrypted = 'synthetic-draft'
+            WHERE id = :id
+        """), data)
+        connection.execute(text("""
+            INSERT INTO transcript_versions
+                (id, transcript_id, version_no, text_encrypted, has_content, content_digest, created_at)
+            VALUES (:version, :id, 1, 'synthetic-version', true, :digest, NOW())
+        """), data)
+
+    draft = text("""
+        SELECT current_draft_has_content, source_revision, draft_start_operation_id::text,
+            draft_last_operation_id::text, draft_last_ack_encrypted, current_draft_text_encrypted
+        FROM transcripts WHERE id = :id
+    """)
+    version = text("""
+        SELECT text_encrypted, has_content, content_digest
+        FROM transcript_versions WHERE id = :version
+    """)
+    command.upgrade(config, "head")
+    assert current_tables() - production_tables == {
+        "team_transfer_requests", "consultation_former_teams", "capture_activity_leases",
+    }
+    with engine.begin() as connection:
+        assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [head]
+        assert connection.execute(draft, data).one() == (
+            True, 7, data["start"], data["last"], "synthetic-ack", "synthetic-draft",
+        )
+        assert connection.execute(version, data).one() == ("synthetic-version", True, data["digest"])
+        assert connection.execute(
+            text("SELECT last_team_transfer_at FROM transcripts WHERE id = :id"), data,
+        ).one() == (None,)
+    inspector = inspect(engine)
+    constraints = {item["name"]: item["column_names"] for item in inspector.get_unique_constraints("transcripts")}
+    assert constraints["uq_transcripts_owner_draft_start"] == ["owner_user_id", "draft_start_operation_id"]
+    indexes = {item["name"]: item["column_names"] for item in inspector.get_indexes("transcript_versions")}
+    assert indexes["ix_transcript_versions_transcript_content_digest"] == [
+        "transcript_id", "content_digest", "version_no",
+    ]
+    suggestion_indexes = {item["name"]: item for item in inspector.get_indexes("template_suggestion_jobs")}
+    assert suggestion_indexes["ix_template_suggestion_jobs_transcript"]["unique"] is False
+    assert "uq_template_suggestion_jobs_transcript" not in suggestion_indexes
+
+
+@pytest.mark.migration
+def test_clinician_team_transfer_migration_protects_retained_history():
+    reset_public_schema()
+    config = alembic_config()
+    previous = "05e6f7a8b9c0"
+    command.upgrade(config, previous)
+    with engine.begin() as connection:
+        ids = _seed_problem_plan_owner(connection)
+    command.upgrade(config, "17a8b9c0d1e2")
+    assert {"team_transfer_requests", "consultation_former_teams", "capture_activity_leases"} <= current_tables()
+    source = {"id": ids["transcript"]}
+    with engine.begin() as connection:
+        assert connection.scalar(text("SELECT last_team_transfer_at FROM transcripts WHERE id = :id"), source) is None
+        connection.execute(text("UPDATE transcripts SET last_team_transfer_at = NOW() WHERE id = :id"), source)
+    with pytest.raises(RuntimeError, match="dependent data exists: transferred_transcripts"):
+        command.downgrade(config, previous)
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM transcripts WHERE id = :id"), source)
+    command.downgrade(config, previous)
+    assert "team_transfer_requests" not in current_tables()
+    command.upgrade(config, "head")
+    assert "team_transfer_requests" in current_tables()
 
 
 @pytest.mark.migration

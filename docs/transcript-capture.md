@@ -112,6 +112,10 @@ The central routes include:
 
 Use [api.md](api.md) as the endpoint inventory. The route-audit manifest and focused tests must be updated whenever a new `/api/v1` route is introduced.
 
+Browser-local audio capture acquires an owner-bound activity lease before opening the microphone. The browser renews it during capture and releases it after stopping and handing off the final audio. If renewal fails, the browser stops capturing. Deepgram streaming and Telehealth use their server-side capture state. These checks block a managed account move or deletion during capture without treating an open or empty consultation as active.
+
+Before deploying this capture protocol, have clinicians finish recordings in already-open workspace tabs. Reload the tabs after deployment so new browser-local recordings report their activity through the new protocol.
+
 ## Transcript state and job reconciliation
 
 Transcript state is reconciled from durable ingestion work rather than trusted browser state.

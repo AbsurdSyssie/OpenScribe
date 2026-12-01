@@ -150,6 +150,7 @@ from ..schemas import (
     UserLlmPreferenceDetail,
     UserLlmPreferenceUpsert,
 )
+from ..schemas.capture_activity import CaptureActivityDetail, CaptureActivityStart
 from ..schemas.consultation_split import (
     ConsultationProblemPlanProjection,
     ConsultationProblemPlanReplace,
@@ -2122,6 +2123,44 @@ telehealth_diagnostics.configure_file_sink(
 )
 
 
+@api.post("/capture-activity", response_model=CaptureActivityDetail, status_code=status.HTTP_201_CREATED, responses=error_responses)
+def start_capture_activity_route(
+    payload: CaptureActivityStart,
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    from app.services.capture_activity import begin_capture_activity
+
+    lease = begin_capture_activity(
+        db, owner_user_id=context.user.id, transcript_id=payload.transcript_id, source=payload.source,
+    )
+    return CaptureActivityDetail(id=lease.id, lease_expires_at=lease.lease_expires_at)
+
+
+@api.post("/capture-activity/{lease_id}/renew", response_model=CaptureActivityDetail, responses=error_responses)
+def renew_capture_activity_route(
+    lease_id: UUID,
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    from app.services.capture_activity import renew_capture_activity
+
+    lease = renew_capture_activity(db, owner_user_id=context.user.id, lease_id=lease_id)
+    return CaptureActivityDetail(id=lease.id, lease_expires_at=lease.lease_expires_at)
+
+
+@api.delete("/capture-activity/{lease_id}", status_code=status.HTTP_204_NO_CONTENT, responses=error_responses)
+def release_capture_activity_route(
+    lease_id: UUID,
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    from app.services.capture_activity import release_capture_activity
+
+    release_capture_activity(db, owner_user_id=context.user.id, lease_id=lease_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _require_telehealth_api_enabled() -> None:
     if os.getenv("TELEHEALTH_API_ENABLED", "false").lower() not in ("1", "true", "yes"):
         raise AppError(404, "not_found", "Telehealth recording is not enabled.")
@@ -3086,6 +3125,7 @@ def regenerate_generated_document(
         generated_document_id=generated_document_id,
         steering_text=payload.steering_text,
         steering_preset=payload.steering_preset,
+        follow_up_prompt_text=payload.follow_up_prompt_text,
         request=request,
     )
     return generated_document_response(db, document, actor=context.user)

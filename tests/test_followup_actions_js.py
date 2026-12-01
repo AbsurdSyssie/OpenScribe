@@ -152,9 +152,33 @@ def test_followup_actions_route_and_preserve_steering_state_in_browser(tmp_path)
             const generateFollowupForm = new FakeElement();
             const runQuickActionTrigger = new FakeElement();
             const regenerateButton = new FakeElement();
-            const regenerateLabel = new FakeElement();
-            regenerateButton.querySelectors = { '[data-followup-regenerate-label]': regenerateLabel };
+            const editButton = new FakeElement();
             const followupWorkspace = new FakeElement();
+            const requestView = new FakeElement();
+            const requestText = new FakeElement();
+            const requestExtra = new FakeElement();
+            const requestExtraText = new FakeElement();
+            const requestEditor = new FakeElement();
+            const requestInput = new FakeTextArea();
+            const contextEdit = new FakeTextArea();
+            const contextEditLabel = new FakeElement();
+            const requestSubmit = new FakeElement();
+            const requestCancel = new FakeElement();
+            followupWorkspace.querySelectors = {
+              '[data-followup-request-view]': requestView,
+              '[data-followup-request-text]': requestText,
+              '[data-followup-request-extra]': requestExtra,
+              '[data-followup-request-extra-text]': requestExtraText,
+              '[data-followup-request-editor]': requestEditor,
+              '[data-followup-request-input-wrap]': new FakeElement(),
+              '[data-followup-request-input]': requestInput,
+              '[data-followup-context-input-wrap]': new FakeElement(),
+              '[data-followup-context-edit-label]': contextEditLabel,
+              '[data-followup-context-edit]': contextEdit,
+              '[data-followup-request-submit]': requestSubmit,
+              '[data-followup-request-cancel]': requestCancel,
+              '[data-followup-edit-latest]': editButton,
+            };
             const followupHistoryRail = new FakeElement();
             const followupHistoryToggle = new FakeElement();
             const followupHistoryOpenButton = new FakeElement();
@@ -205,6 +229,23 @@ def test_followup_actions_route_and_preserve_steering_state_in_browser(tmp_path)
             let failNextDictationFlush = false;
             let holdNextDictationFlush = false;
             let releaseDictationFlush = null;
+            let selectedFollowup = {
+              id: 'generated-synthetic',
+              status: 'ready',
+              generator_type: 'followup',
+              follow_up_prompt_text: 'Saved custom request',
+              follow_up_context_text: 'Saved additional instructions',
+            };
+            const quickActionFollowup = {
+              id: 'generated-quick-action',
+              status: 'failed',
+              generator_type: 'quick_action',
+              follow_up_context_text: 'Saved Quick Action context',
+            };
+            const selectFollowup = (followup) => {
+              selectedFollowup = followup;
+              fakeDocument.dispatchEvent(new FakeEvent('transcribe:followup-history-rendered'));
+            };
             sandbox.csrfFetch = async (url, options) => {
               requests.push({ url, options });
               if (failNextRequest) {
@@ -217,11 +258,15 @@ def test_followup_actions_route_and_preserve_steering_state_in_browser(tmp_path)
             sandbox.attachTranscribeActions({
               dom,
               getTranscriptId: () => 'transcript-synthetic',
+              getSelectedFollowup: () => selectedFollowup,
               getTranscriptText: () => '',
               getActiveIngestionMode: () => 'whole_file',
               getIsLiveCaptureUiActive: () => false,
               getIsRecordingSwitchBlocked: () => false,
-              selectDocumentFromUi: async () => {},
+              selectDocumentFromUi: async (kind, id) => {
+                if (kind === 'followup' && id === quickActionFollowup.id) selectFollowup(quickActionFollowup);
+                return true;
+              },
               showFlash: (message, kind) => flashes.push({ message, kind }),
               showCopyToast: () => {},
               parseErrorMessage: async (_response, fallback) => fallback,
@@ -373,41 +418,129 @@ def test_followup_actions_route_and_preserve_steering_state_in_browser(tmp_path)
             assert.equal(contextInput.value, 'Keep quick action steering after dictation save failure');
             assert.equal(availabilityDrafts.at(-1), liveDraftText);
 
-            // Regeneration first flushes fresh dictation before it can queue a new document.
-            contextInput.value = 'Regenerate with another tone';
+            // A workspace summary cannot be used to submit an empty replacement for saved instructions.
+            const hydratedFollowup = selectedFollowup;
+            selectFollowup({
+              id: hydratedFollowup.id,
+              status: 'ready',
+              generator_type: 'quick_action',
+              content_hydrated: false,
+            });
+            assert.equal(editButton.disabled, true);
+            assert.equal(regenerateButton.disabled, true);
+            selectFollowup(hydratedFollowup);
+            assert.equal(editButton.disabled, false);
+            assert.equal(regenerateButton.disabled, false);
+
+            // Edit the saved request and additional instructions separately from the composer.
+            assert.equal(requestText.textContent, 'Saved custom request');
+            assert.equal(requestExtra.hidden, false);
+            assert.equal(requestExtraText.textContent, 'Saved additional instructions');
+            editButton.click();
+            assert.equal(requestEditor.hidden, false);
+            assert.equal(latestFollowupOutput.hidden, true);
+            assert.equal(followupWorkspace.dataset.followupComposerBlocked, 'true');
+            assert.equal(fakeDocument.activeElement, requestInput);
+            assert.equal(requestInput.value, 'Saved custom request');
+            assert.equal(contextEdit.value, 'Saved additional instructions');
+            requestInput.value = ' ';
+            requestInput.dispatchEvent(new FakeEvent('input'));
+            assert.equal(requestSubmit.disabled, true);
+            requestCancel.click();
+            assert.equal(requestEditor.hidden, true);
+            assert.equal(fakeDocument.activeElement, editButton);
+            assert.equal(latestFollowupOutput.hidden, false);
+            assert.equal(followupWorkspace.dataset.followupComposerBlocked, 'false');
+            assert.equal(requestText.textContent, 'Saved custom request');
+            editButton.click();
+            requestInput.value = 'Revised custom request';
+            requestInput.dispatchEvent(new FakeEvent('input'));
+            contextEdit.value = 'Regenerate with another tone';
+
+            // Regeneration flushes fresh dictation before queueing a new draft.
+            const unsubmittedComposer = contextInput.value;
             const requestsBeforeHeldRegeneration = requests.length;
             holdNextDictationFlush = true;
-            regenerateButton.click();
+            requestEditor.requestSubmit();
             await settle();
             assert.equal(flushDictationCalls, 8);
             assert.equal(requests.length, requestsBeforeHeldRegeneration);
+            assert.equal(requestSubmit.disabled, true);
             releaseDictationFlush();
             await settle();
             assert.equal(requests.at(-1).url, '/api/v1/generated-documents/generated-synthetic/regenerate');
-            assert.deepEqual(JSON.parse(requests.at(-1).options.body), { steering_text: 'Regenerate with another tone' });
+            assert.deepEqual(JSON.parse(requests.at(-1).options.body), {
+              follow_up_prompt_text: 'Revised custom request',
+              steering_text: 'Regenerate with another tone',
+            });
+            assert.equal(contextInput.value, unsubmittedComposer);
+            assert.equal(requestText.textContent, 'Saved custom request');
 
-            // A dictation-save failure must not queue regeneration or clear fresh steering.
-            contextInput.value = 'Keep this steering after dictation save failure';
+            // Editing a failed Quick Action from History selects it and opens the saved text.
+            followupHistoryOpenButton.click();
+            const historyEditButton = new FakeElement();
+            const historyCard = new FakeElement();
+            historyCard.dataset.documentId = quickActionFollowup.id;
+            historyEditButton.closestMatches['[data-followup-history-edit]'] = historyEditButton;
+            historyEditButton.closestMatches['[data-document-id]'] = historyCard;
+            followupHistory.dispatchEvent(new FakeEvent('click', { target: historyEditButton }));
+            await settle();
+            assert.equal(followupHistoryRail.hidden, true);
+            assert.equal(requestText.textContent, 'Saved Quick Action context');
+            assert.equal(requestExtra.hidden, true);
+            assert.equal(fakeDocument.activeElement, contextEdit);
+            assert.equal(contextEdit.value, 'Saved Quick Action context');
+            assert.equal(contextEditLabel.textContent, 'Context and instructions (optional)');
+            const revisedContext = 'Keep edited context after failure';
+            contextEdit.value = revisedContext;
             const requestsBeforeDictationFailure = requests.length;
             failNextDictationFlush = true;
-            regenerateButton.click();
+            requestEditor.requestSubmit();
             await settle();
             assert.equal(flushDictationCalls, 9);
             assert.equal(requests.length, requestsBeforeDictationFailure);
-            assert.equal(contextInput.value, 'Keep this steering after dictation save failure');
+            assert.equal(contextEdit.value, revisedContext);
 
-            // A queue failure also keeps steering for a retry.
+            // A queue failure keeps the Quick Action edit for a retry.
             failNextRequest = true;
-            regenerateButton.click();
+            requestEditor.requestSubmit();
             await settle();
             assert.equal(flushDictationCalls, 10);
-            assert.equal(contextInput.value, 'Keep this steering after dictation save failure');
+            assert.equal(contextEdit.value, revisedContext);
+            assert.equal(requests.at(-1).url, '/api/v1/generated-documents/generated-quick-action/regenerate');
+            assert.deepEqual(JSON.parse(requests.at(-1).options.body), { steering_text: revisedContext });
 
-            // Regeneration carries null when no new steering is supplied.
-            contextInput.value = '   ';
-            regenerateButton.click();
+            // Clearing context is a valid Quick Action edit.
+            contextEdit.value = '   ';
+            requestEditor.requestSubmit();
             await settle();
             assert.deepEqual(JSON.parse(requests.at(-1).options.body), { steering_text: null });
+
+            // If the owner moves to another draft during a source save, it cannot submit the old edit.
+            editButton.click();
+            holdNextDictationFlush = true;
+            const requestsBeforeSelectionChange = requests.length;
+            requestEditor.requestSubmit();
+            await settle();
+            selectFollowup({
+              id: 'quick-action-without-context',
+              status: 'ready',
+              generator_type: 'quick_action',
+            });
+            releaseDictationFlush();
+            await settle();
+            assert.equal(requests.length, requestsBeforeSelectionChange);
+            assert.equal(requestEditor.hidden, true);
+            assert.equal(requestText.textContent, 'No context added.');
+
+            // Direct regeneration repeats the selected draft's saved instructions.
+            selectFollowup(quickActionFollowup);
+            regenerateButton.click();
+            await settle();
+            assert.equal(requestEditor.hidden, true);
+            assert.equal(requests.at(-1).url, '/api/v1/generated-documents/generated-quick-action/regenerate');
+            assert.deepEqual(JSON.parse(requests.at(-1).options.body), { steering_text: 'Saved Quick Action context' });
+            assert.equal(contextInput.value, unsubmittedComposer);
 
             // Each deletion entry point preserves its messages, guards, and refresh behavior.
             for (const [name, output, idKey, control, target] of [
@@ -517,6 +650,7 @@ def test_followup_actions_route_and_preserve_steering_state_in_browser(tmp_path)
             });
             navigator.renderSelectedFollowup();
             assert.match(history.children[0].innerHTML, /Synthetic action/);
+            assert.match(history.children[0].innerHTML, /data-followup-history-edit/);
             assert.doesNotMatch(history.children[0].innerHTML, /old field must not label history/);
 
             // Follow-up completion must ask the app to recompute availability from the live transcript

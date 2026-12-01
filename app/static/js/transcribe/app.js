@@ -1,8 +1,8 @@
-import { attachTranscribeActions } from './actions.js?v=20261127-transcript-draft';
+import { attachTranscribeActions } from './actions.js?v=20261201-production-reconcile';
 import { readTranscribeBootstrap } from './bootstrap.js?v=20261005-multiple-problems';
-import { clearDelayedGenerationStatus, createDocumentNavigator, createInitialNoteRenderPreserver, formatWorkspaceCreatedAt, generationFailureDetailsHtml, generationFailureMessage, generationLoadingHtml, scheduleDelayedGenerationStatus } from './documents.js?v=20261123-selection-race-fence';
+import { clearDelayedGenerationStatus, createDocumentNavigator, createInitialNoteRenderPreserver, formatWorkspaceCreatedAt, generationFailureDetailsHtml, generationFailureMessage, generationLoadingHtml, scheduleDelayedGenerationStatus } from './documents.js?v=20261201-production-reconcile';
 import { createTranscribeLayout } from './layout.js?v=20260810-followups-accessibility';
-import { createAudioCaptureController } from './media.js?v=20261106-patient-audio-meter';
+import { createAudioCaptureController } from './media.js?v=20261201-capture-lease-edges';
 import { attachTelehealthControls } from './telehealthUI.js?v=20261127-transcript-draft';
 import { DeepgramLiveStream, trimPinnedVadSpeechBuffer } from './deepgramLiveStream.js?v=20261027-dictation-live-preview';
 import { createOwnedMicStream, createVadCaptureOptions } from './vadCapture.js?v=20261027-shared-vad-capture';
@@ -20,7 +20,7 @@ import { createTranscriptTurnsEditor } from './transcriptTurnsEditor.js?v=202611
 import { createTranscriptDraftEditor } from './transcriptDraftEditor.js?v=20261127-draft-replay-safety';
 import { createAutosaveController } from './autosaveController.js?v=20261127-transcript-draft';
 import { createWorkingNoteAttemptStore } from './workingNoteSaveRecovery.js?v=20261103-working-note-save-recovery';
-import { createMultipleProblemsController, createSplitAnalysisRestorationPoller, createSplitGenerateController, createSplitPartialActionsController, createSplitReviewController, createWorkspaceFetchCoordinator, dispatchTemplateGeneration, isConsultationSplitCreateEnabled, splitDiagnosticMessage } from './splitReview.js?v=20261123-selection-race-fence';
+import { createMultipleProblemsController, createSplitAnalysisRestorationPoller, createSplitGenerateController, createSplitPartialActionsController, createSplitReviewController, createWorkspaceFetchCoordinator, dispatchTemplateGeneration, isConsultationSplitCreateEnabled, splitDiagnosticMessage } from './splitReview.js?v=20261201-production-reconcile';
 import {
   formatSessionRailCreatedAt,
   keepSessionRailItemVisible,
@@ -136,6 +136,50 @@ import {
       let dictationCaptureGeneration = 0;
       let dictationModalGeneration = 0;
       let dictationCaptureStartPromise = null;
+      let dictationCaptureLeaseId = null;
+      let dictationCaptureLeaseTimer = null;
+      const releaseDictationCaptureLease = async (leaseId = dictationCaptureLeaseId) => {
+        if (!leaseId) return;
+        if (dictationCaptureLeaseId === leaseId) {
+          if (dictationCaptureLeaseTimer) window.clearInterval(dictationCaptureLeaseTimer);
+          dictationCaptureLeaseTimer = null;
+          dictationCaptureLeaseId = null;
+        }
+        try {
+          await csrfFetch(`/api/v1/capture-activity/${encodeURIComponent(leaseId)}`, {
+            method: 'DELETE', credentials: 'include', keepalive: true,
+          });
+        } catch (_) {}
+      };
+      const beginDictationCaptureLease = async (targetTranscriptId) => {
+        const response = await csrfFetch('/api/v1/capture-activity', {
+          method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transcript_id: targetTranscriptId, source: 'dictation' }),
+        });
+        if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not start audio capture.'));
+        const lease = await response.json();
+        if (!lease?.id) throw new Error('The server did not confirm audio capture.');
+        dictationCaptureLeaseId = lease.id;
+        const leaseId = lease.id;
+        dictationCaptureLeaseTimer = window.setInterval(async () => {
+          if (dictationCaptureLeaseId !== leaseId) return;
+          const controller = new AbortController();
+          const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+          try {
+            const renewed = await csrfFetch(`/api/v1/capture-activity/${encodeURIComponent(leaseId)}/renew`, {
+              method: 'POST', credentials: 'include', signal: controller.signal,
+            });
+            if (!renewed.ok) throw new Error('Capture lease renewal failed.');
+          } catch (_) {
+            if (dictationCaptureLeaseId !== leaseId) return;
+            await stopDictationRecording({ keepAudio: true });
+            setDictationMicStatus('Recording stopped because the server could not confirm it.', 'error');
+          } finally {
+            window.clearTimeout(timeoutId);
+          }
+        }, 15000);
+        return leaseId;
+      };
       let dictationPreviewPromise = null;
       let dictationActionPromise = null;
       let dictationGenerationContext = null;
@@ -2106,10 +2150,19 @@ let statusDetailsHideTimer = null;
         syncDictationControls();
         const startPromise = (async () => {
           let stream = null;
+          let captureLeaseId = null;
           try {
+            captureLeaseId = await beginDictationCaptureLease(targetTranscriptId);
+            if (!isCurrentDictationContext(targetTranscriptId, modalGeneration, captureGeneration)
+              || dictationCaptureLeaseId !== captureLeaseId) {
+              await releaseDictationCaptureLease(captureLeaseId);
+              return;
+            }
             stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            if (!isCurrentDictationContext(targetTranscriptId, modalGeneration, captureGeneration)) {
+            if (!isCurrentDictationContext(targetTranscriptId, modalGeneration, captureGeneration)
+              || dictationCaptureLeaseId !== captureLeaseId) {
               stream.getTracks?.().forEach((track) => track.stop());
+              await releaseDictationCaptureLease(captureLeaseId);
               return;
             }
             dictationPendingAudioBlob = null;
@@ -2123,6 +2176,7 @@ let statusDetailsHideTimer = null;
               generation: captureGeneration,
               modalGeneration,
               transcriptId: targetTranscriptId,
+              captureLeaseId,
               stream,
               recorder,
               chunks,
@@ -2158,6 +2212,7 @@ let statusDetailsHideTimer = null;
                 stopDictationVisualizer();
               }
               if (!current) {
+                await releaseDictationCaptureLease(capture.captureLeaseId);
                 resolveStopped(null);
                 return;
               }
@@ -2167,17 +2222,22 @@ let statusDetailsHideTimer = null;
                 dictationRecordingState = 'idle';
                 setDictationMicStatus('No audio was captured.', 'error');
                 syncDictationControls();
+                await releaseDictationCaptureLease(capture.captureLeaseId);
                 resolveStopped(null);
                 return;
               }
               dictationRecordingState = 'transcribing';
               syncDictationControls();
-              const preview = await transcribePendingDictationAudio({
-                targetTranscriptId,
-                modalGeneration,
-                captureGeneration,
-              });
-              resolveStopped(preview);
+              try {
+                const preview = await transcribePendingDictationAudio({
+                  targetTranscriptId,
+                  modalGeneration,
+                  captureGeneration,
+                });
+                resolveStopped(preview);
+              } finally {
+                await releaseDictationCaptureLease(capture.captureLeaseId);
+              }
             });
             dictationRecordingState = 'recording';
             dictationRecordingStartedAt = Date.now();
@@ -2188,6 +2248,7 @@ let statusDetailsHideTimer = null;
             setDictationMicStatus('Recording dictation...', 'success');
             syncDictationControls();
           } catch (_) {
+            await releaseDictationCaptureLease(captureLeaseId);
             stream?.getTracks?.().forEach((track) => track.stop());
             if (dictationCaptureGeneration !== captureGeneration) return;
             if (dictationCapture?.generation === captureGeneration) {
@@ -2281,6 +2342,7 @@ let statusDetailsHideTimer = null;
         dictationRecordingStartedAt = null;
         if (dictationRecordingState === 'starting') {
           dictationCaptureGeneration += 1;
+          void releaseDictationCaptureLease();
           dictationRecordingState = 'idle';
           setDictationMicStatus('Microphone request canceled before recording started.');
           syncDictationControls();
@@ -3820,7 +3882,8 @@ let statusDetailsHideTimer = null;
         const canChooseTemplate = Boolean(transcriptId && hasLlmSelection && hasSelectableOptions(generateOutputTemplateSelect));
         const canGenerateNote = Boolean(transcriptId && hasLlmSelection && selectedTemplateId && hasGenerationSource);
         const canGenerateTemplateFromPicker = Boolean(canGenerateNote && isTemplatePickerDirectGenerationAvailable());
-        const canUseFollowupRequest = Boolean(transcriptId && hasLlmSelection && hasGenerationSource);
+        const followupComposerBlocked = followupWorkspace?.dataset.followupComposerBlocked === 'true';
+        const canUseFollowupRequest = Boolean(transcriptId && hasLlmSelection && hasGenerationSource && !followupComposerBlocked);
         const canChooseQuickAction = Boolean(canUseFollowupRequest && hasSelectableOptions(runQuickActionSelect));
         const canGenerateFollowup = Boolean(canUseFollowupRequest && hasSteeringText);
         const canUsePrimaryFollowupAction = Boolean(canUseFollowupRequest && (selectedQuickActionId || hasSteeringText));
@@ -4688,7 +4751,6 @@ let statusDetailsHideTimer = null;
         latestFollowupOutput.setAttribute('aria-busy', ['queued', 'processing'].includes(status) ? 'true' : 'false');
         if (copyLatestFollowupButton) copyLatestFollowupButton.disabled = !isReady;
         if (deleteLatestFollowupButton) deleteLatestFollowupButton.disabled = !isTerminal;
-        if (regenerateLatestFollowupButton) regenerateLatestFollowupButton.disabled = !isTerminal;
         const setTitleInput = (value, disabled = false) => {
           if (!followupOutputTitle) return;
           if (followupOutputTitle instanceof HTMLInputElement || followupOutputTitle instanceof HTMLTextAreaElement) {
@@ -4734,7 +4796,7 @@ let statusDetailsHideTimer = null;
         }
         if (document.status === 'ready') {
           latestFollowupOutput.innerHTML = `
-            <textarea class="followup-output-card-v2__content followup-output-body-input-v2" aria-label="Follow-up text" data-followup-copy-body data-followup-body-input>${escapeHtml(document.edited_output_text || '')}</textarea>
+            <textarea class="followup-output-card-v2__content followup-output-body-input-v2" rows="3" aria-label="Follow-up text" data-followup-copy-body data-followup-body-input>${escapeHtml(document.edited_output_text || '')}</textarea>
           `;
           return;
         }
@@ -6423,6 +6485,11 @@ let statusDetailsHideTimer = null;
         },
         routeBase,
         getTranscriptId: () => transcriptId,
+        getTranscriptSelectionVersion: () => transcriptSelectionGeneration,
+        getSelectedFollowup: () => workspaceFollowupDocuments.find(
+          (document) => document.id === selectedFollowupDocumentId && document.transcript_id === transcriptId,
+        ),
+        getIsFollowupTabActive: () => currentAssistantTab === 'followups',
         onTranscriptSelectionIntent: () => { transcriptSelectionGeneration += 1; },
         getTranscriptText: () => currentDraftText,
         getExpectedSourceRevision,

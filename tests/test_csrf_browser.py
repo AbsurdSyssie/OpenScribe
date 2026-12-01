@@ -430,7 +430,7 @@ def test_followup_history_menu_paints_above_the_workspace(
     make_team,
     make_user,
 ):
-    """The active Follow Ups menu must not be hidden behind the output pane."""
+    """Verify the history menu and saved-request editor in the rendered workspace."""
     team = make_team(name="Browser Follow-up History Menu Clinic")
     member = make_user(
         email="browser-followup-history-menu@example.com",
@@ -469,6 +469,7 @@ def test_followup_history_menu_paints_above_the_workspace(
         status=GeneratedDocumentStatus.ready,
         title="Custom follow-up",
         document_mode=TemplateMode.freeform,
+        follow_up_prompt_text="Write a short message.\nInclude the next appointment.",
         original_output_text_encrypted="Synthetic follow-up.",
         edited_output_text_encrypted="Synthetic follow-up.",
         retention_expires_at=transcript.retention_expires_at,
@@ -563,10 +564,61 @@ def test_followup_history_menu_paints_above_the_workspace(
         # same regression contract.
         expect(menu).to_have_attribute("role", "menu")
         expect(menu.locator('[data-followup-copy]')).to_have_attribute("role", "menuitem")
+        menu_edit = menu.get_by_role("menuitem", name="Edit instructions")
+        expect(menu_edit).to_be_visible()
         expect(menu.locator('[data-followup-delete]')).to_have_attribute("role", "menuitem")
         page.keyboard.press("Escape")
         expect(menu_trigger).to_be_focused()
         expect(menu).to_be_hidden()
+
+        page.locator("[data-browser-storage-dismiss]").click()
+        output = page.get_by_role("region", name="Generated follow-up")
+        instructions = page.get_by_text("Follow-up instructions", exact=True)
+        expect(instructions).to_be_visible()
+        output_box = output.bounding_box()
+        instructions_box = instructions.bounding_box()
+        assert output_box is not None and instructions_box is not None
+        assert 0 <= instructions_box["y"] - (output_box["y"] + output_box["height"]) <= 32
+        assert output_box["height"] < 200
+        expect(page.get_by_text("Include the next appointment.", exact=False)).to_be_hidden()
+        instructions.click()
+        expect(page.get_by_text("Include the next appointment.", exact=False)).to_be_visible()
+
+        page.locator("[data-followup-history-menu] > summary").click()
+        menu_edit.click()
+        request = page.locator("[data-followup-request-input]")
+        expect(request).to_have_value("Write a short message.\nInclude the next appointment.")
+        expect(request).to_be_focused()
+        expect(instructions).to_be_hidden()
+        page.get_by_role("button", name="Cancel edit").click()
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.locator('[data-mobile-destination="followups"]').click()
+        header = page.locator(".followup-output-actions-v2")
+        edit_request = header.get_by_role("button", name="Edit instructions")
+        edit_request.click()
+        expect(request).to_have_value("Write a short message.\nInclude the next appointment.")
+        expect(request).to_be_focused()
+        request.fill("Rewrite the message as two sentences.")
+        generate = header.get_by_role("button", name="Generate", exact=True)
+        expect(generate).to_be_enabled()
+        page.get_by_role("button", name="Cancel edit").click()
+        expect(request).to_be_hidden()
+        expect(edit_request).to_be_focused()
+
+        edit_request.click()
+        expect(request).to_have_value("Write a short message.\nInclude the next appointment.")
+        request.fill("Rewrite the message as two sentences.")
+        regenerate_path = f"/api/v1/generated-documents/{followup_document.id}/regenerate"
+        page.route(f"**{regenerate_path}", lambda route: route.fulfill(status=409))
+        with page.expect_request(f"**{regenerate_path}") as regenerated:
+            generate.click()
+        assert regenerated.value.post_data_json == {
+            "follow_up_prompt_text": "Rewrite the message as two sentences.",
+            "steering_text": None,
+        }
+        expect(generate).to_be_enabled()
+        expect(request).to_have_value("Rewrite the message as two sentences.")
     finally:
         browser.close()
         playwright.stop()

@@ -613,6 +613,19 @@ def _transition_error() -> AppError:
 def mark_provider_attempt_submitted(
     db: Session, *, attempt_id: UUID, deadline_at: datetime, now: datetime | None = None
 ) -> ProviderAttempt:
+    # Preserve duplicate-delivery behavior for an already submitted attempt.
+    # For a real reserved -> submitted transition, serialize through the owner
+    # row before taking the attempt row lock, matching transfer admission order.
+    observed_status = db.scalar(select(ProviderAttempt.status).where(ProviderAttempt.id == attempt_id))
+    if observed_status is AttemptStatus.submitted:
+        return _locked_attempt(db, attempt_id)
+    owner_user_id = db.scalar(select(ProviderAttempt.owner_user_id).where(ProviderAttempt.id == attempt_id))
+    if owner_user_id is not None:
+        owner = db.scalar(select(User).where(User.id == owner_user_id).with_for_update().execution_options(populate_existing=True))
+        if owner is None:
+            raise AppError(404, "quota_owner_not_found", "Quota owner not found")
+        from app.services.team_transfer import assert_owner_transfer_admission_open
+        assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
     attempt = _locked_attempt(db, attempt_id)
     if attempt.status is AttemptStatus.submitted:
         return attempt

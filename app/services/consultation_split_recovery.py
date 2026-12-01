@@ -79,6 +79,9 @@ def _queue_recovery(
     # rollout gate changes after the initial submission.
     if automatic_from_execution is None and not consultation_splitting_available(actor):
         raise AppError(403, "consultation_split_disabled", "Consultation splitting is not enabled")
+    if automatic_from_execution is None:
+        from app.services.team_transfer import assert_owner_transfer_admission_open
+        assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     scope = lock_consultation_split_source_scope(db, owner_user_id=actor.id, transcript_id=transcript_id)
     if scope is None:
         if consultation_splitting_enabled(db, actor):
@@ -93,6 +96,9 @@ def _queue_recovery(
     ).with_for_update())
     if batch is None:
         raise AppError(409, "consultation_split_batch_unavailable", "Split batch is unavailable")
+    if (batch.team_id != scope.transcript.team_id or
+        (scope.transcript.last_team_transfer_at is not None and batch.created_at < scope.transcript.last_team_transfer_at)):
+        raise AppError(409, "generation_source_transferred", "Generate new notes using templates available in your current team.")
     if automatic_from_execution is None and not batch_split_enabled(db, actor, batch=batch):
         raise AppError(403, "consultation_split_disabled", "Consultation splitting is not enabled")
     if batch.status is not ConsultationSplitBatchStatus.partially_ready:

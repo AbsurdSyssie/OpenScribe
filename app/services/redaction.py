@@ -764,6 +764,7 @@ def _owner_detected_pii_entity_for_dismissal(
         .where(
             RedactionRun.transcript_version_id == run.transcript_version_id,
             RedactionRun.owner_user_id == owner_user_id,
+            *current_redaction_scope_filters(transcript),
             RedactionRun.status == RedactionRunStatus.succeeded,
         )
         .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
@@ -924,11 +925,20 @@ def preview_flat_transcript_redaction(
     return transcript
 
 
-def _successful_redaction_for_version(db: Session, version_id: uuid.UUID) -> RedactionRun | None:
+def current_redaction_scope_filters(transcript: Transcript) -> tuple:
+    """Historical runs remain attributable to their original team, not current previews."""
+    filters = (RedactionRun.team_id == transcript.team_id,)
+    if transcript.last_team_transfer_at is not None:
+        filters += (RedactionRun.created_at >= transcript.last_team_transfer_at,)
+    return filters
+
+
+def _successful_redaction_for_version(db: Session, version: TranscriptVersion) -> RedactionRun | None:
     return db.scalar(
         select(RedactionRun)
         .where(
-            RedactionRun.transcript_version_id == version_id,
+            RedactionRun.transcript_version_id == version.id,
+            *current_redaction_scope_filters(version.transcript),
             RedactionRun.status == RedactionRunStatus.succeeded,
         )
         .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
@@ -944,13 +954,41 @@ def transcript_source_is_active(db: Session, transcript_id: uuid.UUID) -> bool:
 
 
 def ensure_redaction_run_for_transcript_version(
+    db: Session, *, transcript_version: TranscriptVersion,
+    serialize_flat_redaction: bool = False, preview_expected_revision: int | None = None,
+) -> RedactionRun:
+    from app.services.team_transfer_scope import provider_scope_guard
+    from app.models_team_transfer import TeamTransferRequest
+
+    owner_id = transcript_version.transcript.owner_user_id
+    with provider_scope_guard(db, owner_user_id=owner_id):
+        pending = db.scalar(select(TeamTransferRequest.id).where(
+            TeamTransferRequest.owner_user_id == owner_id,
+            TeamTransferRequest.status == "waiting",
+            TeamTransferRequest.force.is_(True),
+        ).limit(1))
+        if pending is not None:
+            raise AppError(409, "team_transfer_pending", "A team transfer is in progress")
+        db.flush()
+        db.refresh(transcript_version.transcript)
+        db.refresh(transcript_version.transcript.owner)
+        if transcript_version.transcript.team_id != transcript_version.transcript.owner.team_id:
+            raise AppError(409, "team_transfer_pending", "Consultation scope changed")
+        return _ensure_redaction_run_for_transcript_version(
+            db, transcript_version=transcript_version,
+            serialize_flat_redaction=serialize_flat_redaction,
+            preview_expected_revision=preview_expected_revision,
+        )
+
+
+def _ensure_redaction_run_for_transcript_version(
     db: Session,
     *,
     transcript_version: TranscriptVersion,
     serialize_flat_redaction: bool = False,
     preview_expected_revision: int | None = None,
 ) -> RedactionRun:
-    existing = _successful_redaction_for_version(db, transcript_version.id)
+    existing = _successful_redaction_for_version(db, transcript_version)
     serialize = (
         existing is None
         and serialize_flat_redaction
@@ -961,7 +999,7 @@ def ensure_redaction_run_for_transcript_version(
         # Callers opt in after committing source changes and releasing source locks.
         key = int.from_bytes(transcript_version.id.bytes[:8], byteorder="big", signed=True)
         db.execute(select(func.pg_advisory_xact_lock(key)))
-        existing = _successful_redaction_for_version(db, transcript_version.id)
+        existing = _successful_redaction_for_version(db, transcript_version)
 
     if not transcript_source_is_active(db, transcript_version.transcript_id):
         raise AppError(404, "not_found", "Transcript not found")

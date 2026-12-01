@@ -118,6 +118,11 @@ def begin_telehealth_capture(
     if requested_audio_scope not in {"unknown", "call", "system"}:
         raise AppError(422, "validation_error", "Invalid requested audio scope.")
     transcript = _owner_transcript_locked(db, owner, transcript_id=transcript_id)
+    from app.services.capture_activity import assert_no_active_capture
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+
+    assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+    assert_no_active_capture(db, owner_user_id=owner.id)
     _require_recorder_ready(db, transcript)
     already_active = db.scalar(select(TelehealthCaptureSession.id).where(
         TelehealthCaptureSession.transcript_id == transcript.id,

@@ -66,7 +66,9 @@ PostgreSQL enum additions are append-only; the accessibility legal-document labe
 
 The canonical migration path is `02b3c4d5e6f7` → `03c4d5e6f7a8` → `04d5e6f7a8b9` → `05e6f7a8b9c0`. The standalone Terms branch used `04d5e6f7a8b9` directly after `02b3c4d5e6f7`. When `track_first_content_at` is missing, `05e6f7a8b9c0` adds the first-content schema from `03` and preserves Terms acceptance rows. Existing consultations keep their creation date in the sidebar, and new consultations track their first save. Downgrading to canonical `04` keeps the schema owned by `03`.
 
-Revision `82bad342a6e1` follows `7ca9e231d4b0` and adds the transcript source revision and owner-scoped draft operation metadata. Existing roots start at revision zero without rewriting stored source text or versions.
+After `05e6f7a8b9c0`, the deployed lineage adds presence flags (`06f7a8b9c0d1`), owner-keyed version digests (`7ca9e231d4b0`), and source revision and draft operation metadata (`82bad342a6e1`). The transfer branch starts at the same base and adds clinician transfer schema (`17a8b9c0d1e2`). The single merge head `dc6a41fe32b7` joins both branches without schema changes of its own. `test_deployed_draft_revision_upgrades_with_only_transfer_schema` checks the exact production upgrade on a disposable test schema, including preservation of seeded draft/version metadata and existing constraints.
+
+Former local-only histories are not covered by this path. Follow the [pre-upgrade lineage check](docker.md#pre-upgrade-migration-lineage-check) before using an existing database.
 
 `test_standalone_terms_revision_repairs_first_content_schema_without_losing_evidence` models the standalone `04` stamp and acceptance table, upgrades to head, and verifies that acceptance evidence survives, legacy/new transcript defaults remain correct, and the index and tracking constraint exist. Keep this migration forward-only; do not rewrite the deployed `03` or `04` revisions.
 

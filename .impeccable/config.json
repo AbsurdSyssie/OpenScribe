@@ -30,6 +30,16 @@
         ],
         "createdAt": "2026-11-04T00:20:44.942Z",
         "reason": "DESIGN.md explicitly records Fraunces as an existing scoped Scribe heading declaration; retain it during the split-note refinement."
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "app/templates/transcribe.html",
+          "app/templates/workspace.html"
+        ],
+        "createdAt": "2026-11-30T16:59:14.925Z",
+        "reason": "Agent: Chromium confirms these Scribe pages use the established light surfaces, and this change only updates their mobile stylesheet cache key."
       }
     ]
   }

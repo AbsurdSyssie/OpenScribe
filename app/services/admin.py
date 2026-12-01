@@ -43,6 +43,7 @@ from app.models import (
     QuickActionVersion,
     SecurityAuditEventHold,
     Team,
+    TeamTransferRequest,
     TeamClinicalNlpSelection,
     TeamDeidentificationProviderAssignment,
     TeamDeidentificationSelection,
@@ -1964,7 +1965,7 @@ def update_team_default_retention(db: Session, actor: User, *, team_id: UUID, de
 def _resolve_team_for_admin_delete(db: Session, actor: User, *, team_id: UUID) -> Team:
     if not actor.is_system_admin:
         raise AppError(403, "forbidden", "System-admin team deletion access required")
-    team = db.get(Team, team_id)
+    team = db.scalar(select(Team).where(Team.id == team_id).with_for_update())
     if team is None:
         raise AppError(404, "not_found", "Team not found", {"resource": "team", "team_id": str(team_id)})
     return team
@@ -2134,7 +2135,7 @@ def _get_manageable_user(db: Session, actor: User, user_id) -> User:
     # User deletion cascades the optional app-preference row.  Take the same
     # owner lock as preference writers and consultation-split runtime before
     # deciding or deleting, so a preference turn-off cannot commit mid-flight.
-    user = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update().execution_options(populate_existing=True))
     if user is None:
         raise AppError(404, "not_found", "User not found", {"resource": "user", "user_id": str(user_id)})
     if actor.id == user.id:
@@ -2192,6 +2193,10 @@ def reactivate_user(db: Session, actor: User, user_id) -> User:
 
 
 def _delete_user_rows(db: Session, actor: User, *, user: User) -> list[UUID]:
+    from app.services.capture_activity import assert_no_active_capture
+
+    # Callers serialize through the owner row before entering this shared path.
+    assert_no_active_capture(db, owner_user_id=user.id)
     now = utcnow()
     owns_active_audit_hold = db.scalar(
         select(SecurityAuditEventHold.id).where(
@@ -2398,8 +2403,11 @@ def delete_user(db: Session, actor: User, user_id) -> None:
     if user.is_system_admin and user.status is UserStatus.active and _active_system_admin_count(db) <= 1:
         raise AppError(409, "conflict", "Cannot delete the last active system-admin account")
 
-    revoke_sessions_for_user(db, user, reason="user_deleted")
-    revoke_trusted_devices_for_user(db, user, reason="user_deleted")
+    from app.services.capture_activity import assert_no_active_capture
+    assert_no_active_capture(db, owner_user_id=user.id)
+
+    revoke_sessions_for_user(db, user, reason="user_deleted", commit=False)
+    revoke_trusted_devices_for_user(db, user, reason="user_deleted", commit=False)
     target_user_id = user.id
     target_team_id = user.team_id
     target_team_role = user.team_role.value if user.team_role else None
@@ -2439,10 +2447,53 @@ def delete_user(db: Session, actor: User, user_id) -> None:
 
 def delete_team(db: Session, actor: User, *, team_id: UUID) -> None:
     team = _resolve_team_for_admin_delete(db, actor, team_id=team_id)
-    team_users = list(db.scalars(select(User).where(User.team_id == team.id).order_by(User.created_at.asc(), User.id.asc())))
+    team_users = list(db.scalars(select(User).where(User.team_id == team.id).order_by(User.id).with_for_update()))
     team_user_ids = [user.id for user in team_users]
     team_id_for_audit = team.id
     team_user_count = len(team_users)
+    # Former-team provenance keeps the old operational controller attached to
+    # each consultation until root cleanup; expired roots may still have an
+    # asynchronous physical cleanup pending and retain the same FK dependency.
+    from app.models_team_transfer import ConsultationFormerTeam
+    live_former_root = db.scalar(
+        select(ConsultationFormerTeam.transcript_id)
+        .join(Transcript, Transcript.id == ConsultationFormerTeam.transcript_id)
+        .where(
+            ConsultationFormerTeam.team_id == team.id,
+            Transcript.owner_user_id == User.id,
+            User.team_id != team.id,
+        )
+        .limit(1)
+    )
+    if live_former_root is not None:
+        raise AppError(409, "conflict", "Cannot delete a team while it remains the recorded source team for a consultation awaiting root cleanup", {"reason_code": "team_transfer_consultation_dependency"})
+    # ProviderAttempt.team_id is CASCADE-owned by the historical team. A
+    # transferred owner's current-window consumption and live reservations are
+    # still part of that owner's quota, so deleting these attempts would grant
+    # them quota a second time at the destination.
+    now = utcnow()
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    quota_attempt = db.scalar(
+        select(ProviderAttempt.id)
+        .join(User, User.id == ProviderAttempt.owner_user_id)
+        .where(
+            ProviderAttempt.team_id == team.id,
+            User.team_id != team.id,
+            (
+                ((ProviderAttempt.status == AttemptStatus.settled) & (ProviderAttempt.authorized_at >= month_start))
+                | (ProviderAttempt.status == AttemptStatus.submitted)
+                | ((ProviderAttempt.status == AttemptStatus.reserved) & (ProviderAttempt.reservation_valid_until > now))
+            ),
+        ).limit(1)
+    )
+    if quota_attempt is not None:
+        raise AppError(409, "conflict", "Cannot delete a team while its provider attempts still support a transferred account's current quota window", {"reason_code": "team_transfer_quota_dependency"})
+    pending_transfer = db.scalar(select(TeamTransferRequest.id).where(
+        TeamTransferRequest.status == "waiting",
+        (TeamTransferRequest.source_team_id == team.id) | (TeamTransferRequest.destination_team_id == team.id),
+    ).limit(1))
+    if pending_transfer is not None:
+        raise AppError(409, "conflict", "Cannot delete a team while an account transfer is waiting", {"reason_code": "team_transfer_pending"})
     for user in team_users:
         if user.is_system_admin:
             record_security_event(

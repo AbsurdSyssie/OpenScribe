@@ -77,6 +77,8 @@ def regenerate_confirmed_split_batch(
     are copied from the earlier immutable batch.
     """
     _require_owner(db, actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     if not consultation_splitting_available(actor):
         raise AppError(403, "consultation_split_disabled", "Consultation splitting is not enabled")
     scope = lock_consultation_split_source_scope(db, owner_user_id=actor.id, transcript_id=transcript_id)
@@ -112,12 +114,14 @@ def regenerate_confirmed_split_batch(
             ConsultationSplitBatch.id == batch_id,
             ConsultationSplitBatch.transcript_id == transcript_id,
             ConsultationSplitBatch.owner_user_id == actor.id,
-            ConsultationSplitBatch.team_id == actor.team_id,
         )
         .with_for_update()
     )
     if source is None or source.status not in _TERMINAL_BATCH_STATUSES:
         raise _unavailable()
+    if (source.team_id != scope.transcript.team_id or
+        (scope.transcript.last_team_transfer_at is not None and source.created_at < scope.transcript.last_team_transfer_at)):
+        raise AppError(409, "generation_source_transferred", "Generate new notes using templates available in your current team.")
     _require_lineage(db, actor, source)
     if not batch_split_enabled(db, actor, batch=source):
         raise AppError(403, "consultation_split_disabled", "Consultation splitting is not enabled")

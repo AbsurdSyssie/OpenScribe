@@ -61,7 +61,31 @@ Ten generation slots are configurable but require measured CPU, memory, and prov
 
 If any supervised long-running process exits, the container stops and `restart: unless-stopped` restarts the complete runtime consistently.
 
-The entrypoint never purges Redis/Celery queues. Queued work resumes after restart. Beat checks pending durable task-dispatch rows every 10 seconds (immediate post-commit publication still runs on normal request paths) and runs transcript-root retention, failed-ingestion source expiry, Telehealth capture reconciliation, transcript-audio cleanup, security-audit expiry, legal-document retention, provider-secret cleanup, and quota lifecycle processing every 10 seconds.
+The entrypoint never purges Redis/Celery queues. Queued work resumes after restart. Beat checks pending forced team transfers every five seconds. It checks pending durable task-dispatch rows every 10 seconds (immediate post-commit publication still runs on normal request paths) and runs transcript-root retention, failed-ingestion source expiry, Telehealth capture reconciliation, transcript-audio cleanup, security-audit expiry, legal-document retention, provider-secret cleanup, and quota lifecycle processing every 10 seconds.
+
+### Pre-upgrade migration lineage check
+
+Before starting the application against an existing database, check its Alembic
+stamp and schema metadata using a read-only connection. Startup applies
+migrations automatically. For the deployed stamp `82bad342a6e1`, verify
+`transcripts.current_draft_has_content`, `transcript_versions.has_content`,
+`transcript_versions.content_digest`, and the draft operation schema:
+`transcripts.source_revision`, `draft_start_operation_id`,
+`draft_last_operation_id`, `draft_last_ack_encrypted`, and
+`uq_transcripts_owner_draft_start` on `(owner_user_id, draft_start_operation_id)`.
+The tested upgrade from that stamp applies the transfer migration
+`17a8b9c0d1e2` and records merge head `dc6a41fe32b7`.
+
+An older local-only branch reused `06f7a8b9c0d1` for the four draft fields and
+unique constraint instead of the two presence flags. If the stamp includes
+`06f7a8b9c0d1`, check the schema rather than trusting the stamp: presence
+flags and no draft operation schema indicate the deployed lineage at `06f7`;
+draft operation schema without the flags indicates the local-only lineage.
+Treat mixed or incomplete signatures as unverified. The old merge stamp
+`28b9c0d1e2f3` also identifies a local-only history. Do not upgrade or stamp an
+unidentified database. A database with local-only history needs a separate
+migration plan; do not start this application against it, stamp it onto the
+deployed lineage, or reset it as part of this upgrade.
 
 ## Common operations
 

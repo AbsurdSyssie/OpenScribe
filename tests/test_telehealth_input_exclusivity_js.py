@@ -40,6 +40,9 @@ class Field {
     event.preventDefault ||= () => {};
     for (const fn of this.listeners[type] || []) await fn(event);
   }
+  querySelector() { return null; }
+  setAttribute(name, value) { this[name] = value; }
+  focus() {}
 }
 globalThis.Element = class {};
 globalThis.HTMLTextAreaElement = class {};
@@ -51,6 +54,9 @@ globalThis.window = {
   addEventListener() {},
   matchMedia: () => ({ matches: false }),
   setTimeout: (fn) => setTimeout(fn, 0),
+  clearTimeout: (id) => clearTimeout(id),
+  setInterval: (fn) => { globalThis.__captureRenewal = fn; return 1; },
+  clearInterval: () => {},
   confirm: () => true,
 };
 
@@ -59,6 +65,14 @@ let uploadCount = 0;
 let modePatchCount = 0;
 let releaseTitleSync;
 let titleSyncGate = null;
+let resolveMicrophone;
+let microphoneStream;
+let captureDeleteCount = 0;
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { mediaDevices: { getUserMedia: () => new Promise((resolve) => { resolveMicrophone = resolve; }) } } });
+globalThis.MediaRecorder = class {
+  constructor() { throw new Error('MediaRecorder must not start after its capture lease is lost'); }
+};
+globalThis.window.MediaRecorder = globalThis.MediaRecorder;
 const mode = new Field('live_chunked');
 const upload = new Field();
 const file = new Field();
@@ -66,6 +80,9 @@ file.files = [{ name: 'synthetic-audio.wav' }];
 const warnings = [];
 const flashes = [];
 globalThis.__actionsFetch = async (url, options={}) => {
+  if (url === '/api/v1/capture-activity') return { ok: true, json: async () => ({ id: 'capture-lease' }) };
+  if (String(url).includes('/capture-activity/') && options.method === 'POST') throw new Error('synthetic renewal failure');
+  if (String(url).includes('/capture-activity/') && options.method === 'DELETE') { captureDeleteCount += 1; return { ok: true }; }
   if (url.endsWith('/audio-file')) uploadCount += 1;
   if (options.method === 'PATCH') modePatchCount += 1;
   return { ok: true, status: 200, json: async () => ({}) };
@@ -73,6 +90,12 @@ globalThis.__actionsFetch = async (url, options={}) => {
 const dom = new Proxy({ recordingModeSelect: mode, uploadForm: upload, fileInput: file }, {
   get(target, key) { return Object.hasOwn(target, key) ? target[key] : null; },
 });
+const quickActionButton = new Field();
+const quickActionInput = new Field();
+dom.quickActionContextRecordButton = quickActionButton;
+dom.quickActionContextRecordLabel = new Field();
+dom.quickActionContextInput = quickActionInput;
+dom.quickActionContextStatus = new Field();
 attachTranscribeActions({
   dom,
   routeBase: '/workspace',
@@ -116,6 +139,35 @@ releaseUpload();
 await firstUpload;
 assert.equal(uploadCount, 1, 'ordinary upload works again after Telehealth is switched off');
 assert.equal(upload.dataset.uploadInFlight, undefined);
+
+await quickActionButton.emit('click');
+for (let attempt = 0; attempt < 10 && !resolveMicrophone; attempt += 1) await Promise.resolve();
+assert.equal(typeof resolveMicrophone, 'function', 'Quick Action capture requests microphone after lease admission');
+await globalThis.__captureRenewal();
+for (let attempt = 0; attempt < 10; attempt += 1) await Promise.resolve();
+microphoneStream = { tracks: [{ stopped: false, stop() { this.stopped = true; } }], getTracks() { return this.tracks; } };
+resolveMicrophone(microphoneStream);
+for (let attempt = 0; attempt < 10; attempt += 1) await Promise.resolve();
+assert.equal(microphoneStream.tracks[0].stopped, true, 'a late microphone grant is stopped after renewal failure');
+assert.equal(captureDeleteCount, 1, 'the failed startup releases only its own lease');
+
+let recordingStarts = 0;
+const usableStream = { tracks: [{ stopped: false, stop() { this.stopped = true; } }], getTracks() { return this.tracks; } };
+globalThis.navigator.mediaDevices.getUserMedia = async () => usableStream;
+globalThis.MediaRecorder = class {
+  state = 'inactive';
+  addEventListener(event, handler) { if (event === 'stop') this.onStop = handler; }
+  start() { this.state = 'recording'; recordingStarts += 1; }
+  stop() { this.state = 'inactive'; void this.onStop(); }
+};
+globalThis.window.MediaRecorder = globalThis.MediaRecorder;
+await quickActionButton.emit('click');
+for (let attempt = 0; attempt < 10; attempt += 1) await Promise.resolve();
+assert.equal(recordingStarts, 1, 'a valid lease permits recording to start');
+await quickActionButton.emit('click');
+for (let attempt = 0; attempt < 10; attempt += 1) await Promise.resolve();
+assert.equal(usableStream.tracks[0].stopped, true);
+assert.equal(captureDeleteCount, 2, 'stopping a valid recording releases its lease');
 console.log('Telehealth input exclusivity and ordinary-action recovery: passed');
 """, encoding="utf-8")
     completed = subprocess.run(

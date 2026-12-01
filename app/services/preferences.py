@@ -223,6 +223,29 @@ def template_suggestions_enabled(db: Session, actor: User) -> bool:
     return preference is None or preference.preferences_json.get("template_suggestions_enabled") is not False
 
 
+def set_evidence_links_preference(db: Session, actor: User, *, enabled: bool) -> None:
+    """Change just this preference under the existing owner-root lock."""
+    owner = _lock_user_app_preference_owner(db, actor)
+    preference = db.scalar(select(UserAppPreference).where(UserAppPreference.user_id == owner.id))
+    values = dict(preference.preferences_json or {}) if preference else {}
+    if enabled:
+        values["evidence_links_enabled"] = True
+    else:
+        values.pop("evidence_links_enabled", None)
+    if preference is None:
+        if not enabled:
+            return
+        preference = UserAppPreference(id=uuid4(), user_id=owner.id, preferences_json=values)
+    else:
+        preference.preferences_json = values
+    db.add(preference)
+    db.commit()
+    record_security_event(
+        db, action="user_app_preferences_set", actor=owner, target=owner, team_id=owner.team_id,
+        details={"category": "template", "outcome": "success", "object_type": "user_app_preferences", "object_id": str(preference.id), "keys": ["evidence_links_enabled"]},
+    )
+
+
 def evidence_links_preference_enabled(db: Session, actor: User) -> bool:
     """Owner opt-in only; this does not authorize a provider request."""
     if actor.is_system_admin or actor.team_id is None or actor.team_role not in {TeamRole.user, TeamRole.leader}:

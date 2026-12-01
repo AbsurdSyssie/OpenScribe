@@ -40,7 +40,7 @@ document.querySelectorAll('[data-model-preference-form]').forEach((form) => {
 });
 
 document.querySelectorAll(
-  '[data-template-suggestion-preference], [data-consultation-splitting-preference]',
+  '[data-template-suggestion-preference], [data-consultation-splitting-preference], [data-evidence-links-preference]',
 ).forEach((input) => {
   input.addEventListener('change', (event) => event.target.form?.requestSubmit());
 });

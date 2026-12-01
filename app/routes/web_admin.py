@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 from .. import main as main_module
 from ..db import get_db
 from ..errors import AppError, error_response
+from ..schemas.evidence_links import EvidenceLinkPolicyUpsert
+from ..services.evidence_link_policy import set_team_policy as set_evidence_link_policy_service
 from ..llm_provider_defaults import DEFAULT_BEDROCK_CHAT_REGION, bedrock_region_from_base_url
 from ..main import (
     BrowserCsrf,
@@ -2963,6 +2965,47 @@ def admin_clear_llm_selection(
             message=detail,
             message_kind="error",
             status_code=status_code,
+            active_admin_tab=return_tab or "providers",
+            admin_page_route=_admin_page_route_from_return_view(return_view),
+            admin_return_view=_admin_return_view_value(return_view),
+        )
+    return RedirectResponse(
+        url=_admin_redirect_url(return_view=return_view, return_tab=return_tab or "providers", team_id=team_id),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@app.post("/admin/evidence-link-policy", response_class=HTMLResponse)
+def admin_set_evidence_link_policy(
+    request: Request,
+    team_id: str = Form(...),
+    llm_config_id: str = Form(""),
+    provider_model: str = Form(""),
+    enabled: str = Form("false"),
+    return_view: str = Form(""),
+    return_tab: str = Form(""),
+    csrf_protected: BrowserCsrf = None,
+    db: Session = Depends(get_db),
+):
+    context, response = _page_context_or_redirect(request, db, require_full=True)
+    if response is not None:
+        return response
+    if not context.user.is_system_admin:
+        return HTMLResponse("Forbidden", status_code=status.HTTP_403_FORBIDDEN)
+    try:
+        payload = EvidenceLinkPolicyUpsert(team_id=UUID(team_id), enabled=False)
+        if enabled == "true":
+            payload = EvidenceLinkPolicyUpsert(
+                team_id=UUID(team_id), enabled=True,
+                llm_config_id=UUID(llm_config_id), model_name=provider_model or None,
+            )
+        set_evidence_link_policy_service(db, context.user, payload)
+    except (ValueError, AppError) as exc:
+        detail = exc.message if isinstance(exc, AppError) else "Choose an approved evidence-link provider and model."
+        status_code = exc.status_code if isinstance(exc, AppError) else status.HTTP_400_BAD_REQUEST
+        return render_admin(
+            request, db, current_user=context.user, selected_team_id=team_id,
+            message=detail, message_kind="error", status_code=status_code,
             active_admin_tab=return_tab or "providers",
             admin_page_route=_admin_page_route_from_return_view(return_view),
             admin_return_view=_admin_return_view_value(return_view),

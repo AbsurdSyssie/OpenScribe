@@ -1171,6 +1171,8 @@ def render_admin(
     llm_selection = get_team_llm_selection_service(db, current_user, team_id=selected_uuid) if selected_uuid else None
     llm_backup_selection = get_team_llm_backup_selection_service(db, current_user, team_id=selected_uuid) if selected_uuid else None
     hallucination_check_selection = get_team_hallucination_check_selection_service(db, current_user, team_id=selected_uuid) if selected_uuid else None
+    from app.services.evidence_link_policy import read_team_policy
+    evidence_link_policy = read_team_policy(db, current_user, team_id=selected_uuid) if selected_uuid and current_user.is_system_admin else None
     deidentification_providers = list_deidentification_providers_service(db, current_user)
     edit_deidentification_provider = next(
         (provider for provider in deidentification_providers if str(provider.id) == selected_deidentification_provider_id),
@@ -1467,6 +1469,7 @@ def render_admin(
         "llm_selection": llm_selection,
         "llm_backup_selection": llm_backup_selection,
         "hallucination_check_selection": hallucination_check_selection,
+        "evidence_link_policy": evidence_link_policy,
         "quota_provider_output_caps": _quota_provider_output_caps(
             primary=llm_selection,
             backup=llm_backup_selection,

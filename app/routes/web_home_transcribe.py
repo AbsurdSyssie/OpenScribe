@@ -54,6 +54,7 @@ from ..services.llm import (
 )
 from ..services.oidc import linked_oidc_identity, oidc_configs
 from ..services.preferences import (
+    set_evidence_links_preference,
     get_user_app_preferences as get_user_app_preferences_service,
     set_user_app_preferences as set_user_app_preferences_service,
 )
@@ -1102,6 +1103,32 @@ def home_set_llm_preference(
             template_name=_home_template_name_from_return_view(return_view),
             home_page_route=_home_page_route_from_return_view(return_view),
             home_return_view=_home_return_view_value(return_view),
+        )
+    return RedirectResponse(
+        url=_home_redirect_url(return_view=return_view, return_tab=return_tab or "preferences"),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+@app.post("/home/evidence-links-preference", response_class=HTMLResponse)
+def home_set_evidence_links_preference(
+    request: Request,
+    evidence_links_enabled: str = Form("false"),
+    return_view: str = Form(""),
+    return_tab: str = Form(""),
+    csrf_protected: BrowserCsrf = None,
+    db: Session = Depends(get_db),
+):
+    context, response = _page_context_or_redirect(request, db, require_full=True)
+    if response is not None:
+        return response
+    try:
+        set_evidence_links_preference(db, context.user, enabled=evidence_links_enabled == "true")
+    except AppError as exc:
+        return _render_home_feedback(
+            request, db, current_user=context.user, message=exc.message, message_kind="error", status_code=exc.status_code,
+            active_home_tab=return_tab or "preferences", template_name="settings.html" if _is_settings_return(return_view) else "home.html",
+            home_page_route=_home_page_route_from_return_view(return_view), home_return_view=_home_return_view_value(return_view),
         )
     return RedirectResponse(
         url=_home_redirect_url(return_view=return_view, return_tab=return_tab or "preferences"),

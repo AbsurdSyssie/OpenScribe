@@ -43,6 +43,12 @@
       <input type="hidden" name="return_view" value="workspace"><input type="hidden" name="return_tab" value="preferences">
       <div><h3>Suggest a template based on the consultation</h3><p>AI will suggest which of your templates matches the consultation.</p></div><label class="switch-compact"><input type="checkbox" name="template_suggestions_enabled" value="true" aria-label="Suggest a template based on the consultation" data-template-suggestion-preference {% if template_suggestions_enabled %}checked{% endif %}><span class="switch-compact__track" aria-hidden="true"></span></label>
     </form>
+    <form class="setting-row setting-row--toggle" method="post" action="/home/evidence-links-preference" data-evidence-links-preference-form>
+      <input type="hidden" name="return_view" value="workspace"><input type="hidden" name="return_tab" value="preferences">
+      <div><h3>Consultation topic references (experimental)</h3><p>Allow topic extraction for links to published clinical guidance when your team and deployment enable this feature. No patient-specific recommendations.</p></div>
+      <label class="switch-compact"><input type="checkbox" name="evidence_links_enabled" value="true" aria-label="Consultation topic references" data-evidence-links-preference {% if user_app_preferences_json.get('evidence_links_enabled', false) %}checked{% endif %}><span class="switch-compact__track" aria-hidden="true"></span></label>
+      <noscript><button class="btn-primary-sm" type="submit">Save preference</button></noscript>
+    </form>
     {% if consultation_splitting_feature_enabled %}
     {% set split_consultations_into_separate_notes = user_app_preferences_json.get('split_consultations_into_separate_notes', false) %}
     <form class="setting-row setting-row--toggle" method="post" action="/home/consultation-splitting-preference" data-consultation-splitting-preference-form>

@@ -3,8 +3,9 @@
 Status: **prototype primitives only; not connected to production workflows**.
 This branch includes default-off user preference persistence via the existing
 app-preferences API. It does not add an active LLM job, job persistence,
-visible preference controls, or a sidebar yet. Team policy and independent
-provider/model selection are available through system-admin API endpoints. The release gate defaults off. Do not deploy the
+or a sidebar yet. Team policy and independent provider/model selection are
+available through system-admin API endpoints and the provider-policy UI.
+Users have a separate toggle in Workspace Preferences. The release gate defaults off. Do not deploy the
 prototype as a clinical feature until the remaining work and safety gates
 are complete.
 
@@ -21,12 +22,12 @@ decision should be based on absence of a link. NICE content is not copied.
 - Team policy and independent approved model selection are implemented in
   evidence_link_policy.py and /api/v1/evidence-link-policy (system admin
   only). Missing policy or an invalid/deleted provider fails closed; no
-  fallback. The admin UI, frozen job selections and dispatch locking remain
-  outstanding. EVIDENCE_LINKS_ENABLED defaults off at deployment level.
+  fallback. The admin UI uses the existing provider-policy model controls.
+  Frozen job selections and dispatch locking remain outstanding. EVIDENCE_LINKS_ENABLED defaults off at deployment level.
 - Owner preference persistence and API serialization are implemented in
   schemas/preferences.py, services/preferences.py and web/presentation.py.
   Omitted fields in older clients preserve an existing opt-in; explicit false
-  clears it. Add the workspace settings UI only once team policy is available.
+  clears it. The dedicated workspace settings form changes only this key.
   Both team and user must opt in; a release gate remains off until the
   clinical safety review is recorded.
 - Add transcript-owned checkpoint jobs, a migration, unique constraints on

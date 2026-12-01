@@ -3,7 +3,8 @@
 Status: **prototype primitives only; not connected to production workflows**.
 This branch includes default-off user preference persistence via the existing
 app-preferences API. It does not add an active LLM job, job persistence,
-team policy, visible preference controls, or a sidebar yet. The release gate defaults off. Do not deploy the
+visible preference controls, or a sidebar yet. Team policy and independent
+provider/model selection are available through system-admin API endpoints. The release gate defaults off. Do not deploy the
 prototype as a clinical feature until the remaining work and safety gates
 are complete.
 
@@ -17,10 +18,11 @@ decision should be based on absence of a link. NICE content is not copied.
 
 ## Integration plan against the existing OpenScribe architecture
 
-- Add an admin-controlled, default-off team policy and independent approved
-  evidence-link LLM config/model selection. Follow the provider/model
-  validation and frozen selection patterns in llm_checker_selection.py.
-  Never silently fall back to the note-generation model.
+- Team policy and independent approved model selection are implemented in
+  evidence_link_policy.py and /api/v1/evidence-link-policy (system admin
+  only). Missing policy or an invalid/deleted provider fails closed; no
+  fallback. The admin UI, frozen job selections and dispatch locking remain
+  outstanding. EVIDENCE_LINKS_ENABLED defaults off at deployment level.
 - Owner preference persistence and API serialization are implemented in
   schemas/preferences.py, services/preferences.py and web/presentation.py.
   Omitted fields in older clients preserve an existing opt-in; explicit false

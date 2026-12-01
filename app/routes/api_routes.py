@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from .. import main as main_module
 from ..db import get_db
 from ..errors import AppError
+from ..schemas.evidence_links import EvidenceLinkPolicyDetail, EvidenceLinkPolicyUpsert, EvidenceLinkCapability
+from ..services.evidence_link_policy import read_team_policy, set_team_policy, effective_evidence_links
 from ..main import (
     ACCOUNT_REQUEST_RATE_LIMIT,
     AuthenticatedContext,
@@ -1128,6 +1130,21 @@ def set_llm_selection(payload: LlmSelectionUpsert, context: AuthenticatedContext
 @api.delete("/llm-selection", status_code=status.HTTP_204_NO_CONTENT, responses=error_responses)
 def clear_llm_selection(team_id: UUID | None = None, context: AuthenticatedContext = Depends(require_llm_selector), db: Session = Depends(get_db)):
     clear_team_llm_selection_service(db, context.user, team_id=team_id)
+
+
+@api.get("/evidence-link-policy", response_model=EvidenceLinkPolicyDetail, responses=error_responses)
+def get_evidence_link_policy(team_id: UUID, context: AuthenticatedContext = Depends(require_system_admin), db: Session = Depends(get_db)):
+    return read_team_policy(db, context.user, team_id=team_id)
+
+
+@api.post("/evidence-link-policy", response_model=EvidenceLinkPolicyDetail, responses=error_responses)
+def set_evidence_link_policy(payload: EvidenceLinkPolicyUpsert, context: AuthenticatedContext = Depends(require_system_admin), db: Session = Depends(get_db)):
+    return set_team_policy(db, context.user, payload)
+
+
+@api.get("/evidence-link-capability", response_model=EvidenceLinkCapability, responses=error_responses)
+def get_evidence_link_capability(context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db)):
+    return EvidenceLinkCapability(enabled=effective_evidence_links(db, context.user) is not None)
 
 
 @api.get("/hallucination-check-selection", response_model=HallucinationCheckSelectionDetail | None, responses=error_responses)

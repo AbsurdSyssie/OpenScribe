@@ -1276,6 +1276,18 @@ class TeamLlmBackupSelection(Base):
     config: Mapped[TeamLlmConfig | None] = relationship(back_populates="backup_selections")
 
 
+class TeamEvidenceLinkPolicy(Base):
+    """Independent team opt-in and approved model for reference discovery."""
+
+    __tablename__ = "team_evidence_link_policies"
+
+    team_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("teams.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    llm_config_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("team_llm_configs.id", ondelete="SET NULL"), nullable=True)
+    model_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 class TeamHallucinationCheckSelection(Base):
     __tablename__ = "team_hallucination_check_selections"
 

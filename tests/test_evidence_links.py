@@ -5,6 +5,7 @@ import pytest
 
 from app.services.evidence_links import (
     classification_messages, eligible, next_stage, parse_reference_codes,
+    parse_classification, has_eligible_content, filter_source,
 )
 
 
@@ -43,24 +44,30 @@ def test_checkpoints(seconds, complete, content, claimed, expected):
 
 
 def test_links_are_constructed_from_catalogue():
-    refs = parse_reference_codes('{"codes":["NG136","NG28"]}')
+    refs = parse_reference_codes('{"status":"matched","codes":["NG136","NG28"]}')
     assert [ref.url for ref in refs] == [
         "https://www.nice.org.uk/guidance/ng136",
         "https://www.nice.org.uk/guidance/ng28",
     ]
-    assert parse_reference_codes('{"codes":[]}') == ()
+    assert parse_reference_codes('{"status":"no_meaningful_content","codes":[]}') == ()
 
 
 @pytest.mark.parametrize("raw", [
-    '{"codes":["NG999999"]}',
-    '{"codes":["https://evil.example"]}',
-    '{"codes":["NG136","NG136"]}',
-    '{"codes":[],"advice":"take a drug"}',
-    '{"codes":[],"codes":["NG136"]}',
-    '{"codes":[null]}',
+    '{"status":"matched","codes":["NG999999"]}',
+    '{"status":"matched","codes":["https://evil.example"]}',
+    '{"status":"matched","codes":["NG136","NG136"]}',
+    '{"status":"no_meaningful_content","codes":[],"advice":"take a drug"}',
+    '{"status":"matched","codes":[],"codes":["NG136"]}',
+    '{"status":"matched","codes":[null]}',
     '[]',
     'not json',
-    '{"codes":[["NG136"]]}',
+    '{"status":"matched","codes":[["NG136"]]}',
+    '{"status":"matched","codes":[]}',
+    '{"status":"no_meaningful_content","codes":["NG136"]}',
+    '{"status":"no_matching_reference","codes":["NG136"]}',
+    '{"status":"unknown","codes":[]}',
+    '{"status":[],"codes":[]}',
+    '{"codes":[]}',
 ])
 def test_invalid_model_response_fails_closed(raw):
     with pytest.raises(ValueError):
@@ -77,3 +84,34 @@ def test_working_notes_without_transcript():
 def test_empty_content_rejected():
     with pytest.raises(ValueError):
         classification_messages(redacted_transcript=" ", redacted_working_notes="")
+
+@pytest.mark.parametrize("source", ["", " \n\t", "BP", "ok", "a" * 19, "." * 100, "x" + " " * 100])
+def test_short_source_excluded(source):
+    assert filter_source(source) == ""
+    assert not has_eligible_content(transcript=source, working_notes=source)
+    with pytest.raises(ValueError):
+        classification_messages(redacted_transcript=source, redacted_working_notes=source)
+
+
+def test_minimum_boundary():
+    assert filter_source("a" * 20) == "a" * 20
+
+
+@pytest.mark.parametrize("transcript,notes,expected_transcript,expected_notes", [
+    ("Hypertension discussed today", "ok", "Hypertension discussed today", ""),
+    (" ", "Hypertension discussed today", "", "Hypertension discussed today"),
+])
+def test_each_source_filtered_independently(transcript, notes, expected_transcript, expected_notes):
+    assert has_eligible_content(transcript=transcript, working_notes=notes)
+    _, source = classification_messages(redacted_transcript=transcript, redacted_working_notes=notes)
+    assert json.loads(source) == {
+        "redacted_transcript": expected_transcript,
+        "redacted_working_notes": expected_notes,
+    }
+
+
+@pytest.mark.parametrize("status", ["no_meaningful_content", "no_matching_reference"])
+def test_empty_result_is_successful_and_distinct(status):
+    result = parse_classification(json.dumps({"status": status, "codes": []}))
+    assert result.status == status
+    assert result.references == ()

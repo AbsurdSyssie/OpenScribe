@@ -29,7 +29,12 @@ decision should be based on absence of a link. NICE content is not copied.
   attempts, quota accounting, outbox dispatch and retention. Follow the
   template suggestion pattern in services/template_suggestions.py.
 - Claim at active consultation elapsed time 60s, 300s and completion; if no
-  persisted transcript or working notes exist, defer until content exists.
+  persisted transcript or working notes meet the minimum, defer until
+  content exists. Require at least 20 Unicode alphanumeric characters per
+  source, independently, both before enqueue and after redaction; omit a
+  short source even if the other source qualifies. No provider call when
+  both are below threshold. This conservative initial threshold is tunable
+  after evaluation of short clinical notes.
   Coalesce missed checkpoints rather than replaying identical requests.
   For whole-file recordings, use final transcript availability rather than
   assuming live text exists. Completion waits for final text/working notes
@@ -47,7 +52,10 @@ decision should be based on absence of a link. NICE content is not copied.
 - Add owner-scoped GET/status endpoints and a collapsible right-hand panel
   to templates/transcribe/_workspace.html and the existing transcribe JS
   controllers. Collapse is presentation only; opt-out stops processing.
-  Show approved links, pending/failed/empty status, and a general NICE search
+  Show approved links and pending/failed/empty status. Treat model outcomes
+  no_meaningful_content and no_matching_reference as successful empty results,
+  not errors or reasons to retry immediately. Never imply that absence of
+  references excludes disease. Also provide a general NICE search
   link. Render with DOM text APIs; external links use noopener noreferrer.
   No external request before clinician clicks. Use a responsive stacked
   treatment on narrow displays and preserve keyboard access.

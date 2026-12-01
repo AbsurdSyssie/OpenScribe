@@ -1,8 +1,9 @@
 # Evidence links — experimental design and integration checklist
 
 Status: **prototype primitives only; not connected to production workflows**.
-This branch does not add an active LLM job, persistence, preference controls,
-or a visible sidebar yet. The release gate defaults off. Do not deploy the
+This branch includes default-off user preference persistence via the existing
+app-preferences API. It does not add an active LLM job, job persistence,
+team policy, visible preference controls, or a sidebar yet. The release gate defaults off. Do not deploy the
 prototype as a clinical feature until the remaining work and safety gates
 are complete.
 
@@ -20,10 +21,12 @@ decision should be based on absence of a link. NICE content is not copied.
   evidence-link LLM config/model selection. Follow the provider/model
   validation and frozen selection patterns in llm_checker_selection.py.
   Never silently fall back to the note-generation model.
-- Add default-off owner preference through schemas/preferences.py,
-  services/preferences.py and the workspace settings UI. Preserve it on all
-  preference round trips. Both team and user must opt in; a release gate
-  remains off until the clinical safety review is recorded.
+- Owner preference persistence and API serialization are implemented in
+  schemas/preferences.py, services/preferences.py and web/presentation.py.
+  Omitted fields in older clients preserve an existing opt-in; explicit false
+  clears it. Add the workspace settings UI only once team policy is available.
+  Both team and user must opt in; a release gate remains off until the
+  clinical safety review is recorded.
 - Add transcript-owned checkpoint jobs, a migration, unique constraints on
   (transcript_id, checkpoint), encrypted input/output snapshots, provider
   attempts, quota accounting, outbox dispatch and retention. Follow the

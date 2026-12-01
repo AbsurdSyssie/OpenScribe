@@ -69,6 +69,8 @@ def _serialize_preferences_payload(payload: UserAppPreferencesUpsert) -> dict[st
         preferences["default_template_id"] = str(payload.default_template_id)
     if not payload.template_suggestions_enabled:
         preferences["template_suggestions_enabled"] = False
+    if payload.evidence_links_enabled:
+        preferences["evidence_links_enabled"] = True
     if payload.split_consultations_into_separate_notes:
         preferences["split_consultations_into_separate_notes"] = True
     if payload.llm_detail_level is not None:
@@ -165,6 +167,9 @@ def _validate_preferences_json(db: Session, actor: User, preferences_json: dict[
     if preferences_json.get("template_suggestions_enabled") is False:
         normalized["template_suggestions_enabled"] = False
 
+    if preferences_json.get("evidence_links_enabled") is True:
+        normalized["evidence_links_enabled"] = True
+
     if preferences_json.get("split_consultations_into_separate_notes") is True:
         normalized["split_consultations_into_separate_notes"] = True
 
@@ -216,6 +221,14 @@ def template_suggestions_enabled(db: Session, actor: User) -> bool:
     _require_user_app_preference_scope(actor)
     preference = db.scalar(select(UserAppPreference).where(UserAppPreference.user_id == actor.id))
     return preference is None or preference.preferences_json.get("template_suggestions_enabled") is not False
+
+
+def evidence_links_preference_enabled(db: Session, actor: User) -> bool:
+    """Owner opt-in only; this does not authorize a provider request."""
+    if actor.is_system_admin or actor.team_id is None or actor.team_role not in {TeamRole.user, TeamRole.leader}:
+        return False
+    preference = db.scalar(select(UserAppPreference).where(UserAppPreference.user_id == actor.id))
+    return preference is not None and (preference.preferences_json or {}).get("evidence_links_enabled") is True
 
 
 def consultation_splitting_feature_enabled() -> bool:
@@ -272,6 +285,13 @@ def set_user_app_preferences(db: Session, actor: User, payload: UserAppPreferenc
         and (preference.preferences_json or {}).get("show_telehealth_control") is False
     ):
         serialized["show_telehealth_control"] = False
+    # Older clients and existing web forms submit full preference sets
+    # without this new field. Preserve the opt-in unless explicitly changed.
+    if (
+        preference and "evidence_links_enabled" not in payload.model_fields_set
+        and (preference.preferences_json or {}).get("evidence_links_enabled") is True
+    ):
+        serialized["evidence_links_enabled"] = True
     normalized = _validate_preferences_json(db, owner, serialized, strict=True)
     was_template_suggestions_enabled = preference is None or preference.preferences_json.get("template_suggestions_enabled") is not False
     will_template_suggestions_enabled = normalized.get("template_suggestions_enabled") is not False

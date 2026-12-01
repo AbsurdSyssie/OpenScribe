@@ -483,6 +483,7 @@ def user_app_preferences_response(preference) -> UserAppPreferencesDetail:
         default_quick_action_id=payload.get("default_quick_action_id"),
         default_template_id=payload.get("default_template_id"),
         template_suggestions_enabled=payload.get("template_suggestions_enabled") is not False,
+        evidence_links_enabled=payload.get("evidence_links_enabled") is True,
         split_consultations_into_separate_notes=payload.get("split_consultations_into_separate_notes") is True,
         llm_detail_level=payload.get("llm_detail_level"),
         note_generation_length=payload.get("note_generation_length"),

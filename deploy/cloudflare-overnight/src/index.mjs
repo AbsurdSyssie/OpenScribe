@@ -1,34 +1,43 @@
 const TIME_ZONE = "Europe/London";
 const OFFLINE_START = 19 * 60;
 const OFFLINE_END = 7 * 60;
+const OFFLINE_ORIGIN_TIMEOUT_MS = 3000;
 
 export default {
   async fetch(request) {
-    if (!isHomepageNavigation(request)) return fetch(request);
+    if (!isPageNavigation(request)) return fetch(request);
 
     const now = new Date();
-    if (isOfflineTime(now, OFFLINE_START, OFFLINE_END)) {
-      const weekend = expectedBackDay(now, OFFLINE_START, OFFLINE_END) === "Monday";
-      const backTime = weekend ? "Monday at 7&nbsp;am" : "Around 7&nbsp;am";
-      return serviceNotice(
-        503,
-        "OpenScribe is offline overnight",
-        weekend ? "Please come back Monday morning." : "Please come back in the morning.",
-        `<dl class="hours"><dt>Expected back</dt><dd class="hour">${backTime}</dd><dd>UK time</dd></dl>`,
-      );
-    }
+    const overnight = isOfflineTime(now, OFFLINE_START, OFFLINE_END);
+    const controller = overnight ? new AbortController() : null;
+    const timeout = controller && setTimeout(() => controller.abort(), OFFLINE_ORIGIN_TIMEOUT_MS);
 
     let response;
     try {
-      response = await fetch(request);
+      response = await (controller ? fetch(request, { signal: controller.signal }) : fetch(request));
     } catch {
-      return outageNotice(502);
+      return fallbackNotice(controller?.signal.aborted ? 504 : 502, now);
+    } finally {
+      if (controller) clearTimeout(timeout);
     }
 
     if (response.status < 500 || response.status >= 600) return response;
-    return outageNotice(response.status);
+    return fallbackNotice(response.status, now);
   },
 };
+
+function fallbackNotice(status, now) {
+  if (!isOfflineTime(now, OFFLINE_START, OFFLINE_END)) return outageNotice(status);
+
+  const weekend = expectedBackDay(now, OFFLINE_START, OFFLINE_END) === "Monday";
+  const backTime = weekend ? "Monday at 7&nbsp;am" : "Around 7&nbsp;am";
+  return serviceNotice(
+    status,
+    weekend ? "OpenScribe is offline over the weekend" : "OpenScribe is offline overnight",
+    weekend ? "Please come back Monday morning." : "Please come back in the morning.",
+    `<dl class="hours"><dt>Expected back</dt><dd class="hour">${backTime}</dd><dd>UK time</dd></dl>`,
+  );
+}
 
 function outageNotice(status) {
   return serviceNotice(status, "OpenScribe is temporarily unavailable", "Please try again shortly.");
@@ -49,8 +58,10 @@ function serviceNotice(status, title, message, hours = "") {
   });
 }
 
-export function isHomepageNavigation(request) {
-  if (request.method !== "GET" || new URL(request.url).pathname !== "/") return false;
+export function isPageNavigation(request) {
+  if (request.method !== "GET") return false;
+  const { pathname } = new URL(request.url);
+  if (/^\/(?:api|static|health|cdn-cgi|\.well-known)(?:\/|$)/.test(pathname)) return false;
   const fetchMode = request.headers.get("sec-fetch-mode");
   const fetchDest = request.headers.get("sec-fetch-dest");
   const acceptsHtml = (request.headers.get("accept") || "").includes("text/html");
@@ -103,8 +114,8 @@ function noticeHtml(title, message, hours) {
   <style>
     :root { color-scheme: light; font-family: "DM Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1A202C; background: #FAF8F5; }
     * { box-sizing: border-box; }
-    body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); background: radial-gradient(ellipse at 20% 18%, #E0F2F5, transparent 50%), radial-gradient(ellipse at 78% 46%, color-mix(in srgb, #F6E8BB 38%, #FAF8F5), transparent 54%), radial-gradient(ellipse at 70% 86%, color-mix(in srgb, #DFF2E2 55%, #FAF8F5), transparent 54%), #FAF8F5; background-size: 145% 145%; background-position: 36% 28%; }
-    main { width: min(100%, 720px); padding: clamp(16px, 4vw, 32px); border-radius: 24px; background: #FAF8F5; text-align: center; }
+    body { min-height: 100vh; margin: 0; padding: max(clamp(48px, 12vh, 120px), env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); background: radial-gradient(ellipse at 20% 18%, #E0F2F5, transparent 50%), radial-gradient(ellipse at 78% 46%, color-mix(in srgb, #F6E8BB 38%, #FAF8F5), transparent 54%), radial-gradient(ellipse at 70% 86%, color-mix(in srgb, #DFF2E2 55%, #FAF8F5), transparent 54%), #FAF8F5; background-size: 145% 145%; background-position: 36% 28%; }
+    main { width: min(100%, 720px); margin-inline: auto; padding: clamp(16px, 4vw, 32px); border-radius: 24px; background: #FAF8F5; text-align: center; }
     .mark { width: 44px; height: 44px; display: grid; place-items: center; margin: 0 auto 26px; border-radius: 999px; color: white; background: radial-gradient(circle at 32% 24%, rgba(255, 255, 255, .32), transparent 28%), linear-gradient(135deg, #1D4F5E, #0E6B76); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22), 0 10px 22px rgba(29, 79, 94, .18); }
     h1 { max-width: 16ch; margin: 0 auto 18px; font-family: Georgia, "Times New Roman", serif; font-size: clamp(2.5rem, 6vw, 4.8rem); font-weight: 500; line-height: 1.14; letter-spacing: -.045em; text-wrap: balance; }
     p { max-width: 58ch; margin: 0 auto; color: #2D3748; font-size: 1.08rem; line-height: 1.74; }

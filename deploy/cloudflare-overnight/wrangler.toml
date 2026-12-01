@@ -4,7 +4,7 @@ compatibility_date = "2026-11-23"
 workers_dev = false
 preview_urls = false
 
-# Exact homepage route keeps application and API paths outside the Worker.
+# The Worker handles document navigations and forwards other traffic.
 [[routes]]
-pattern = "https://openscribe.co.uk/"
+pattern = "https://openscribe.co.uk/*"
 zone_name = "openscribe.co.uk"

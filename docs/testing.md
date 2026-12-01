@@ -57,6 +57,114 @@ The suite contains ordinary pytest tests plus markers for behavior that needs sp
 
 Do not add tests that call public provider endpoints or the public internet during the normal suite.
 
+## On-demand synthetic performance comparison
+
+`scripts/perf/bench.py` compares two Git refs on one host with the same synthetic
+workload. Run it only on an otherwise quiet test host with Docker Engine and
+Docker Compose v2.24.4 or newer, which supports the Compose `!reset`/`!override`
+tags used by the isolated stack. Refs must be available in the current local Git
+repository. The runner resolves each ref to a commit once, then exports that
+immutable commit with
+`git archive` into a temporary build context; it does not create or switch a Git
+checkout. Each measurement starts a separate Compose project, uses project-scoped
+named volumes, binds the web port to loopback, disables the stack's fixed host
+ports for PostgreSQL, Redis, and Vault, and removes only that project's containers
+and volumes after the run. It does not prune Docker resources or touch production
+data, credentials, volumes, or checkouts.
+
+Use a fresh, disposable test VPS. The isolated database is seeded with the local
+demo fixture using a random password generated for each measurement; the workload
+authenticates as that synthetic clinician. Never pass production credentials or
+patient data. Example:
+
+```bash
+python3 scripts/perf/bench.py --baseline master --candidate codex/performance-consolidated \
+  --repetitions 3 --duration-seconds 30 --concurrency 5 \
+  --output /tmp/openscribe-benchmark.json
+```
+
+All four scenarios run by default; repeat `--scenario` to select a subset. The
+runner alternates ref order on successive repetitions and records scenario
+results separately. It prints and saves baseline/candidate medians, elapsed wall
+time, workload request/latency summaries, and CPU seconds from Linux cgroup v2
+counters for each Compose service container, including PostgreSQL and Redis. It
+also records Redis `cmdstat_mget` call counts and rates around each measured
+interval from `INFO commandstats`; an absent counter is reported as zero.
+`openscribe` is one combined runtime
+container: its web server and any worker processes inside it cannot be separated
+by these counters. Image build/startup and synthetic fixture seeding happen before
+the measured interval; the workload prepares its connections before the runner
+captures starting CPU counters. This is a same-host comparison, not a capacity guarantee; host
+load, Docker image/cache state, database warming, and run order can affect results.
+Review those conditions before drawing conclusions. The benchmark does not contact
+external providers or use real audio/transcripts. Its state-changing scenario is
+limited to synthetic Quick Action propagation. Stream replay uses one synthetic
+clinician account with multiple concurrent tabs, not multiple users. Login and
+workspace latency cover authentication and page/SSE hydration, but the harness
+does not instrument PostgreSQL query counts or per-request DB work. The Docker
+context must target a local Unix socket because host cgroup paths are sampled.
+
+## Synthetic generation capacity sweep
+
+Run [capacity.py](../scripts/perf/capacity.py) on a quiet, disposable Linux host
+with Docker Engine and Compose v2.24.4 or newer. The runner builds the current
+checkout once and creates a fresh, project-scoped Compose stack for each load
+level. It publishes the web port on loopback, ignores the checkout's
+`.env`, seeds distinct synthetic clinicians, and uses a loopback fake LLM.
+The runner removes its containers and volumes after each stage. Setup and
+login occur before measurement. The test stack trusts a distinct reserved test
+IP per clinician so the normal per-IP login limits can stay enabled.
+
+```bash
+python3 scripts/perf/capacity.py \
+  --users 1 2 4 8 16 --actions-per-minute 2 \
+  --duration-seconds 600 --drain-seconds 180 \
+  --provider-delay-seconds 10 --output /tmp/openscribe-capacity.json
+```
+
+Each stage offers a fixed rate of note-generation actions through the authenticated
+API, even if earlier jobs are still running. The rate is the product of the
+user count and `--actions-per-minute` per user. The driver polls each active
+clinician's documents, so the measured workload includes that API traffic.
+The JSON report includes offered and achieved work, errors and unfinished
+jobs, queue wait from job creation to first worker receipt, dispatch delay from
+creation to provider submission, time to draft, and timestamped host CPU busy,
+I/O wait, and steal. Queue wait and time to draft are also grouped by the UTC
+minute when each job was created, using the outcomes available at the end of
+the stage. Setup and idle gaps between stages appear in the CloudWatch time
+range if AWS metrics are enabled. Use the recorded stage timestamps to identify
+the load intervals.
+
+The reported limit is the highest consecutive tested level that meets the
+configured p95 dispatch delay, p95 time-to-draft, and failure-or-unfinished
+targets. Defaults are 15 seconds, 60 seconds, and 5% respectively. Use longer
+stages and inspect backlog and error codes near the first failure to distinguish
+queue saturation from rate limits, provider errors, or load-driver drops. The
+driver caps outstanding actions at 64 by default. Adjust `--max-in-flight`
+if that cap is what limits the test. Report user count
+together with the tested action rate, worker mode, provider latency, and host
+size. A generation-only run does not measure ingestion, real provider capacity,
+or a production traffic mix. Repeat with `--worker-mode isolated` to compare
+with the default one-slot combined worker on the same host.
+
+Set `--provider-failure-fraction 0.1` to sample fake-provider requests for a
+temporary HTTP 429. The fake uses the error shape recognized by the current
+OpenAI-compatible adapter so the application applies its normal retry. The
+fake lets the next identical payload succeed, so overlapping identical requests
+can affect the observed injection rate. Use
+`--provider-failure-status 504` to inject terminal gateway timeouts and measure
+their effect on the queue. This adapter does not implement Gemini's 504 retry.
+The report records the actual number of injected responses.
+
+On an EC2 test host, add `--ec2-instance-id i-...` and `--aws-region REGION`
+for read-only CloudWatch collection through the AWS CLI. The host identity
+needs `cloudwatch:GetMetricStatistics`. The report includes EC2 CPU utilization,
+CPU credit usage and CPU credit balance. Credit metrics are published at
+five-minute intervals on burstable instances. Short runs may have no credit
+datapoints. To fetch late datapoints into the same report, run
+`python3 scripts/perf/capacity.py --refresh-cloudwatch /tmp/openscribe-capacity.json`.
+See [EC2 CloudWatch metric definitions](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/viewing_metrics_with_cloudwatch.html).
+
 ## Focused commands
 
 When `redis-server` is installed, the Celery/Kombu Redis transport check starts an isolated local Redis process on a temporary port and verifies queue publish/consume, result-backend persistence, and reconnection. It uses synthetic task metadata and does not use the shared application Redis database. Pytest skips this integration check when `redis-server` is unavailable; the compatibility-guard check still runs:

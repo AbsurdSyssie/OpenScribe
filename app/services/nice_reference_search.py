@@ -125,6 +125,8 @@ def parse_published_index(html: str, topic: str) -> tuple[Reference, ...]:
     parser.close()
     heading = False
     recognized_rows = 0
+    valid_guideline_rows = 0
+    guideline_rows = 0
     results = {}
     for row in parser.rows:
         values = [cell["text"] for cell in row]
@@ -138,9 +140,13 @@ def parse_published_index(html: str, topic: str) -> tuple[Reference, ...]:
         if not re.fullmatch(r"[A-Z]{1,5}[0-9]{1,6}", code, re.IGNORECASE) or not published:
             continue
         recognized_rows += 1
-        if not CODE.fullmatch(code) or not 1 <= len(title) <= 500 or WITHDRAWN.search(" ".join(values)):
+        if not CODE.fullmatch(code):
             continue
-        if not any(_guidance_code(href) == code.upper() for href in row[0]["links"]):
+        guideline_rows += 1
+        if not 1 <= len(title) <= 500 or not any(_guidance_code(href) == code.upper() for href in row[0]["links"]):
+            continue
+        valid_guideline_rows += 1
+        if WITHDRAWN.search(" ".join(values)):
             continue
         if _title_matches(title, topic):
             results.setdefault(code.upper(), Reference(code.upper(), title))
@@ -150,6 +156,8 @@ def parse_published_index(html: str, topic: str) -> tuple[Reference, ...]:
         page_text = " ".join(" ".join(parser.page_text).split()).casefold()
         if not ("published" in page_text and re.search(r"\b(?:showing 0 (?:to 0 )?of 0|no (?:guidance|results) found|no results match)\b", page_text)):
             raise NiceSearchUnavailable("unrecognized NICE response")
+    if guideline_rows and not valid_guideline_rows:
+        raise NiceSearchUnavailable("unrecognized NICE guideline links")
     return tuple(results.values())[:MAX_RESULTS_PER_TOPIC]
 
 
@@ -211,13 +219,21 @@ def lookup_topic(db: Session, topic: str, *, authorize) -> tuple[Reference, ...]
             return result
         if _fresh(db.get(NiceReferenceSearchCache, BACKOFF_KEY, populate_existing=True)):
             raise NiceSearchUnavailable("NICE lookup in backoff")
-        # Use a bounded transaction lock for all cache misses. No user/team locks
-        # are held here. A contending worker fails quickly, rather than flooding
-        # NICE or blocking clinical note generation.
+        # Use a bounded transaction lock for cache misses. No user/team locks
+        # are held here. Concurrent users requesting the same topic can reuse
+        # the first worker's result without submitting another HTTP request.
         if db.get_bind().dialect.name != "postgresql":
             raise NiceSearchUnavailable("shared cache requires PostgreSQL")
-        if not db.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": CACHE_LOCK}):
-            raise NiceSearchUnavailable("NICE lookup busy")
+        wait_until = time.monotonic() + 5.0
+        while not db.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": CACHE_LOCK}):
+            row = db.get(NiceReferenceSearchCache, topic, populate_existing=True)
+            if _fresh(row):
+                result = _decode(row)
+                db.commit()
+                return result
+            if time.monotonic() >= wait_until:
+                raise NiceSearchUnavailable("NICE lookup busy")
+            time.sleep(0.2)
         row = db.get(NiceReferenceSearchCache, topic, populate_existing=True)
         if _fresh(row):
             result = _decode(row)

@@ -7,6 +7,7 @@ persistence and consultation ownership before invoking any model.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -54,7 +55,8 @@ MIN_SOURCE_ALNUM_CHARS = 20
 def filter_source(value: str) -> str:
     """Omit a source independently if it is below the minimum size."""
     value = value.strip()
-    return value if sum(char.isalnum() for char in value) >= MIN_SOURCE_ALNUM_CHARS else ""
+    meaningful = re.sub(r"\[PHI-\d+\]", "", value, flags=re.IGNORECASE)
+    return value if sum(char.isalnum() for char in meaningful) >= MIN_SOURCE_ALNUM_CHARS else ""
 
 
 def has_eligible_content(*, transcript: str, working_notes: str) -> bool:

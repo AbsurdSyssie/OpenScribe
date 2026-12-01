@@ -232,6 +232,8 @@ def set_evidence_links_preference(db: Session, actor: User, *, enabled: bool) ->
         values["evidence_links_enabled"] = True
     else:
         values.pop("evidence_links_enabled", None)
+        from app.services.evidence_link_jobs import cancel_evidence_jobs
+        cancel_evidence_jobs(db, owner_id=owner.id)
     if preference is None:
         if not enabled:
             return
@@ -318,6 +320,9 @@ def set_user_app_preferences(db: Session, actor: User, payload: UserAppPreferenc
     normalized = _validate_preferences_json(db, owner, serialized, strict=True)
     was_template_suggestions_enabled = preference is None or preference.preferences_json.get("template_suggestions_enabled") is not False
     will_template_suggestions_enabled = normalized.get("template_suggestions_enabled") is not False
+    if normalized.get("evidence_links_enabled") is not True:
+        from app.services.evidence_link_jobs import cancel_evidence_jobs
+        cancel_evidence_jobs(db, owner_id=owner.id)
     if was_template_suggestions_enabled and not will_template_suggestions_enabled:
         from app.services.template_suggestions import cancel_queued_template_suggestions_for_owner
 
@@ -347,6 +352,8 @@ def clear_user_app_preferences(db: Session, actor: User) -> None:
     if preference is None:
         raise AppError(404, "not_found", "User app preferences not found", {"resource": "user_app_preferences", "user_id": str(owner.id)})
     preference_id = preference.id
+    from app.services.evidence_link_jobs import cancel_evidence_jobs
+    cancel_evidence_jobs(db, owner_id=owner.id)
     db.delete(preference)
     db.commit()
     record_security_event(db, action="user_app_preferences_cleared", actor=owner, target=owner, team_id=owner.team_id, details={"category": "template", "outcome": "success", "object_type": "user_app_preferences", "object_id": str(preference_id)})

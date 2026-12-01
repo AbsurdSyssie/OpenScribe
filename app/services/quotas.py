@@ -42,6 +42,7 @@ LLM_TOKEN_ATTEMPT_KINDS = frozenset({
     AttemptKind.llm_generation,
     AttemptKind.llm_hallucination_check,
     AttemptKind.llm_template_suggestion,
+    AttemptKind.llm_evidence_links,
     AttemptKind.consultation_split_analysis,
     AttemptKind.consultation_split_generation,
     AttemptKind.consultation_split_verification,

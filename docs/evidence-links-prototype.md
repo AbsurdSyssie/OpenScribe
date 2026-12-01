@@ -1,9 +1,9 @@
 # Evidence links — experimental design and integration checklist
 
-Status: **prototype primitives only; not connected to production workflows**.
+Status: **experimental, default-off backend; not clinically validated**.
 This branch includes default-off user preference persistence via the existing
-app-preferences API. It does not add an active LLM job, job persistence,
-or a sidebar yet. Team policy and independent provider/model selection are
+app-preferences API. The backend includes owner-encrypted checkpoint jobs and a dedicated worker.
+The consultation sidebar and browser checkpoint hooks are not yet connected. Team policy and independent provider/model selection are
 available through system-admin API endpoints and the provider-policy UI.
 Users have a separate toggle in Workspace Preferences. The release gate defaults off. Do not deploy the
 prototype as a clinical feature until the remaining work and safety gates
@@ -23,17 +23,18 @@ decision should be based on absence of a link. NICE content is not copied.
   evidence_link_policy.py and /api/v1/evidence-link-policy (system admin
   only). Missing policy or an invalid/deleted provider fails closed; no
   fallback. The admin UI uses the existing provider-policy model controls.
-  Frozen job selections and dispatch locking remain outstanding. EVIDENCE_LINKS_ENABLED defaults off at deployment level.
+  Jobs freeze their selected provider and recheck it under locks before submission. EVIDENCE_LINKS_ENABLED defaults off at deployment level.
 - Owner preference persistence and API serialization are implemented in
   schemas/preferences.py, services/preferences.py and web/presentation.py.
   Omitted fields in older clients preserve an existing opt-in; explicit false
   clears it. The dedicated workspace settings form changes only this key.
   Both team and user must opt in; a release gate remains off until the
   clinical safety review is recorded.
-- Add transcript-owned checkpoint jobs, a migration, unique constraints on
-  (transcript_id, checkpoint), encrypted input/output snapshots, provider
-  attempts, quota accounting, outbox dispatch and retention. Follow the
-  template suggestion pattern in services/template_suggestions.py.
+- Transcript-owned checkpoint jobs have unique constraints on
+  (transcript_id, checkpoint), encrypted snapshots, quota attempts, retention
+  via transcript cascade, and a durable database queue. A best-effort immediate
+  Celery task and a 10-second Beat drain recover broker publication failures.
+  No provider quota is reserved until immediately before submission.
 - Claim at active consultation elapsed time 60s, 300s and completion; if no
   persisted transcript or working notes meet the minimum, defer until
   content exists. Require at least 20 Unicode alphanumeric characters per
@@ -47,8 +48,9 @@ decision should be based on absence of a link. NICE content is not copied.
   saves. Deduplicate across reloads, tabs, retries and worker restarts.
 - Recheck authorization and current policy at enqueue AND immediately before
   provider dispatch. Serialize toggles against dispatch, cancel queued jobs
-  and release quota when either opt-in is disabled. A request already sent
-  cannot be recalled. Suppress results from disabled or superseded sessions.
+  before any quota reservation when either opt-in is disabled. A request
+  already marked submitted cannot be recalled; its usage is settled but its
+  result is discarded. Suppress results from disabled or superseded sessions.
 - Redact transcript AND working notes independently with the existing
   transient/manual PII and de-identification pipeline, using immutable
   snapshots. Fail closed if redaction or provider selection fails. Do not

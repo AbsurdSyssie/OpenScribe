@@ -398,6 +398,7 @@ class AttemptKind(str, enum.Enum):
     llm_generation = "llm_generation"
     llm_hallucination_check = "llm_hallucination_check"
     llm_template_suggestion = "llm_template_suggestion"
+    llm_evidence_links = "llm_evidence_links"
     consultation_split_analysis = "consultation_split_analysis"
     consultation_split_generation = "consultation_split_generation"
     consultation_split_verification = "consultation_split_verification"
@@ -2136,6 +2137,33 @@ class TranscriptManualPiiEntity(Base):
     team: Mapped[Team] = relationship()
 
 
+class EvidenceLinkJob(Base):
+    """Durable, owner-encrypted reference discovery checkpoint."""
+
+    __tablename__ = "evidence_link_jobs"
+    __table_args__ = (
+        UniqueConstraint("transcript_id", "checkpoint", name="uq_evidence_link_job_checkpoint"),
+        CheckConstraint("checkpoint IN ('minute_1', 'minute_5', 'complete')", name="ck_evidence_link_checkpoint"),
+        CheckConstraint("status IN ('queued', 'preparing', 'submitted', 'completed', 'failed', 'cancelled')", name="ck_evidence_link_status"),
+        Index("ix_evidence_link_jobs_queue", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    transcript_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("transcripts.id", ondelete="CASCADE"), nullable=False)
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    team_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("teams.id", ondelete="CASCADE"), nullable=False)
+    checkpoint: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    source_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    result_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    llm_config_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("team_llm_configs.id", ondelete="SET NULL"), nullable=True)
+    model_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
 class TemplateSuggestionJob(Base):
     __tablename__ = "template_suggestion_jobs"
     __table_args__ = (
@@ -3216,7 +3244,7 @@ class ProviderAttempt(Base):
             "(settlement_basis = 'conservative_unknown' AND resource = 'tokens' AND reported_total_tokens IS NULL "
             "AND settled_units = reserved_units AND outcome = 'unknown') OR "
             "(settlement_basis = 'timeout_waived' AND resource = 'tokens' AND attempt_kind IN "
-            "('llm_generation', 'llm_hallucination_check', 'llm_template_suggestion', "
+            "('llm_generation', 'llm_hallucination_check', 'llm_template_suggestion', 'llm_evidence_links', "
             "'consultation_split_analysis', 'consultation_split_generation', 'consultation_split_verification') "
             "AND settled_units = 0 AND outcome = 'unknown') OR "
             "(settlement_basis = 'stream_authorized' AND resource = 'audio_seconds' "

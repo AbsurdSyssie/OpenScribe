@@ -40,11 +40,19 @@ celery_app.conf.update(
         "openscribe.process_provider_secret_cleanup_jobs": {"queue": "control"},
         "openscribe.process_generated_document": {"queue": "generation"},
         "openscribe.process_template_suggestion": {"queue": "generation"},
+        "openscribe.process_evidence_link_jobs": {"queue": "generation"},
         "openscribe.process_consultation_split_execution": {"queue": "generation"},
         "openscribe.process_consultation_split_intent": {"queue": "generation"},
         "openscribe.process_transcript_ingestion_job": {"queue": "ingestion"},
     },
     beat_schedule={
+        **({
+            "process-evidence-link-jobs-every-10-seconds": {
+                "task": "openscribe.process_evidence_link_jobs",
+                "schedule": 10.0,
+                "options": {"expires": 10.0},
+            },
+        } if _env_flag("EVIDENCE_LINKS_ENABLED") else {}),
         "delete-expired-transcripts-every-10-seconds": {
             "task": "openscribe.delete_expired_transcripts",
             "schedule": 10.0,

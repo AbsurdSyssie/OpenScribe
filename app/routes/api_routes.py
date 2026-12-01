@@ -13,7 +13,11 @@ from sqlalchemy.orm import Session
 from .. import main as main_module
 from ..db import get_db
 from ..errors import AppError
-from ..schemas.evidence_links import EvidenceLinkPolicyDetail, EvidenceLinkPolicyUpsert, EvidenceLinkCapability
+from ..schemas.evidence_links import (
+    EvidenceLinkPolicyDetail, EvidenceLinkPolicyUpsert, EvidenceLinkCapability,
+    EvidenceLinkCheckpointRequest, EvidenceLinkConsultationDetail,
+)
+from ..services.evidence_link_jobs import enqueue_evidence_job, read_evidence_links
 from ..services.evidence_link_policy import read_team_policy, set_team_policy, effective_evidence_links
 from ..main import (
     ACCOUNT_REQUEST_RATE_LIMIT,
@@ -1140,6 +1144,25 @@ def get_evidence_link_policy(team_id: UUID, context: AuthenticatedContext = Depe
 @api.post("/evidence-link-policy", response_model=EvidenceLinkPolicyDetail, responses=error_responses)
 def set_evidence_link_policy(payload: EvidenceLinkPolicyUpsert, context: AuthenticatedContext = Depends(require_system_admin), db: Session = Depends(get_db)):
     return set_team_policy(db, context.user, payload)
+
+
+@api.get("/transcripts/{transcript_id}/evidence-links", response_model=EvidenceLinkConsultationDetail, responses=error_responses)
+def get_consultation_evidence_links(transcript_id: UUID, context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db)):
+    return read_evidence_links(db, context.user, transcript_id=transcript_id)
+
+
+@api.post("/transcripts/{transcript_id}/evidence-links", response_model=EvidenceLinkConsultationDetail, responses=error_responses)
+def request_consultation_evidence_links(transcript_id: UUID, payload: EvidenceLinkCheckpointRequest, context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db)):
+    queued = enqueue_evidence_job(db, context.user, transcript_id=transcript_id, checkpoint=payload.checkpoint)
+    if queued:
+        # The committed row is itself a durable dispatch intent. Beat also
+        # drains the queue, so a transient broker error cannot lose the job.
+        try:
+            from app.tasks import process_evidence_link_jobs_task
+            process_evidence_link_jobs_task.apply_async(expires=30)
+        except Exception:
+            pass
+    return read_evidence_links(db, context.user, transcript_id=transcript_id)
 
 
 @api.get("/evidence-link-capability", response_model=EvidenceLinkCapability, responses=error_responses)

@@ -316,3 +316,14 @@ def expire_legal_document_versions_task(*, batch_size: int = 100) -> int:
 def process_provider_secret_cleanup_jobs_task(*, batch_size: int = 100) -> int:
     with SessionLocal() as db:
         return process_provider_secret_cleanup_jobs(db, batch_size=batch_size)
+
+
+@celery_app.task(name="openscribe.process_evidence_link_jobs", ignore_result=True)
+def process_evidence_link_jobs_task() -> None:
+    from app.services.evidence_link_jobs import process_next_evidence_job
+    try:
+        with SessionLocal() as db:
+            process_next_evidence_job(db)
+    except Exception:
+        # Never allow provider or database exception details into task logs.
+        raise RuntimeError("Evidence-link task failed.") from None

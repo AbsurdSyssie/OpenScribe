@@ -101,6 +101,9 @@ def set_team_policy(db: Session, actor: User, payload: EvidenceLinkPolicyUpsert)
         raise AppError(422, "business_rule_violation", "Cannot enable evidence links for an inactive team")
     if row is None:
         row = TeamEvidenceLinkPolicy(team_id=team.id)
+    if not payload.enabled or (row.llm_config_id, row.model_name) != (config_id, model_name):
+        from app.services.evidence_link_jobs import cancel_evidence_jobs
+        cancel_evidence_jobs(db, team_id=team.id)
     row.enabled, row.llm_config_id, row.model_name = payload.enabled, config_id, model_name
     db.add(row)
     db.commit()
@@ -110,17 +113,20 @@ def set_team_policy(db: Session, actor: User, payload: EvidenceLinkPolicyUpsert)
     return _detail(db, team, row)
 
 
-def effective_evidence_links(db: Session, actor: User) -> EvidenceProvider | None:
+def effective_evidence_links(db: Session, actor: User, *, lock: bool = False) -> EvidenceProvider | None:
     """Read-only capability; never use this alone as a dispatch authorization."""
     if not release_enabled() or actor.is_system_admin or actor.team_id is None or actor.status != UserStatus.active:
         return None
-    team = db.get(Team, actor.team_id, populate_existing=True)
+    team_query = select(Team).where(Team.id == actor.team_id).execution_options(populate_existing=True)
+    if lock:
+        team_query = team_query.with_for_update()
+    team = db.scalar(team_query)
     if team is None or team.status != TeamStatus.active:
         return None
     row = db.get(TeamEvidenceLinkPolicy, actor.team_id, populate_existing=True)
     if row is None or not row.enabled or not evidence_links_preference_enabled(db, actor):
         return None
-    provider = _provider(db, team_id=team.id, config_id=row.llm_config_id, model_name=row.model_name)
+    provider = _provider(db, team_id=team.id, config_id=row.llm_config_id, model_name=row.model_name, lock=lock)
     if not eligible(team_enabled=row.enabled, user_enabled=True,
                     provider_configured=provider is not None, release_enabled=True):
         return None

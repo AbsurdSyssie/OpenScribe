@@ -16,7 +16,11 @@ from app.models import (
 from app.schemas.evidence_links import EvidenceLinkConsultationDetail, EvidenceReferenceDetail
 from app.services.content_crypto import decrypt_json_for_owner, encrypt_json_for_owner
 from app.services.evidence_link_policy import effective_evidence_links, release_enabled
-from app.services.evidence_links import classification_messages, filter_source, parse_classification
+from app.services.evidence_links import (
+    classification_messages, filter_source, parse_classification,
+    topic_messages, parse_topic_selection, parse_stored_classification,
+)
+from app.services.nice_reference_search import nice_search_enabled, resolve_topics, NiceSearchUnavailable
 from app.services.llm_adapters import runtime as llm_runtime
 from app.services.llm_execution import require_supported_execution_context
 from app.services.provider_transport_telemetry import provider_attempt_execution
@@ -150,7 +154,7 @@ def read_evidence_links(db: Session, actor: User, *, transcript_id: UUID) -> Evi
     if completed:
         job = max(completed, key=lambda item: STAGES[item.checkpoint])
         try:
-            parsed = parse_classification(json.dumps(_decrypt(db, job, "result_encrypted")))
+            parsed = parse_stored_classification(_decrypt(db, job, "result_encrypted"))
         except (AppError, ValueError):
             return result
         result.result_checkpoint = job.checkpoint
@@ -185,7 +189,7 @@ def _bounded_redacted(value: str) -> str:
     return value[:half] + "\n[Middle omitted due to length]\n" + value[-half:]
 
 
-def _prepare(db: Session, job: EvidenceLinkJob, payload: dict):
+def _prepare(db: Session, job: EvidenceLinkJob, payload: dict, *, live_search: bool = False):
     # Redact each source independently, then apply manual protections to both.
     transcript_text = payload["transcript"]
     working_text = payload["working_notes"]
@@ -200,7 +204,8 @@ def _prepare(db: Session, job: EvidenceLinkJob, payload: dict):
     safe_transcript, safe_notes = _bounded_redacted(safe_transcript), _bounded_redacted(safe_notes)
     if not (safe_transcript or safe_notes):
         return None
-    return classification_messages(redacted_transcript=safe_transcript, redacted_working_notes=safe_notes)
+    builder = topic_messages if live_search else classification_messages
+    return builder(redacted_transcript=safe_transcript, redacted_working_notes=safe_notes)
 
 
 def _fail_preparation(db: Session, job_id: UUID, code: str) -> None:
@@ -248,7 +253,8 @@ def process_next_evidence_job(db: Session) -> None:
         db.commit()
         return
     try:
-        messages = _prepare(db, job, payload)
+        live_search = nice_search_enabled()
+        messages = _prepare(db, job, payload, live_search=live_search)
         if messages is None:
             # Redaction removed the meaningful content: no LLM or quota attempt.
             locked, provider = _lock_job(db, job)
@@ -310,7 +316,7 @@ def process_next_evidence_job(db: Session) -> None:
             raw, usage = _invoke_frozen_llm(config=config, adapter_kind=frozen_adapter_kind,
                 base_url=snapshot["base_url"], provider_config=snapshot["provider_config"],
                 credential=credential, request_body=request_body)
-        parsed = parse_classification(raw)
+        parsed = parse_topic_selection(raw) if live_search else parse_classification(raw)
     except AppError as exc:
         timed_out = exc.code == "llm_provider_timeout"
     except Exception:
@@ -334,9 +340,17 @@ def process_next_evidence_job(db: Session) -> None:
                 _terminal(locked, "cancelled", "evidence_result_unavailable")
             elif parsed is None:
                 _terminal(locked, "failed", "evidence_provider_failed")
+            elif live_search and parsed.status == "matched":
+                # Settle the LLM attempt before any external reference lookup.
+                # A later NICE failure must never trigger another LLM call.
+                locked.deadline_at = utcnow() + timedelta(seconds=60)
+                db.commit()
+                _resolve_live_references(db, job, parsed.topics)
+                return
             else:
-                locked.result_encrypted = _encrypt(db, locked, "result_encrypted",
-                    {"status": parsed.status, "codes": [ref.code for ref in parsed.references]})
+                result = ({"status": parsed.status, "references": []} if live_search
+                          else {"status": parsed.status, "codes": [ref.code for ref in parsed.references]})
+                locked.result_encrypted = _encrypt(db, locked, "result_encrypted", result)
                 _terminal(locked, "completed")
         db.commit()
     except Exception:
@@ -344,3 +358,41 @@ def process_next_evidence_job(db: Session) -> None:
         # Existing quota lifecycle handles any unresolved submitted attempt.
         # The queue deadline sweeper marks the job failed without resubmission.
         return
+
+
+def _resolve_live_references(db: Session, identity: EvidenceLinkJob, topics: tuple[str, ...]) -> None:
+    """Recheck authorization before each lookup and discard results on opt-out."""
+    def authorized() -> bool:
+        try:
+            locked, provider = _lock_job(db, identity)
+            allowed = bool(locked is not None and locked.status == "submitted"
+                           and locked.deadline_at > utcnow() and provider is not None
+                           and nice_search_enabled())
+            db.commit()
+            return allowed
+        except Exception:
+            db.rollback()
+            return False
+
+    try:
+        references = resolve_topics(db, topics, authorize=authorized)
+        result = {"status": "matched" if references else "no_matching_reference",
+                  "references": [{"code": ref.code, "topic": ref.topic} for ref in references]}
+    except NiceSearchUnavailable:
+        result = None
+    except Exception:
+        db.rollback()
+        result = None
+    try:
+        locked, provider = _lock_job(db, identity)
+        if locked is not None and locked.status == "submitted":
+            if provider is None or not nice_search_enabled() or locked.deadline_at <= utcnow():
+                _terminal(locked, "cancelled", "evidence_result_unavailable")
+            elif result is None:
+                _terminal(locked, "failed", "nice_search_unavailable")
+            else:
+                locked.result_encrypted = _encrypt(db, locked, "result_encrypted", result)
+                _terminal(locked, "completed")
+        db.commit()
+    except Exception:
+        db.rollback()

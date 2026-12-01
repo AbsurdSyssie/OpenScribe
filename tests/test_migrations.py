@@ -477,6 +477,7 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "team_hallucination_check_selections",
         "team_evidence_link_policies",
         "evidence_link_jobs",
+        "nice_reference_search_cache",
         "team_llm_selections",
         "team_llm_backup_selections",
         "team_stt_configs",

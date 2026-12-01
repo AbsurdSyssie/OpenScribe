@@ -64,12 +64,9 @@ decision should be based on absence of a link. NICE content is not copied.
   not errors or reasons to retry immediately. Never imply that absence of
   references excludes disease. Also provide a general NICE search
   link. Render with DOM text APIs; external links use noopener noreferrer.
-  No external request before clinician clicks. Use a responsive stacked
+  In static mode no external request occurs before clinician clicks. The separately gated live search mode sends only canonical generic topic labels to NICE. Use a responsive stacked
   treatment on narrow displays and preserve keyboard access.
-- Replace the small starter catalogue with a verified, maintained title/code
-  index. Keep URL generation deterministic; no model-generated URLs or
-  automatic public searches using clinical text. Track withdrawals and
-  supersession. NICE API/reuse permissions remain separate.
+- Optional live lookup uses NICE's published guidance index, returning only NG/CG reference metadata. It requires EVIDENCE_LINKS_NICE_SEARCH_ENABLED=true in addition to the existing deployment/team/user gates. The model selects canonical generic terms from an approved vocabulary; never pass model-generated free text, patient context or IDs to NICE. Published-index search availability and permission must be verified before enabling. The default-off mode retains the small static catalogue.
 
 ## Release tests
 
@@ -90,3 +87,10 @@ evidence summary is within this prototype.
 ## Browser timing limitations
 
 Timed checkpoints use the ordinary recording clock or elapsed active capture observed in the current tab for telehealth. Final capture completion waits for ready status and saved edits; explicit ordinary note generation also requests the completion checkpoint after saving. Notes-only sessions without recording use the explicit generation checkpoint, not minute timers. Existing ready consultations are not automatically reprocessed on opening. Browser timers can be delayed by tab suspension; server-side unique stages and a durable queue prevent duplicate submissions, but a tab closed before requesting a checkpoint does not guarantee that checkpoint. The starter index and clinical safety gates remain outstanding.
+
+
+## Shared public reference cache
+
+The `nice_reference_search_cache` table is global to one OpenScribe database, shared across users, teams, processes and workers. No user/team/consultation IDs, usage counters, transcript excerpts, raw model output or patient-specific search strings are stored in it. Keys are reviewed public clinical topic labels, and values are public guideline codes and titles. Encrypted per-consultation results remain isolated. Successful lookups (including positively recognised empty results) expire after 24 hours. A database advisory lock prevents concurrent cache misses from generating duplicate external requests, and failure backoff prevents repeated requests when NICE is inaccessible. Expired entries are not served. Only canonical labels can be searched; extend the reviewed vocabulary independently of consultations. The initial vocabulary is not exhaustive. The resolver is deliberately conservative about result formats and filters to NICE and clinical guidelines (NG/CG). It does not claim that any link is clinically applicable.
+
+Enable `EVIDENCE_LINKS_NICE_SEARCH_ENABLED=true` only following documented NICE access/reuse permission and information-governance review. No access-control circumvention, third-party search engine fallback, cookies or patient identifiers are used. Even generic condition lookups may reveal health-related interests to NICE through request timing or infrastructure IP; deployment approval is required. A 403/429 or unrecognised HTML is an unavailable search, not a successful empty result. Live index accessibility/HTML contract and full migrations/worker integration remain unverified.

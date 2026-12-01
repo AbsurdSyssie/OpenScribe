@@ -2137,6 +2137,16 @@ class TranscriptManualPiiEntity(Base):
     team: Mapped[Team] = relationship()
 
 
+class NiceReferenceSearchCache(Base):
+    """Deployment-wide cache of public metadata, never consultation records."""
+
+    __tablename__ = "nice_reference_search_cache"
+
+    query_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    references_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class EvidenceLinkJob(Base):
     """Durable, owner-encrypted reference discovery checkpoint."""
 

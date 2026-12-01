@@ -299,7 +299,7 @@ def test_current_transcript_without_preview_establishes_required_redaction_befor
     make_template(owner=owner, actor=owner)
     seen_versions = []
 
-    def establish_redaction(db, *, transcript_version):
+    def establish_redaction(db, *, transcript_version, serialize_flat_redaction=False):
         seen_versions.append(transcript_version.id)
         run = _redaction_run(db, owner, transcript, transcript_version)
         # The production boundary commits before optional NLP.  Exercise the

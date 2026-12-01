@@ -179,7 +179,14 @@ from ..services.consultation_problem_plans import (
 from ..schemas.quick_action_io import QuickActionBundleExportRequest
 from ..schemas.smart_phrase_io import SmartPhraseBundleExportRequest
 from ..schemas.templates import TemplateSuggestionRequest, TemplateSuggestionResponse
-from ..schemas.transcripts import WorkingNoteClear, WorkingNoteDetail, WorkingNoteUpdate
+from ..schemas.transcripts import (
+    TranscriptDraftAck,
+    TranscriptDraftUpdate,
+    TranscriptRedactionPreview,
+    WorkingNoteClear,
+    WorkingNoteDetail,
+    WorkingNoteUpdate,
+)
 from ..services.admin import (
     approve_account_request as approve_account_request_service,
     create_account_request as create_account_request_service,
@@ -387,6 +394,7 @@ from ..services.transcripts import (
     queue_audio_file_ingestion,
     retry_audio_file_ingestion,
     retry_failed_audio_ingestion,
+    save_transcript_draft,
     save_working_note_detail as save_working_note_detail_service,
     start_transcript as start_transcript_service,
     transcript_is_expired,
@@ -1610,6 +1618,7 @@ def suggest_consultation_problems(
         expected_revision=payload.expected_revision,
         selected_template_id=payload.selected_template_id,
         retry_failed_analysis=payload.retry_failed_analysis,
+        expected_source_revision=payload.expected_source_revision,
     )
     response = project_consultation_split_intent_start(db, context.user, result=result)
     return JSONResponse(
@@ -1637,6 +1646,7 @@ def create_consultation_note_batch_from_plan(
         db, context.user, transcript_id=transcript_id,
         client_idempotency_key=payload.client_idempotency_key,
         expected_revision=payload.expected_revision,
+        expected_source_revision=payload.expected_source_revision,
     )
     return JSONResponse(
         status_code=status.HTTP_200_OK if response.idempotency_replayed else status.HTTP_202_ACCEPTED,
@@ -1723,7 +1733,8 @@ def create_transcript(payload: TranscriptCreate, context: AuthenticatedContext =
 
 
 @api.post("/transcripts/start", response_model=TranscriptDetail, status_code=status.HTTP_201_CREATED, responses=error_responses)
-def start_transcript(payload: TranscriptStart, context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db)):
+def start_transcript(payload: TranscriptStart, response: Response, context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
     transcript = start_transcript_service(db, context.user, payload)
     return transcript_detail_response(db, transcript)
 
@@ -1761,6 +1772,35 @@ def commit_transcript(transcript_id: UUID, payload: TranscriptCommit, context: A
         plaintext=payload.text_encrypted,
     )
     return transcript_detail_response(db, transcript)
+
+
+@api.patch("/transcripts/{transcript_id}/draft", response_model=TranscriptDraftAck, responses=error_responses)
+def update_transcript_draft(
+    transcript_id: UUID,
+    payload: TranscriptDraftUpdate,
+    response: Response,
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return save_transcript_draft(db, context.user, transcript_id=transcript_id, payload=payload)
+
+
+@api.post("/transcripts/{transcript_id}/redaction-preview", responses=error_responses)
+def preview_transcript_redaction(
+    transcript_id: UUID,
+    payload: TranscriptRedactionPreview,
+    response: Response,
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    from ..services.redaction import preview_flat_transcript_redaction
+
+    transcript = preview_flat_transcript_redaction(
+        db, actor=context.user, transcript_id=transcript_id, expected_revision=payload.expected_revision,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"source_revision": transcript.source_revision}
 
 
 @api.patch("/transcripts/{transcript_id}/turns/{turn_id}", response_model=TranscriptDetail, responses=error_responses)
@@ -1962,12 +2002,15 @@ def restore_detected_pii_entity(
 )
 def copy_redacted_transcript(
     transcript_id: UUID,
+    expected_revision: int | None = Query(default=None, ge=0),
     context: AuthenticatedContext = Depends(require_full_context),
     db: Session = Depends(get_db),
 ):
     return JSONResponse(
         content=RedactedTranscriptCopyResponse(
-            text=redacted_transcript_copy_text_service(db, context.user, transcript_id=transcript_id)
+            text=redacted_transcript_copy_text_service(
+                db, context.user, transcript_id=transcript_id, expected_revision=expected_revision,
+            )
         ).model_dump(mode="json"),
         headers={"Cache-Control": "no-store"},
     )
@@ -2750,6 +2793,7 @@ def create_consultation_split_intent(
         selected_template_id=payload.selected_template_id,
         manual_review_requested=payload.manual_review_requested,
         retry_failed_analysis=payload.retry_failed_analysis,
+        expected_source_revision=payload.expected_source_revision,
     )
     response = project_consultation_split_intent_start(db, context.user, result=result)
     return JSONResponse(
@@ -3066,6 +3110,7 @@ def regenerate_generated_document(
         generated_document_id=generated_document_id,
         steering_text=payload.steering_text,
         steering_preset=payload.steering_preset,
+        follow_up_prompt_text=payload.follow_up_prompt_text,
         request=request,
     )
     return generated_document_response(db, document, actor=context.user)
@@ -3082,7 +3127,8 @@ def generate_transcript_output(
     db: Session = Depends(get_db),
 ):
     document = queue_document_generation_from_template_service(
-        db, context.user, transcript_id=transcript_id, template_id=payload.template_id, request=request
+        db, context.user, transcript_id=transcript_id, template_id=payload.template_id,
+        request=request, expected_source_revision=payload.expected_source_revision,
     )
     return generated_document_response(db, document, actor=context.user)
 
@@ -3097,7 +3143,10 @@ def generate_transcript_followup(
     context: AuthenticatedContext = Depends(require_full_context),
     db: Session = Depends(get_db),
 ):
-    document = queue_followup_generation_service(db, context.user, transcript_id=transcript_id, prompt_text=payload.prompt_text, request=request)
+    document = queue_followup_generation_service(
+        db, context.user, transcript_id=transcript_id, prompt_text=payload.prompt_text,
+        request=request, expected_source_revision=payload.expected_source_revision,
+    )
     return generated_document_response(db, document, actor=context.user)
 
 
@@ -3114,6 +3163,7 @@ def run_transcript_quick_action(
     document = queue_quick_action_generation_service(
         db, context.user, transcript_id=transcript_id, quick_action_id=payload.quick_action_id,
         context_text=payload.context_text, request=request,
+        expected_source_revision=payload.expected_source_revision,
     )
     return generated_document_response(db, document, actor=context.user)
 

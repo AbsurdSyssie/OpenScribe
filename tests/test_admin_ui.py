@@ -4413,7 +4413,7 @@ def test_transcribe_documents_show_hallucination_check_panel():
 
     assert "Hallucination check" in documents_js
     assert "Debug payload not available" not in documents_js
-    assert "documents.js?v=20261108-final-merge-review" in app_js
+    assert "documents.js?v=20261130-followup-instructions" in app_js
 
 
 def test_admin_llm_draft_flow_hides_key_after_saved_and_shows_pending_state(
@@ -5439,7 +5439,7 @@ def test_transcribe_page_includes_mobile_layout_assets(client, make_team, make_u
 
     assert page.status_code == 200
     assert "/static/css/tokens.css?v=20260902-control-height" in page.text
-    assert "/static/css/transcribe.css?v=20261112-trace-template-picker" in page.text
+    assert "/static/css/transcribe.css?v=20261130-followup-instructions" in page.text
     assert "/static/css/transcribe-mobile.css" in page.text
     assert "/static/js/workspace/app.js" in page.text
     assert page.text.count("/static/js/transcribe/mobile.js?v=20260823-mobile-toast") == 1
@@ -7268,7 +7268,7 @@ def test_transcribe_frontend_uses_global_template_selector_for_generation_contro
     assert "const finalizeAccumulatedTimer = () => {" in media_js
     assert "syncDisplayedDuration: renderTimer," in media_js
     assert "handlePageLifecycleExit," in media_js
-    assert "void finalizeLiveCaptureIfNeeded({ keepalive: true });" in media_js
+    assert "void drainBrowserLiveChunksAndFinalize(liveChunkProcessing, { keepalive: true });" in media_js
     assert "captureController?.handlePageLifecycleExit?.();" in app_js
     assert "finalizeLiveCapture: async ({ keepalive = false } = {}) => {" in app_js
     assert "Tab moved to background. Flushing live capture before browser throttling can delay it..." in media_js
@@ -7370,13 +7370,13 @@ def test_transcribe_frontend_uses_global_template_selector_for_generation_contro
     assert "data-structured-context-hidden" not in workspace_html
     assert "syncStructuredContextHiddenInputs" not in structured_js
     assert "const hasGenerationSource = hasDraft || hasWorkingNote || hasDictation || transcriptWaitingForText;" in app_js
-    assert "const canUseFollowupRequest = Boolean(transcriptId && hasLlmSelection && hasGenerationSource);" in app_js
+    assert "const canUseFollowupRequest = Boolean(transcriptId && hasLlmSelection && hasGenerationSource && !followupComposerBlocked);" in app_js
     assert "const canChooseQuickAction = Boolean(canUseFollowupRequest && hasSelectableOptions(runQuickActionSelect));" in app_js
     assert "const canGenerateFollowup = Boolean(canUseFollowupRequest && hasSteeringText);" in app_js
     assert "runQuickActionTrigger.disabled = !canUsePrimaryFollowupAction;" in app_js
     assert "if (!dom.quickActionContextInput?.value?.trim()) {" in actions_js
     assert "showFlash('Choose a quick action or add context.', 'warning');" in actions_js
-    assert "./actions.js?v=20261108-final-merge-review" in app_js
+    assert "./actions.js?v=20261201-capture-lease-edges" in app_js
     assert "const isDiscardableEmptyWorkingNoteDraft = () => (" in app_js
     assert "return { kind: 'working_note_empty_draft_discarded' };" in app_js
     assert "Empty working-note draft ignored." in app_js
@@ -7411,7 +7411,7 @@ def test_transcribe_frontend_uses_global_template_selector_for_generation_contro
     assert "endpoint: `/api/v1/transcripts/${workingNoteTranscriptId}/working-note`" in app_js
     assert "serializeCurrentNoteEditor" in structured_js
     assert "saveWorkingNoteBeforeGeneration" in app_js
-    assert "await saveWorkingNoteBeforeGeneration?.();" in actions_js
+    assert "await saveWorkingNoteBeforeGeneration?.(transcriptId);" in actions_js
     assert "Clear the working note before generating." in app_js
     assert "const persistNoteEditsUntilDrained = async ({ keepalive = false, targetTranscriptId = transcriptId } = {}) => {" in app_js
     assert "save: ({ keepalive, targetTranscriptId: saveTranscriptId }) => persistNoteEditsSilently" in app_js
@@ -7426,7 +7426,7 @@ def test_transcribe_frontend_uses_global_template_selector_for_generation_contro
     assert "Could not save note options." not in app_js
     assert "const queued = await enqueueTemplateGeneration({ transcriptId, templateId });" in actions_js
     assert "if (!queued) return;" in actions_js
-    assert "body: JSON.stringify({ template_id: templateId })," in app_js
+    assert "body: JSON.stringify({ template_id: templateId, expected_source_revision: getExpectedSourceRevision() })," in app_js
     assert "body: JSON.stringify({ template_id: templateId })," not in actions_js
     assert "const generationTranscriptId = requestedTranscriptId;" in app_js
     assert "if (!generationTranscriptId || !templateId) return Promise.resolve(false);" in app_js
@@ -7524,7 +7524,11 @@ def test_transcribe_frontend_uses_global_template_selector_for_generation_contro
     assert "let piiMasked = false;" in app_js
     assert "const renderHighlightedTranscript = (text, entities = [], options = {}) => {" in app_js
     assert "const clinicalNlpStatus = document.querySelector('[data-clinical-nlp-status]');" in app_js
-    assert "workspaceClinicalNlpStatus = workspace.active_transcript_clinical_nlp_status || { status: 'not_run', entity_count: 0, error_code: null };" in app_js
+    assert (
+        "workspaceClinicalNlpStatus = sourceMatchesWorkspace\n"
+        "          ? workspace.active_transcript_clinical_nlp_status || { status: 'not_run' }\n"
+        "          : { status: 'not_run' };"
+    ) in app_js
     assert "Clinical NLP complete:" in app_js
     assert "activeDraft.innerHTML = parts.join('');" in app_js
     assert "const renderPiiEntities = (entities = [], options = {}) => {" in app_js
@@ -7546,7 +7550,8 @@ def test_transcribe_frontend_uses_global_template_selector_for_generation_contro
     assert "Remove this manual PII entry" in app_js
     assert "pii-source-label" in app_js
     assert "piiVisibilityToggle?.addEventListener('click'" in app_js
-    assert "${groups.map((group) => `" in app_js
+    assert "${groups.map((group, groupIndex) => `" in app_js
+    assert 'data-pii-group="${piiMasked ? groupIndex : escapeHtml(group.key)}"' in app_js
     assert "renderPiiEntities?.(selectedNote?.pii_entities" not in documents_js
     assert "renderPiiEntities," in app_js
     assert "data-legacy-note-workspace" not in actions_js
@@ -7985,7 +7990,7 @@ def test_user_transcribe_page_shows_history_tab_empty_state(
     assert 'data-dictation-modal' in page.text
     assert 'data-dictation-compact' in page.text
     assert 'data-dictation-record-toggle' in page.text
-    assert "Start a recording to see your transcript" in page.text
+    assert "Start a recording or type here" in page.text
     assert 'data-transcript-empty' in page.text
 
 

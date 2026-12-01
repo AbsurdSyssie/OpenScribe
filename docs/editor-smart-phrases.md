@@ -19,6 +19,7 @@ Smart phrases are personal note-editor shortcuts. They are configuration, not tr
 - Structured note lines have a drag handle and can move within or across sections.
 - Freeform note lines can move within the freeform note.
 - Keyboard reorder uses `Alt+ArrowUp` and `Alt+ArrowDown`; structured rows also support `Alt+ArrowLeft` and `Alt+ArrowRight` to move between sections.
+- If autosave runs during a drag, it saves each note row once. Dropping the line schedules a save of the final order.
 
 ## Privacy
 

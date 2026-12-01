@@ -196,6 +196,7 @@ class GeneratedDocumentDetail(BaseModel):
     source_template_name: str
     source_quick_action_name: str | None = None
     follow_up_prompt_text: str | None = None
+    follow_up_context_text: str | None = None
     structured_section_definitions_json: dict | None = None
     status: GeneratedDocumentStatus
     title: str
@@ -292,15 +293,18 @@ class GenerateTemplateOutputRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
     template_id: UUID
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
 
 class GenerateFollowupRequest(BaseModel):
     prompt_text: str = Field(min_length=1, max_length=4000)
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
 
 class GenerateQuickActionRequest(BaseModel):
     quick_action_id: UUID
     context_text: str | None = Field(default=None, max_length=4000)
+    expected_source_revision: int | None = Field(default=None, ge=0)
 
     @field_validator("context_text")
     @classmethod
@@ -321,6 +325,7 @@ class RegenerateGeneratedDocumentRequest(BaseModel):
 
     steering_text: str | None = Field(default=None, max_length=4000)
     steering_preset: RegenerationSteeringPreset | None = None
+    follow_up_prompt_text: str | None = Field(default=None, min_length=1, max_length=4000)
 
     @field_validator("steering_text")
     @classmethod

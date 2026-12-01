@@ -8,7 +8,7 @@ function trace(event, metadata = {}) {
   if (typeof console?.info === 'function') console.info(event, metadata);
 }
 
-export function createTemplateSuggestionController({ transcriptText, templateSelect, suggestionRegion, suggestionMessage, useButton, dismissButton, getTranscriptId, isEnabled = () => true, chooseTemplate, fetcher = csrfFetch, pollMs = 1500, maxPolls = 40, schedule = (callback, delay) => window.setTimeout(callback, delay) }) {
+export function createTemplateSuggestionController({ transcriptText, getTranscriptCharCount = () => String(transcriptText?.textContent || '').length, templateSelect, suggestionRegion, suggestionMessage, useButton, dismissButton, getTranscriptId, isEnabled = () => true, chooseTemplate, fetcher = csrfFetch, pollMs = 1500, maxPolls = 40, schedule = (callback, delay) => window.setTimeout(callback, delay) }) {
   const requestedTranscriptIds = new Set();
   const resumableTranscriptIds = new Set();
   const dismissedTranscriptIds = new Set();
@@ -113,7 +113,7 @@ export function createTemplateSuggestionController({ transcriptText, templateSel
       return;
     }
     const transcriptId = getTranscriptId();
-    const transcriptCharCount = String(transcriptText?.textContent || '').length;
+    const transcriptCharCount = getTranscriptCharCount();
     if (!transcriptId || transcriptCharCount < TEMPLATE_SUGGESTION_MIN_CHARS) return;
     if (requestedTranscriptIds.has(transcriptId)) {
       if (resumableTranscriptIds.delete(transcriptId)) {

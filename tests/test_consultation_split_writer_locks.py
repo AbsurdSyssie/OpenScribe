@@ -487,7 +487,7 @@ def test_source_writer_is_not_blocked_by_required_redaction_and_stales_preparati
     preparation_errors: list[BaseException] = []
     provider_calls: list[object] = []
 
-    def blocking_required_redaction(session, *, transcript_version):
+    def blocking_required_redaction(session, *, transcript_version, serialize_flat_redaction=False):
         provider_calls.append(transcript_version.id)
         run_id = uuid4()
         run = RedactionRun(

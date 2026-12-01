@@ -8,6 +8,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette._utils import get_route_path
 
 from app.errors import error_response
+from app.schemas.transcripts import MAX_TRANSCRIPT_TURN_CHARS
 
 from app.services.audio import LIVE_CHUNK_MAX_UPLOAD_BYTES, WHOLE_FILE_MAX_UPLOAD_BYTES
 from app.services.quick_action_io import QUICK_ACTION_BUNDLE_MAX_BYTES
@@ -17,6 +18,8 @@ from app.services.templates import TEMPLATE_BUNDLE_MAX_BYTES
 # Reserve room for boundaries, filenames, and the supported metadata fields.
 MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 DEFAULT_MULTIPART_MAX_BYTES = 2 * 1024 * 1024
+# JSON can encode a single non-BMP character as two six-byte escapes.
+TRANSCRIPT_DRAFT_MAX_BYTES = 12 * MAX_TRANSCRIPT_TURN_CHARS + 1024
 
 
 def request_body_limit(path: str) -> int | None:
@@ -29,6 +32,10 @@ def request_body_limit(path: str) -> int | None:
     for resource, limit in bundles.items():
         if path in {f"/api/v1/{resource}/import", f"/api/v1/{resource}/import/preflight"}:
             return limit + MULTIPART_OVERHEAD_BYTES
+    if re.fullmatch(r"/api/v1/transcripts/[^/]+/draft", path):
+        return TRANSCRIPT_DRAFT_MAX_BYTES
+    if re.fullmatch(r"/api/v1/transcripts/[^/]+/redaction-preview", path):
+        return 1024
     if path in {"/home/transcripts/upload", "/transcribe/upload", "/transcribe/dictation/upload"}:
         return WHOLE_FILE_MAX_UPLOAD_BYTES + MULTIPART_OVERHEAD_BYTES
     if re.fullmatch(r"/api/v1/transcripts/[^/]+/(?:audio-file|(?:post-consultation-dictation|quick-action-context)/(?:preview-audio-file|audio-file))", path):

@@ -193,6 +193,94 @@ def _install_freeform_editor(page, base_url, *, line_count=376):
     )
 
 
+@pytest.mark.parametrize("mode", ["structured", "freeform"])
+def test_drag_preview_is_not_serialized_by_pending_autosave(static_repo_server, mode):
+    with _browser_page(static_repo_server) as page:
+        if mode == "structured":
+            _install_editor(page, static_repo_server, lines_per_section=2)
+        else:
+            _install_freeform_editor(page, static_repo_server, line_count=2)
+            page.locator("[data-freeform-rows]").evaluate(
+                "(rows) => rows.setAttribute('data-generated-freeform-rows', '')"
+            )
+        page.add_style_tag(content="""
+            [data-structured-statement-row], [data-freeform-note-row] {
+                display: flex; align-items: center; height: 64px;
+            }
+            [data-statement-drag-handle] { width: 32px; height: 32px; touch-action: none; }
+        """)
+        page.add_script_tag(url=f"{static_repo_server}/app/static/vendor/sortable/Sortable.min.js")
+        before = page.evaluate(
+            """async ({ baseUrl, mode }) => {
+              const { attachNoteReordering } = await import(
+                `${baseUrl}/app/static/js/transcribe/reorder.js`
+              );
+              const { createAutosaveController } = await import(
+                `${baseUrl}/app/static/js/transcribe/autosaveController.js`
+              );
+              const editor = window.testEditor;
+              const serialize = () => {
+                const payload = editor.serializeCurrentNoteEditor({ mode });
+                return mode === 'structured'
+                  ? payload.sections.flatMap(section => section.text.split('\\n'))
+                  : payload.edited_output_text.split('\\n');
+              };
+              let pendingSave;
+              let dirty = true;
+              window.noteSaves = [];
+              window.runPendingSave = () => pendingSave();
+              const autosave = createAutosaveController({
+                isDirty: () => dirty,
+                timers: {
+                  setTimeout: (callback) => { pendingSave = callback; return 1; },
+                  clearTimeout: () => { pendingSave = null; },
+                },
+                save: () => {
+                  const lines = serialize();
+                  window.noteSaves.push(lines);
+                  dirty = false;
+                  return lines;
+                },
+              });
+              const notify = editor.notifyNoteRowsChanged;
+              editor.notifyNoteRowsChanged = (options) => {
+                notify(options);
+                dirty = true;
+                autosave.markDirty();
+              };
+              attachNoteReordering({ structuredEditor: editor });
+              autosave.markDirty();
+              return serialize();
+            }""",
+            {"baseUrl": static_repo_server, "mode": mode},
+        )
+
+        handles = page.locator("[data-statement-drag-handle]:visible")
+        source = handles.nth(0).bounding_box()
+        target = handles.nth(1).bounding_box()
+        x = source["x"] + source["width"] / 2
+        start_y = source["y"] + source["height"] / 2
+        target_y = target["y"] + target["height"]
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": start_y}]})
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": start_y + 10}]})
+        page.locator(".sortable-fallback").wait_for()
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x, "y": target_y}]})
+        page.evaluate("runPendingSave()")
+        page.wait_for_function("noteSaves.length === 1")
+        assert sorted(page.evaluate("noteSaves[0]")) == sorted(before)
+
+        page.wait_for_function(
+            """() => document.querySelector('.statement-row--drag-ghost')?.previousElementSibling
+                ?.matches('[data-structured-statement-row], [data-freeform-note-row]')"""
+        )
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.locator(".sortable-fallback").wait_for(state="detached")
+        page.evaluate("runPendingSave()")
+        page.wait_for_function("noteSaves.length === 2")
+        assert page.evaluate("noteSaves[1]") == [before[1], before[0], *before[2:]]
+
+
 def test_split_placeholder_uses_the_existing_generation_screen(static_repo_server):
     with _browser_page(static_repo_server) as page:
         _install_editor(page, static_repo_server)
@@ -835,6 +923,39 @@ def test_delete_at_final_freeform_line_end_keeps_native_noop(static_repo_server)
         )
 
     assert result == {"value": "Final line", "selection": [10, 10]}
+
+
+def test_clicking_blank_freeform_editor_space_focuses_last_line(static_repo_server):
+    with _browser_page(static_repo_server) as page:
+        _install_freeform_editor(page, static_repo_server, line_count=2)
+        result = page.evaluate(
+            """() => {
+              const output = document.querySelector('[data-latest]');
+              output.dataset.latestGeneratedKind = 'generated_note';
+              output.dataset.latestGeneratedStatus = 'ready';
+              output.dataset.latestGeneratedMode = 'freeform';
+              const rows = document.querySelector('[data-freeform-rows]');
+              rows.setAttribute('data-generated-freeform-rows', '');
+              const blankRow = document.createElement('article');
+              blankRow.className = 'statement-row freeform-note-row is-blank-line';
+              blankRow.setAttribute('data-freeform-note-row', '');
+              blankRow.innerHTML = '<div class="statement-checkbox"><input type="checkbox" data-freeform-note-checkbox></div><div class="statement-content"><textarea data-freeform-note-input></textarea></div>';
+              rows.appendChild(blankRow);
+              rows.click();
+              const inputs = [...rows.querySelectorAll('[data-freeform-note-row] [data-freeform-note-input]')];
+              const input = inputs.at(-2);
+              return {
+                focusedLastLine: document.activeElement === input,
+                trailingBlankRowPresent: inputs.at(-1).value === '',
+                selection: [input.selectionStart, input.selectionEnd],
+                valueLength: input.value.length,
+              };
+            }"""
+        )
+
+    assert result["focusedLastLine"] is True
+    assert result["trailingBlankRowPresent"] is True
+    assert result["selection"] == [result["valueLength"], result["valueLength"]]
 
 
 @pytest.mark.parametrize(

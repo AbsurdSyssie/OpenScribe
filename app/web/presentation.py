@@ -124,6 +124,7 @@ from ..services.stt import (
 from ..services.templates import (
     GPT_OSS_CHECKER_MIN_COMPLETION_TOKENS,
     NOTE_GENERATION_LENGTH_TOKEN_CAPS,
+    generated_document_follow_up_context,
     generated_document_llm_request_payload as generated_document_llm_request_payload_service,
     generated_document_section_text as generated_document_section_text_service,
     generated_document_text as generated_document_text_service,
@@ -622,7 +623,10 @@ def generated_document_response(db: Session, document: GeneratedDocument, *, act
             # a response into an error or expose a title.  The generic stored
             # title remains the safe fallback.
             pass
-    payload["follow_up_prompt_text"] = generated_document_text_service(db, document=document, field="follow_up_prompt_text") or None
+    payload["follow_up_prompt_text"] = None
+    if actor is not None and actor.id == document.owner_user_id:
+        payload["follow_up_prompt_text"] = generated_document_text_service(db, document=document, field="follow_up_prompt_text") or None
+        payload["follow_up_context_text"] = generated_document_follow_up_context(db, document=document)
     payload["original_output_text"] = generated_document_text_service(db, document=document, field="original_output_text_encrypted")
     payload["edited_output_text"] = generated_document_text_service(db, document=document, field="edited_output_text_encrypted")
     payload["llm_request_payload_json"] = generated_document_llm_request_payload_service(db, document=document)

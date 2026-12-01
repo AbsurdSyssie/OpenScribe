@@ -34,10 +34,37 @@ class TranscriptStart(BaseModel):
     current_draft_text_encrypted: str | None = None
     structured_context_json: dict | None = None
     ingestion_mode: TranscriptIngestionMode = TranscriptIngestionMode.whole_file
+    operation_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_empty_allocation(self) -> "TranscriptStart":
+        if self.operation_id is not None and (self.current_draft_text_encrypted is not None or self.structured_context_json is not None):
+            raise ValueError("Save content separately after allocating a consultation")
+        return self
 
 
 class TranscriptCommit(BaseModel):
     text_encrypted: str = Field(min_length=1)
+
+
+class TranscriptDraftUpdate(BaseModel):
+    text: str = Field(max_length=MAX_TRANSCRIPT_TURN_CHARS)
+    expected_revision: int = Field(ge=0, strict=True)
+    operation_id: UUID
+
+    model_config = {"extra": "forbid"}
+
+
+class TranscriptDraftAck(BaseModel):
+    revision: int
+    text: str
+    version_id: UUID | None
+
+
+class TranscriptRedactionPreview(BaseModel):
+    expected_revision: int = Field(ge=0, strict=True)
+
+    model_config = {"extra": "forbid"}
 
 
 class TranscriptTurnTextUpdate(BaseModel):
@@ -120,6 +147,8 @@ class TranscriptTurnView(BaseModel):
 class TranscriptDetail(TranscriptListItem):
     multiple_problems: bool = False
     current_draft_text: str | None = None
+    source_revision: int = 0
+    source_version_id: UUID | None = None
     structured_revision_id: UUID | None = None
     structured_turns: list[TranscriptTurnView] | None = None
     structured_editable: bool = False

@@ -132,7 +132,9 @@ Owners can select/edit ready generated notes. Edits use optimistic concurrency a
 
 The note-selection rail and selected-note metadata show creation times in the browser's local timezone.
 
-Structured note lines can be reordered and selected for copying. Freeform/structured copy controls can enforce the current review/scroll interaction and explain blocked copy through bounded UI feedback.
+Generated freeform notes use one outlined writing area that fills the available space for short drafts. Click below the text to move the caret to the end of the last line. Each line keeps its checkbox and reorder handle when it wraps. Unticked lines appear slightly muted and stay in the saved draft. Autosave saves text edits and changes to the line order.
+
+Structured and freeform note lines can be reordered and selected for copying. The copy controls can require scrolling through the note for review and explain when copying is blocked.
 
 Copying is a convenience, not verification. The clinician remains responsible for reviewing the content and destination EPR field.
 

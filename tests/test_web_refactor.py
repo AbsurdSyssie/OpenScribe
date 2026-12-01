@@ -75,6 +75,10 @@ def test_followup_redesign_preserves_required_hooks():
         "data-quick-action-combobox",
         "data-followup-history-rail",
         "data-followup-regenerate-latest",
+        "data-followup-edit-latest",
+        "data-followup-history-edit",
+        "data-followup-request-view",
+        "data-followup-request-editor",
     ]:
         assert hook in workspace_template
 
@@ -101,9 +105,10 @@ def test_followup_redesign_preserves_required_hooks():
     assert "followup-action-button-v2--primary" in workspace_template
     assert "event.ctrlKey || event.metaKey" in actions_js
     assert "clearSteeringAfterQueue" in actions_js
-    assert "`/api/v1/generated-documents/${generatedDocumentId}/regenerate`" in actions_js
-    assert "body: JSON.stringify({ steering_text: steeringText || null })" in actions_js
-    assert "await saveWorkingNoteBeforeGeneration?.();" in actions_js
+    assert "`/api/v1/generated-documents/${documentId}/regenerate`" in actions_js
+    assert "payload.follow_up_prompt_text = followupRequestInput.value.trim()" in actions_js
+    assert "payload: { steering_text: selected.follow_up_context_text || null }" in actions_js
+    assert "await saveWorkingNoteBeforeGeneration?.(transcriptId);" in actions_js
     assert "openscribe:transcribe:followup-history-open" in actions_js
     assert "dirtyFollowupDocumentId" in Path("app/static/js/transcribe/app.js").read_text()
     assert "hasPendingGeneratedFollowupEdits" in documents_js
@@ -117,6 +122,8 @@ def test_followup_redesign_preserves_required_hooks():
     assert ".followup-output-title-v2" in transcribe_css
     assert ".followup-output-title-input-v2" in transcribe_css
     assert ".followup-output-body-input-v2" in transcribe_css
+    assert '[data-latest-followup-output][data-latest-followup-status="ready"]' in transcribe_css
+    assert ".followup-request-editor-v3 textarea" in transcribe_css
     assert "followupOutputTitle.textContent" in documents_js
     assert "followupOutputTitle.value = title" in documents_js
     assert "document?.follow_up_prompt_text" not in documents_js
@@ -171,7 +178,7 @@ def test_followup_context_mic_refreshes_its_accessible_name_with_provider_state(
 def test_followup_controls_require_a_generation_source():
     app_js = Path("app/static/js/transcribe/app.js").read_text()
 
-    assert "const canUseFollowupRequest = Boolean(transcriptId && hasLlmSelection && hasGenerationSource);" in app_js
+    assert "const canUseFollowupRequest = Boolean(transcriptId && hasLlmSelection && hasGenerationSource && !followupComposerBlocked);" in app_js
     assert "const canChooseQuickAction = Boolean(canUseFollowupRequest && hasSelectableOptions(runQuickActionSelect));" in app_js
 
 
@@ -191,7 +198,7 @@ def test_followup_detailing_keeps_controls_aligned_and_output_scrollable():
     transcribe_css = Path("app/static/css/transcribe.css").read_text()
     documents_js = Path("app/static/js/transcribe/documents.js").read_text()
 
-    assert re.search(r'/static/css/transcribe\.css\?v=[^"\s]+', head_assets)
+    assert "/static/css/transcribe.css?v=20261130-followup-instructions" in head_assets
 
     # Desktop composer fields share label, helper, control and meta rows.
     assert ".followup-composer-v3 {\ngrid-template-rows: auto auto auto auto;" in transcribe_css
@@ -211,11 +218,12 @@ def test_followup_detailing_keeps_controls_aligned_and_output_scrollable():
     assert ".followup-history-item-v3.is-selected {" in transcribe_css
     assert ".followup-history-item-v3.is-selected .followup-history-item-v3__select small {\ncolor: var(--muted);" in transcribe_css
 
-    # The output grows into the available height; the textarea owns overflow.
+    # Ready output sizes to its text and the textarea owns overflow beyond its cap.
     assert ".followup-workspace-v3 {\nposition: relative;\ndisplay: grid;\nflex: 1;\ngrid-template-columns:" in transcribe_css
     assert ".followup-output-v3 {\ndisplay: flex;\nflex-direction: column;\nmin-width: 0;\nmin-height: 0;" in transcribe_css
     assert ".followup-output-card-v2 {\ndisplay: flex;\nflex-direction: column;\nflex: 1 1 auto;\nmin-height: 0;" in transcribe_css
     assert ".followup-output-body-input-v2 {\nwidth: 100%;\nheight: 100%;\nmin-height: 0;\noverflow: auto;\nresize: none;" in transcribe_css
+    assert '[data-latest-followup-status="ready"] .followup-output-body-input-v2 {\nfield-sizing: content;\nheight: auto;' in transcribe_css
 
     # History and subtitle timestamps are readable dates, not raw API timestamps.
     assert "export const formatWorkspaceCreatedAt = (value) => {" in documents_js
@@ -298,16 +306,17 @@ def test_generation_loading_replaces_plain_text_placeholders():
     assert "Your follow-up is waiting to be written." not in app_js
     assert "Your follow-up is being written." not in app_js
     assert "generationLoadingHtml" in documents_js
-    assert "structured.js?v=20260918-retired-note-workspace" in app_js
-    assert "documents.js?v=20261108-final-merge-review" in app_js
-    assert re.search(r"/static/js/transcribe/app\.js\?v=[^\"\s]+", shell_extras)
+    assert "structured.js?v=20261129-freeform-editor-surface" in app_js
+    assert "documents.js?v=20261130-followup-instructions" in app_js
+    assert "actions.js?v=20261201-capture-lease-edges" in app_js
+    assert "/static/js/transcribe/app.js?v=20261201-capture-lease-edges" in shell_extras
     assert ".note-generation-loading" in transcribe_css
     assert "@keyframes note-generation-orbit" in transcribe_css
     assert 'data-transcription-loading' in workspace_template
     assert "Transcribing your conversation" in workspace_template
     assert "--note-generation-orbit-duration: 1.45s" in transcribe_css
     assert 'data-transcript-empty' in workspace_template
-    assert "Start a recording to see your transcript" in workspace_template
+    assert "Start a recording or type here" in workspace_template
     assert ".note-generation-loading--idle .note-generation-loading__dot-wrap" in transcribe_css
     assert ".note-generation-loading--idle .note-generation-loading__dot {\ndisplay: none;" in transcribe_css
     assert "transcriptEmpty.hidden = isTranscribing || hasDraft" in app_js
@@ -547,4 +556,4 @@ def test_transcribe_transcript_render_guard_owns_transcript_dom_updates():
     assert "renderPiiEntities(workspaceTranscriptPiiEntities, { updateTranscriptHighlights: false });" in app_js
     assert "renderDraft(currentDraftText, { force: true });" in app_js
     assert "renderHighlightedTranscript(currentDraftText" not in app_js
-    assert app_js.count("renderHighlightedTranscript(nextText, workspaceTranscriptPiiEntities, { maskPii: piiMasked });") == 1
+    assert app_js.count("renderHighlightedTranscript(piiMasked ? transcriptDraftEditor.savedSourceText : nextText, workspaceTranscriptPiiEntities, { maskPii: piiMasked });") == 1

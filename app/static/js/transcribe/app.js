@@ -1,25 +1,26 @@
 import { attachTranscribeActions } from './actions.js?v=20261201-capture-lease-edges';
 import { readTranscribeBootstrap } from './bootstrap.js?v=20261005-multiple-problems';
-import { clearDelayedGenerationStatus, createDocumentNavigator, createInitialNoteRenderPreserver, formatWorkspaceCreatedAt, generationFailureDetailsHtml, generationFailureMessage, generationLoadingHtml, scheduleDelayedGenerationStatus } from './documents.js?v=20261108-final-merge-review';
+import { clearDelayedGenerationStatus, createDocumentNavigator, createInitialNoteRenderPreserver, formatWorkspaceCreatedAt, generationFailureDetailsHtml, generationFailureMessage, generationLoadingHtml, scheduleDelayedGenerationStatus } from './documents.js?v=20261130-followup-instructions';
 import { createTranscribeLayout } from './layout.js?v=20260810-followups-accessibility';
 import { createAudioCaptureController } from './media.js?v=20261201-capture-lease-edges';
-import { attachTelehealthControls } from './telehealthUI.js?v=20261121-first-audio-save';
+import { attachTelehealthControls } from './telehealthUI.js?v=20261127-transcript-draft';
 import { DeepgramLiveStream, trimPinnedVadSpeechBuffer } from './deepgramLiveStream.js?v=20261027-dictation-live-preview';
 import { createOwnedMicStream, createVadCaptureOptions } from './vadCapture.js?v=20261027-shared-vad-capture';
 import { createMicVisualizer } from './micVisualizer.js?v=20261106-patient-audio-meter';
-import { createStructuredEditor } from './structured.js?v=20260918-retired-note-workspace';
+import { createStructuredEditor } from './structured.js?v=20261129-freeform-editor-surface';
 import { attachSmartPhraseExpander } from './smart-phrases.js?v=20260430-smart-phrases-reorder';
 import { attachNoteReordering } from './reorder.js?v=20260501-blank-line-reorder-guard';
 import { createGuidedTour } from './tour.js?v=20261016-accessible-manual-guide';
 import { csrfFetch, csrfToken } from '../csrf.js';
 import { isWorkingNoteTargetId, workingNoteTargetId } from './noteTargets.js?v=20260520-working-note-template-guard';
 import { captureNoteDirtyBaseline, noteBaselineForSave } from './noteSaveState.js?v=20261029-empty-note-version';
-import { createTemplateSuggestionController } from './templateSuggestions.js?v=20260830-template-suggestion-preference';
+import { createTemplateSuggestionController } from './templateSuggestions.js?v=20261127-transcript-draft';
 import { createExampleConsultationBoundary, createExampleConsultationInitializer } from './exampleConsultation.js?v=20261021-example-consultation';
 import { createTranscriptTurnsEditor } from './transcriptTurnsEditor.js?v=20261108-source-warning';
-import { createAutosaveController } from './autosaveController.js?v=20261022-diarized-turn-editor';
+import { createTranscriptDraftEditor } from './transcriptDraftEditor.js?v=20261127-draft-replay-safety';
+import { createAutosaveController } from './autosaveController.js?v=20261127-transcript-draft';
 import { createWorkingNoteAttemptStore } from './workingNoteSaveRecovery.js?v=20261103-working-note-save-recovery';
-import { createMultipleProblemsController, createSplitAnalysisRestorationPoller, createSplitGenerateController, createSplitPartialActionsController, createSplitReviewController, createWorkspaceFetchCoordinator, dispatchTemplateGeneration, isConsultationSplitCreateEnabled, splitDiagnosticMessage } from './splitReview.js?v=20261107-telehealth-switch-fence';
+import { createMultipleProblemsController, createSplitAnalysisRestorationPoller, createSplitGenerateController, createSplitPartialActionsController, createSplitReviewController, createWorkspaceFetchCoordinator, dispatchTemplateGeneration, isConsultationSplitCreateEnabled, splitDiagnosticMessage } from './splitReview.js?v=20261127-transcript-draft';
 import {
   formatSessionRailCreatedAt,
   keepSessionRailItemVisible,
@@ -202,6 +203,10 @@ import {
       currentTranscriptStatus = activeStatus?.textContent?.trim() || null;
       const sessionTitleDisplay = document.querySelector('[data-session-title-display]');
       const activeDraft = document.querySelector('[data-active-draft]');
+      const transcriptSourceInput = document.querySelector('[data-transcript-source-input]');
+      const transcriptDraftStatus = document.querySelector('[data-transcript-draft-status]');
+      const transcriptDraftMessage = document.querySelector('[data-transcript-draft-message]');
+      const transcriptDraftRetry = document.querySelector('[data-transcript-draft-retry]');
       const transcriptionLoading = document.querySelector('[data-transcription-loading]');
       const transcriptEmpty = document.querySelector('[data-transcript-empty]');
       const transcriptStats = document.querySelector('[data-transcript-stats]');
@@ -455,6 +460,7 @@ let statusDetailsHideTimer = null;
       let lastNoteRegionSignature = null;
       let lastFollowupRegionSignature = null;
       let hasAppliedInitialWorkspacePayload = false;
+      let hasBoundTranscriptDraftSource = false;
       const workspaceFetchesByEndpoint = new Map();
       let workspaceRefreshBurstTimeoutIds = [];
       let splitReviewController = null;
@@ -1140,6 +1146,7 @@ let statusDetailsHideTimer = null;
       };
 
       const persistPendingEditorsBeforeWorkspaceSwitch = async () => {
+        if (!(await flushTranscriptDraft())) return false;
         if (transcriptTurnsEditor?.dirty) {
           const savedTranscript = await transcriptTurnsEditor.flush({ keepalive: false });
           if (!savedTranscript && transcriptTurnsEditor.dirty) return false;
@@ -2640,6 +2647,20 @@ let statusDetailsHideTimer = null;
         return statusLabel || 'idle';
       };
 
+      const transcriptEditingBlocked = () => Boolean(
+        isConsultationCaptureActive()
+        || activeTranscriptStreamGap
+        || isTranscriptWaitingForText()
+        || (transcriptId && hasBoundTranscriptDraftSource && currentTranscriptStatus !== 'ready')
+        || ['recording', 'listening', 'speech detected', 'sending chunk', 'uploading', 'finalizing', 'stopping', 'queued', 'processing', 'transcribing']
+          .includes(String(localStatusLabel || currentTranscriptStatus || '').toLowerCase())
+      );
+
+      const showPlainTranscriptInput = () => Boolean(
+        transcriptSourceInput && (!transcriptId || hasBoundTranscriptDraftSource)
+        && !Array.isArray(workspaceStructuredTurns) && !piiMasked
+      );
+
       const syncTranscriptSurface = (statusLabel = localStatusLabel || currentTranscriptStatus) => {
         const visibleStatus = displayStatusLabel(statusLabel, activeIngestionMode);
         const isTranscribing = String(visibleStatus || '').toLowerCase() === 'transcribing';
@@ -2650,12 +2671,19 @@ let statusDetailsHideTimer = null;
           captureController?.isCaptureUiActive?.()
           || ['recording', 'listening', 'speech detected', 'sending chunk', 'uploading', 'finalizing', 'stopping', 'queued', 'processing'].includes(normalizedStatus)
         );
+        const showInput = showPlainTranscriptInput() && !isTranscribing;
+        const hasEditorFocus = showInput && document.activeElement === transcriptSourceInput;
         if (transcriptionLoading) transcriptionLoading.hidden = !isTranscribing;
         if (transcriptEmpty) {
-          transcriptEmpty.hidden = isTranscribing || hasDraft;
+          transcriptEmpty.hidden = isTranscribing || hasDraft || hasEditorFocus || piiMasked;
           transcriptEmpty.classList.toggle('note-generation-loading--idle', !animateEmpty);
         }
-        if (activeDraft) activeDraft.hidden = isTranscribing || !hasDraft;
+        if (activeDraft) activeDraft.hidden = isTranscribing || showInput || !hasDraft;
+        if (transcriptSourceInput) {
+          transcriptSourceInput.hidden = !showInput;
+          transcriptSourceInput.readOnly = !showInput || transcriptEditingBlocked();
+          if (!showInput && transcriptSourceInput.value) transcriptSourceInput.value = '';
+        }
       };
 
       const reflectBackendStatus = (statusLabel, errorMessage = null) => {
@@ -2728,7 +2756,7 @@ let statusDetailsHideTimer = null;
 
       const readActiveDraftText = () => {
         if (transcriptTurnsEditor && Array.isArray(workspaceStructuredTurns)) return transcriptTurnsEditor.getCanonicalText();
-        if (currentDraftText) return currentDraftText;
+        if (showPlainTranscriptInput() || piiMasked || currentDraftText) return currentDraftText;
         if (!activeDraft) return '';
         if (activeDraft instanceof HTMLTextAreaElement || activeDraft instanceof HTMLInputElement) {
           return activeDraft.value || '';
@@ -2821,13 +2849,14 @@ let statusDetailsHideTimer = null;
         }
         const candidates = [];
         const codepoints = Array.from(text);
-        uniquePiiEntities(entities).forEach((entity) => {
+        const displayedEntities = uniquePiiEntities(entities);
+        displayedEntities.forEach((entity) => {
           if (!entity.value || entity.dismissed) return;
           if (entity.source === 'detected') {
             const start = entity.start_index;
             const end = entity.end_index;
-            if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > codepoints.length) return;
-            if (codepoints.slice(start, end).join('') !== entity.value) return;
+            if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > codepoints.length
+              || codepoints.slice(start, end).join('') !== entity.value) return;
             candidates.push({
               start: codepoints.slice(0, start).join('').length,
               end: codepoints.slice(0, end).join('').length,
@@ -2844,15 +2873,31 @@ let statusDetailsHideTimer = null;
             }
           }
         });
+        if (maskPii && candidates.filter(({ entity }) => entity.source === 'detected').length
+          !== displayedEntities.filter((entity) => entity.source === 'detected' && !entity.dismissed).length) {
+          activeDraft.textContent = 'Masked transcript unavailable because a detected occurrence could not be located.';
+          return;
+        }
         candidates.sort((left, right) => left.start - right.start || right.end - left.end);
+        const visibleCandidates = maskPii ? [] : candidates;
+        if (maskPii) {
+          for (const candidate of candidates) {
+            const previous = visibleCandidates.at(-1);
+            if (previous && candidate.start < previous.end) {
+              previous.end = Math.max(previous.end, candidate.end);
+            } else {
+              visibleCandidates.push(candidate);
+            }
+          }
+        }
         let offset = 0;
         const parts = [];
-        candidates.forEach(({ start, end, entity }) => {
+        visibleCandidates.forEach(({ start, end, entity }) => {
           if (start < offset) return;
           parts.push(escapeHtml(text.slice(offset, start)));
           const value = text.slice(start, end);
           const visibleText = maskPii ? maskedPiiText(value) : value;
-          parts.push(`<mark class="pii-highlight" data-real-value="${escapeHtml(value)}"${entity.id ? ` data-pii-highlight-id="${escapeHtml(entity.id)}"` : ''}>${escapeHtml(visibleText)}</mark>`);
+          parts.push(`<mark class="pii-highlight"${maskPii ? '' : ` data-real-value="${escapeHtml(value)}"`}${entity.id ? ` data-pii-highlight-id="${escapeHtml(entity.id)}"` : ''}>${escapeHtml(visibleText)}</mark>`);
           offset = end;
         });
         parts.push(escapeHtml(text.slice(offset)));
@@ -2878,13 +2923,20 @@ let statusDetailsHideTimer = null;
           renderTranscriptStats(transcriptTurnsEditor.getCanonicalText());
           return;
         }
-        if (activeDraft instanceof HTMLTextAreaElement || activeDraft instanceof HTMLInputElement) {
-          if (!force && activeDraft.value === nextText) {
-            renderTranscriptStats(nextText);
-            return;
+        if (showPlainTranscriptInput()) {
+          activeDraft.replaceChildren();
+          lastDraftRenderSignature = null;
+          const textareaText = nextText.replace(/\r\n?/g, '\n');
+          if (!transcriptSourceInput.hidden && transcriptSourceInput.value !== textareaText) {
+            transcriptSourceInput.value = textareaText;
           }
-          activeDraft.value = nextText;
-          activeDraft.placeholder = 'No transcript text yet. Upload a recording or use the microphone to begin.';
+          renderTranscriptStats(nextText);
+          return;
+        }
+
+        if (piiMasked && !hasCurrentDraftPreview()) {
+          activeDraft.textContent = nextText.trim() ? 'Show PII to view or edit the transcript while its redaction check is unavailable.' : '';
+          lastDraftRenderSignature = null;
           renderTranscriptStats(nextText);
           return;
         }
@@ -2900,7 +2952,7 @@ let statusDetailsHideTimer = null;
           return;
         }
         deferredDraftRenderText = null;
-        renderHighlightedTranscript(nextText, workspaceTranscriptPiiEntities, { maskPii: piiMasked });
+        renderHighlightedTranscript(piiMasked ? transcriptDraftEditor.savedSourceText : nextText, workspaceTranscriptPiiEntities, { maskPii: piiMasked });
         lastDraftRenderSignature = nextSignature;
         renderTranscriptStats(nextText);
       };
@@ -2929,6 +2981,180 @@ let statusDetailsHideTimer = null;
         },
         onToast: (message, kind = 'error') => window.showToast?.(message, kind),
       }) : null;
+
+      const showDraftSaveStatus = (state, message) => {
+        if (!transcriptDraftStatus) return;
+        transcriptDraftStatus.hidden = !message;
+        transcriptDraftStatus.dataset.state = state;
+        transcriptDraftMessage.textContent = message;
+        transcriptDraftRetry.hidden = state !== 'error';
+      };
+
+      const requestTranscriptDraft = async (endpoint, options) => {
+        const response = await csrfFetch(endpoint, {
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          ...options,
+        });
+        if (!response.ok) {
+          const details = await parseErrorResponse(response, 'Transcript could not be saved.');
+          const error = new Error(details.message);
+          error.conflict = ['transcript_revision_conflict', 'transcript_operation_conflict'].includes(details.code)
+            || details.details?.code === 'structured_transcript_requires_turn_edits';
+          error.definitive = response.status >= 400 && response.status < 500 && ![408, 425, 429].includes(response.status);
+          throw error;
+        }
+        return response.json();
+      };
+
+      const allocateTranscriptDraft = async (attempt, { keepalive }) => {
+        attempt.allocationMode ??= selectedRecordingMode();
+        const data = await requestTranscriptDraft('/api/v1/transcripts/start', {
+          method: 'POST',
+          body: JSON.stringify({ title: 'Untitled session', ingestion_mode: attempt.allocationMode, operation_id: attempt.operationId }),
+          keepalive,
+        });
+        if (!data.id || !Number.isSafeInteger(data.source_revision)) {
+          throw new Error('Consultation allocation acknowledgment was incomplete.');
+        }
+        if (data.source_revision !== 0 || data.current_draft_text || Array.isArray(data.structured_turns)) {
+          const error = new Error('The new consultation changed before its save could be confirmed.');
+          error.conflict = true;
+          error.definitive = true;
+          throw error;
+        }
+        return { transcriptId: data.id, revision: data.source_revision };
+      };
+
+      const sendTranscriptDraft = async (attempt, { keepalive }) => {
+        const data = await requestTranscriptDraft(`/api/v1/transcripts/${attempt.transcriptId}/draft`, {
+          method: 'PATCH',
+          body: JSON.stringify({ text: attempt.text, expected_revision: attempt.revision, operation_id: attempt.operationId }),
+          keepalive,
+        });
+        if (!Number.isSafeInteger(data.revision) || data.text !== attempt.text) {
+          throw new Error('Transcript acknowledgment was incomplete.');
+        }
+        return { transcriptId: attempt.transcriptId, revision: data.revision, versionId: data.version_id, text: data.text };
+      };
+
+      const openSavedTranscriptDraft = async (savedTranscriptId) => {
+        const workspace = await fetchWorkspace(savedTranscriptId, { allowTranscriptSwitch: true });
+        if (!workspace || transcriptId !== savedTranscriptId) return false;
+        const url = new URL(window.location.href);
+        url.searchParams.set('transcript_id', savedTranscriptId);
+        window.history.replaceState({}, '', url.toString());
+        return true;
+      };
+
+      let openingTranscriptDraft = null;
+      const transcriptDraftEditor = createTranscriptDraftEditor({
+        allocate: allocateTranscriptDraft,
+        send: sendTranscriptDraft,
+        setStatus: showDraftSaveStatus,
+        onSaved: (saved) => {
+          if (!saved.previousId) {
+            transcriptSelectionGeneration += 1;
+            openingTranscriptDraft = openSavedTranscriptDraft(saved.transcriptId).finally(() => {
+              openingTranscriptDraft = null;
+            });
+          }
+          if (saved.transcriptId !== transcriptId) return;
+          activeTranscriptHasContent = Boolean(saved.text.trim());
+          renderDraft(transcriptDraftEditor.text);
+          syncGenerationAvailability(transcriptDraftEditor.text);
+          void templateSuggestionController.requestIfEligible();
+          syncTranscriptDraftPreview();
+        },
+      });
+
+      const flushTranscriptDraft = async (options) => {
+        if (!(await transcriptDraftEditor.flush(options))) return false;
+        if (options?.keepalive || !transcriptDraftEditor.transcriptId || transcriptDraftEditor.transcriptId === transcriptId) return true;
+        if (openingTranscriptDraft && await openingTranscriptDraft) return true;
+        if (await openSavedTranscriptDraft(transcriptDraftEditor.transcriptId)) return true;
+        showDraftSaveStatus('error', 'Transcript saved. Retry opening the consultation.');
+        return false;
+      };
+
+      const getExpectedSourceRevision = () => {
+        if (Array.isArray(workspaceStructuredTurns)) return null;
+        if (transcriptDraftEditor.dirty) throw new Error('Save the transcript changes before generating.');
+        if (transcriptEditingBlocked() || transcriptDraftEditor.transcriptId !== transcriptId) return null;
+        return transcriptDraftEditor.revision;
+      };
+
+      const hasCurrentDraftPreview = () => Boolean(
+        !transcriptDraftEditor.dirty && transcriptDraftEditor.versionId
+        && workspaceRedactionStatus.status === 'succeeded'
+        && workspaceRedactionStatus.transcript_version_id === transcriptDraftEditor.versionId
+      );
+
+      let draftPreview = null;
+      const syncTranscriptDraftPreview = () => {
+        const { revision, dirty, savedText } = transcriptDraftEditor;
+        if (!transcriptId || transcriptDraftEditor.transcriptId !== transcriptId
+          || Array.isArray(workspaceStructuredTurns) || dirty || revision === null || !savedText.trim()
+          || transcriptEditingBlocked() || hasCurrentDraftPreview()) {
+          if (draftPreview?.timer) window.clearTimeout(draftPreview.timer);
+          draftPreview = null;
+          return;
+        }
+        if (draftPreview?.id === transcriptId && draftPreview.revision === revision) return;
+        if (draftPreview?.timer) window.clearTimeout(draftPreview.timer);
+        const request = { id: transcriptId, revision, timer: null };
+        draftPreview = request;
+        const run = async (attempt = 1) => {
+          request.timer = null;
+          if (draftPreview !== request || transcriptEditingBlocked()) return;
+          try {
+            const response = await csrfFetch(`/api/v1/transcripts/${request.id}/redaction-preview`, {
+              method: 'POST',
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ expected_revision: request.revision }),
+            });
+            if (draftPreview !== request) return;
+            const workspace = await fetchWorkspace(request.id, { guardTranscriptId: request.id });
+            if (response.ok && workspace && hasCurrentDraftPreview()) return;
+          } catch (_) {
+            // Retry the same saved revision after a transient request error.
+          }
+          if (draftPreview === request && attempt < 3) {
+            request.timer = window.setTimeout(() => void run(attempt + 1), 12000 * attempt);
+          }
+        };
+        request.timer = window.setTimeout(() => void run(), 12000);
+      };
+
+      transcriptSourceInput?.addEventListener('beforeinput', (event) => {
+        if (!transcriptEditingBlocked()) return;
+        event.preventDefault();
+        syncTranscriptSurface();
+      });
+      transcriptSourceInput?.addEventListener('input', () => {
+        if (transcriptSourceInput.readOnly) return;
+        const wasDirty = transcriptDraftEditor.dirty;
+        transcriptDraftEditor.edit(transcriptSourceInput.value);
+        if (transcriptDraftEditor.dirty && !wasDirty) {
+          workspaceTranscriptPiiEntities = workspaceTranscriptPiiEntities.filter((entity) => entity.source === 'manual');
+          workspaceRedactionStatus = { status: 'not_run' };
+          workspaceClinicalNlpStatus = { status: 'not_run' };
+          lastPiiRegionSignature = null;
+          renderPiiEntities(workspaceTranscriptPiiEntities, { updateTranscriptHighlights: false });
+        } else if (wasDirty && !transcriptDraftEditor.dirty && transcriptId) {
+          void fetchWorkspace(transcriptId, { guardTranscriptId: transcriptId });
+        }
+        renderDraft(transcriptDraftEditor.text);
+        syncGenerationAvailability(transcriptDraftEditor.text);
+        syncTranscriptDraftPreview();
+      });
+      transcriptSourceInput?.addEventListener('focus', () => syncTranscriptSurface());
+      transcriptSourceInput?.addEventListener('blur', () => {
+        syncTranscriptSurface();
+        void flushTranscriptDraft();
+      });
+      transcriptDraftRetry?.addEventListener('click', () => void flushTranscriptDraft());
 
       document.addEventListener('selectionchange', flushDeferredDraftRender);
       document.addEventListener('mouseup', () => window.setTimeout(flushDeferredDraftRender, 0));
@@ -3131,7 +3357,9 @@ let statusDetailsHideTimer = null;
       };
 
       const templateSuggestionController = createTemplateSuggestionController({
-        transcriptText: activeDraft,
+        getTranscriptCharCount: () => Array.isArray(workspaceStructuredTurns)
+          ? (transcriptTurnsEditor?.dirty ? 0 : readActiveDraftText().length)
+          : (hasBoundTranscriptDraftSource ? transcriptDraftEditor.savedText.length : activeDraft?.textContent?.trim().length || 0),
         templateSelect: generateOutputTemplateSelect,
         suggestionRegion: templateSuggestionRegion,
         suggestionMessage: templateSuggestionMessage,
@@ -3644,7 +3872,8 @@ let statusDetailsHideTimer = null;
         const canChooseTemplate = Boolean(transcriptId && hasLlmSelection && hasSelectableOptions(generateOutputTemplateSelect));
         const canGenerateNote = Boolean(transcriptId && hasLlmSelection && selectedTemplateId && hasGenerationSource);
         const canGenerateTemplateFromPicker = Boolean(canGenerateNote && isTemplatePickerDirectGenerationAvailable());
-        const canUseFollowupRequest = Boolean(transcriptId && hasLlmSelection && hasGenerationSource);
+        const followupComposerBlocked = followupWorkspace?.dataset.followupComposerBlocked === 'true';
+        const canUseFollowupRequest = Boolean(transcriptId && hasLlmSelection && hasGenerationSource && !followupComposerBlocked);
         const canChooseQuickAction = Boolean(canUseFollowupRequest && hasSelectableOptions(runQuickActionSelect));
         const canGenerateFollowup = Boolean(canUseFollowupRequest && hasSteeringText);
         const canUsePrimaryFollowupAction = Boolean(canUseFollowupRequest && (selectedQuickActionId || hasSteeringText));
@@ -3760,6 +3989,7 @@ let statusDetailsHideTimer = null;
         }
         captureController?.syncDisplayedDuration?.();
         telehealthUi?.sync?.();
+        syncTranscriptSurface();
       };
 
       const setNewSessionAvailability = (canCreate, message) => {
@@ -3864,6 +4094,7 @@ let statusDetailsHideTimer = null;
       const initializeExampleConsultation = createExampleConsultationInitializer({
         pending: exampleConsultationPending,
         hasSelectedTranscript: () => Boolean(transcriptId)
+          || transcriptDraftEditor.dirty
           || transcriptSelectionGeneration !== initialTranscriptSelectionGeneration,
         createExample: async () => {
           const response = await csrfFetch('/api/v1/transcribe/example-consultation', {
@@ -3874,6 +4105,7 @@ let statusDetailsHideTimer = null;
           return (await response.json())?.id || null;
         },
         canOpenTranscript: () => !transcriptId
+          && !transcriptDraftEditor.dirty
           && transcriptSelectionGeneration === initialTranscriptSelectionGeneration,
         openTranscript: async (exampleTranscriptId) => {
           const workspace = await fetchWorkspace(exampleTranscriptId, { allowTranscriptSwitch: true });
@@ -3901,7 +4133,7 @@ let statusDetailsHideTimer = null;
         }
         if (!shouldWarnBeforeRecordingCurrentConsult()) return true;
         const choice = await promptConsultBoundaryChoice();
-        if (choice === 'start') return true;
+        if (choice === 'start') return flushTranscriptDraft();
         if (choice !== 'new') return false;
         try {
           return await createNewConsultForRecording();
@@ -3971,7 +4203,10 @@ let statusDetailsHideTimer = null;
         canUseWholeFileInput,
         beforeUploadFileSelected: async () => {
           try {
-            return await ensureNormalConsultation();
+            if (!(await ensureNormalConsultation())) return false;
+            if (await flushTranscriptDraft()) return true;
+            showFlash('Save the transcript edits before uploading a recording.', 'error');
+            return false;
           } catch (error) {
             showFlash(error instanceof Error ? error.message : 'Could not create a new consultation.', 'error');
             return false;
@@ -4505,7 +4740,6 @@ let statusDetailsHideTimer = null;
         latestFollowupOutput.setAttribute('aria-busy', ['queued', 'processing'].includes(status) ? 'true' : 'false');
         if (copyLatestFollowupButton) copyLatestFollowupButton.disabled = !isReady;
         if (deleteLatestFollowupButton) deleteLatestFollowupButton.disabled = !isTerminal;
-        if (regenerateLatestFollowupButton) regenerateLatestFollowupButton.disabled = !isTerminal;
         const setTitleInput = (value, disabled = false) => {
           if (!followupOutputTitle) return;
           if (followupOutputTitle instanceof HTMLInputElement || followupOutputTitle instanceof HTMLTextAreaElement) {
@@ -4537,7 +4771,7 @@ let statusDetailsHideTimer = null;
         }
         if (document.status === 'ready') {
           latestFollowupOutput.innerHTML = `
-            <textarea class="followup-output-card-v2__content followup-output-body-input-v2" aria-label="Follow-up text" data-followup-copy-body data-followup-body-input>${escapeHtml(document.edited_output_text || '')}</textarea>
+            <textarea class="followup-output-card-v2__content followup-output-body-input-v2" rows="3" aria-label="Follow-up text" data-followup-copy-body data-followup-body-input>${escapeHtml(document.edited_output_text || '')}</textarea>
           `;
           return;
         }
@@ -4681,14 +4915,14 @@ let statusDetailsHideTimer = null;
               </tr>
             </thead>
             <tbody data-pii-table-body>
-              ${groups.map((group) => `
+              ${groups.map((group, groupIndex) => `
                 <tr data-pii-source="${escapeHtml(group.source || '')}">
                   <td><span class="pii-type ${group.source === 'clinical' ? 'pii-type--clinical' : (group.source === 'manual' ? 'pii-type--manual' : '')}">${escapeHtml([...group.types].map((type) => String(type || '').replaceAll('_', ' ')).join(', '))}</span><span class="pii-source-label">${group.source === 'manual' ? 'Manual' : (group.source === 'clinical' ? 'Clinical NLP' : 'Detected')}</span></td>
                   <td>
-                    <span class="pii-value" data-real-value="${escapeHtml(group.value || '')}">${escapeHtml(piiMasked && group.source !== 'clinical' ? maskedPiiText(group.value || '') : (group.value || ''))}</span>
+                    <span class="pii-value"${piiMasked ? '' : ` data-real-value="${escapeHtml(group.value || '')}"`}>${escapeHtml(piiMasked ? maskedPiiText(group.value || '') : (group.value || ''))}</span>
                   </td>
                   <td class="pii-count-cell">
-                    <details class="pii-occurrences" data-pii-group="${escapeHtml(group.key)}"${expandedGroups.has(group.key) ? ' open' : ''}>
+                    <details class="pii-occurrences" data-pii-group="${piiMasked ? groupIndex : escapeHtml(group.key)}"${expandedGroups.has(piiMasked ? String(groupIndex) : group.key) ? ' open' : ''}>
                       <summary>${group.count} ${group.count === 1 ? 'occurrence' : 'occurrences'}</summary>
                       <div class="pii-occurrences__list">
                         ${group.entities.map((entity, index) => `
@@ -4756,7 +4990,8 @@ let statusDetailsHideTimer = null;
         const jumpTrigger = event.target instanceof Element ? event.target.closest('[data-pii-jump]') : null;
         if (jumpTrigger) {
           const entity = currentPiiEntities.find((item) => item.id === jumpTrigger.dataset.piiJump && item.source === 'detected');
-          const codepoints = Array.from(currentDraftText || '');
+          const structured = Array.isArray(workspaceStructuredTurns);
+          const codepoints = Array.from(structured ? currentDraftText || '' : transcriptDraftEditor.savedSourceText);
           if (!entity || !Number.isInteger(entity.start_index) || !Number.isInteger(entity.end_index)
             || codepoints.slice(entity.start_index, entity.end_index).join('') !== entity.value) {
             showFlash('This occurrence is no longer at the saved position. Refresh the transcript before reviewing it.', 'error');
@@ -4767,14 +5002,16 @@ let statusDetailsHideTimer = null;
             renderPiiEntities(currentPiiEntities, { includeWorkspaceManual: false, updateTranscriptHighlights: false });
             renderDraft(currentDraftText, { force: true });
           }
-          const start = codepoints.slice(0, entity.start_index).join('').length;
-          const end = codepoints.slice(0, entity.end_index).join('').length;
-          if (transcriptTurnsEditor?.jumpToOffset(entity.start_index, entity.end_index)) return;
-          if (activeDraft instanceof HTMLTextAreaElement || activeDraft instanceof HTMLInputElement) {
-            activeDraft.focus();
-            activeDraft.setSelectionRange(start, end);
-            activeDraft.scrollIntoView({ block: 'center' });
+          const before = codepoints.slice(0, entity.start_index).join('');
+          const through = codepoints.slice(0, entity.end_index).join('');
+          if (structured && transcriptTurnsEditor?.jumpToOffset(entity.start_index, entity.end_index)) return;
+          if (showPlainTranscriptInput() && !transcriptSourceInput.hidden) {
+            transcriptSourceInput.focus();
+            transcriptSourceInput.setSelectionRange(before.replace(/\r\n?/g, '\n').length, through.replace(/\r\n?/g, '\n').length);
+            transcriptSourceInput.scrollIntoView({ block: 'nearest' });
           } else if (activeDraft) {
+            const start = before.length;
+            const end = through.length;
             const walker = document.createTreeWalker(activeDraft, NodeFilter.SHOW_TEXT);
             let node = walker.nextNode();
             let offset = 0;
@@ -4955,6 +5192,7 @@ let statusDetailsHideTimer = null;
       });
 
       const saveWorkingNoteBeforeGeneration = async (targetTranscriptId = transcriptId) => {
+        if (!(await flushTranscriptDraft())) throw new Error('Save the transcript edits before generating.');
         if (workingNoteClearAttempts.pending) {
           throw new Error('Retry clearing the working note before generating.');
         }
@@ -5083,7 +5321,7 @@ let statusDetailsHideTimer = null;
               method: 'POST',
               credentials: 'include',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ template_id: templateId }),
+              body: JSON.stringify({ template_id: templateId, expected_source_revision: getExpectedSourceRevision() }),
             });
             if (!response.ok) {
               throw new Error(await parseErrorMessage(response, 'Could not enqueue note generation.'));
@@ -5212,11 +5450,13 @@ let statusDetailsHideTimer = null;
 
       const applyWorkspacePayload = (workspace) => {
         if (!workspace || typeof workspace !== 'object') return;
+        const transcript = workspace.active_transcript || null;
+        const nextTranscriptId = transcript?.id || null;
+        if (transcriptDraftEditor.dirty && nextTranscriptId !== transcriptDraftEditor.transcriptId) return;
         const nextDeepgramLiveStreamingAvailable = Boolean(workspace.deepgram_live_streaming_available);
         if (deepgramLiveStreamingAvailable && !nextDeepgramLiveStreamingAvailable) {
           captureController?.stopDeepgramCaptureForContextChange?.();
         }
-        const transcript = workspace.active_transcript || null;
         activeTranscriptIsExample = Boolean(transcript?.is_example);
         if (exampleConsultationBanner) exampleConsultationBanner.hidden = !activeTranscriptIsExample;
         renderDeepgramStreamGap(workspace.active_transcript_stream_gap || null, transcript);
@@ -5227,7 +5467,6 @@ let statusDetailsHideTimer = null;
         const noteDocuments = generatedDocuments.filter((document) => document.generator_type === 'template');
         const followupDocuments = generatedDocuments.filter((document) => document.generator_type === 'followup' || document.generator_type === 'quick_action');
         const sidebarTranscripts = Array.isArray(workspace.recent_transcripts) ? workspace.recent_transcripts : [];
-        const nextTranscriptId = transcript?.id || null;
         const activeTranscriptChanged = nextTranscriptId !== lastRenderedTranscriptId;
         if (activeTranscriptChanged) {
           const previousWorkingTargetId = workingNoteTargetId(lastRenderedTranscriptId || '');
@@ -5274,11 +5513,21 @@ let statusDetailsHideTimer = null;
         latestSplitIntent = workspace.consultation_split_intent || null;
         latestSplitBatch = workspace.consultation_split_batch || null;
         if (activeTranscriptChanged) templateSuggestionController.onTranscriptChanged();
+        const sourceMatchesWorkspace = !transcriptDraftEditor.dirty
+          && (transcriptDraftEditor.transcriptId !== nextTranscriptId
+            || transcriptDraftEditor.revision === null
+            || transcript?.source_revision >= transcriptDraftEditor.revision);
+        transcriptDraftEditor.applySource(transcript);
+        const workspaceEntities = uniquePiiEntities(workspace.active_transcript_pii_entities || []);
         workspaceTranscriptPiiEntities = transcriptTurnsEditor?.dirty
           ? []
-          : uniquePiiEntities(workspace.active_transcript_pii_entities || []);
-        workspaceRedactionStatus = workspace.active_transcript_redaction_status || { status: 'not_run', entity_count: 0, error_code: null };
-        workspaceClinicalNlpStatus = workspace.active_transcript_clinical_nlp_status || { status: 'not_run', entity_count: 0, error_code: null };
+          : sourceMatchesWorkspace ? workspaceEntities : workspaceEntities.filter((entity) => entity.source === 'manual');
+        workspaceRedactionStatus = sourceMatchesWorkspace
+          ? workspace.active_transcript_redaction_status || { status: 'not_run' }
+          : { status: 'not_run' };
+        workspaceClinicalNlpStatus = sourceMatchesWorkspace
+          ? workspace.active_transcript_clinical_nlp_status || { status: 'not_run' }
+          : { status: 'not_run' };
         currentTranscriptStatus = transcript?.status || null;
         activeIngestionMode = transcript?.ingestion_mode || null;
         activeTranscriptHasContent = Boolean(transcript?.has_transcript_content);
@@ -5398,17 +5647,24 @@ let statusDetailsHideTimer = null;
         const piiRegionChanged = piiRegionSignature !== lastPiiRegionSignature;
         lastPiiRegionSignature = piiRegionSignature;
 
+        hasBoundTranscriptDraftSource = true;
         if (transcript) {
-          workspaceStructuredTurns = Array.isArray(transcript.structured_turns) ? transcript.structured_turns : null;
+          workspaceStructuredTurns = !transcriptDraftEditor.dirty && Array.isArray(transcript.structured_turns)
+            ? transcript.structured_turns
+            : null;
           workspaceStructuredRevisionId = transcript.structured_revision_id || null;
           workspaceStructuredEditable = Boolean(transcript.structured_editable);
           reflectBackendStatus(transcript.status, transcript.latest_ingestion_error_message || null);
-          const draftText = transcript.current_draft_text || '';
+          const draftText = Array.isArray(workspaceStructuredTurns)
+            ? transcript.current_draft_text || ''
+            : transcriptDraftEditor.text;
           renderDraft(draftText, { force: activeTranscriptChanged });
           if (piiRegionChanged) {
             renderPiiEntities(workspaceTranscriptPiiEntities, { updateTranscriptHighlights: false });
           }
           syncGenerationAvailability(draftText);
+          void templateSuggestionController.requestIfEligible();
+          syncTranscriptDraftPreview();
           if (sessionTitleDisplay) {
             if ('value' in sessionTitleDisplay) sessionTitleDisplay.value = transcript.title || '';
             else sessionTitleDisplay.textContent = transcript.title || 'Untitled consultation';
@@ -5427,7 +5683,8 @@ let statusDetailsHideTimer = null;
           workspaceStructuredRevisionId = null;
           workspaceStructuredEditable = false;
           currentTranscriptStatus = null;
-          renderDraft('', { force: activeTranscriptChanged });
+          renderDraft(transcriptDraftEditor.text, { force: activeTranscriptChanged });
+          syncTranscriptDraftPreview();
           if (piiRegionChanged) {
             renderPiiEntities([], { updateTranscriptHighlights: false });
           }
@@ -5669,6 +5926,7 @@ let statusDetailsHideTimer = null;
              showFlash('Choose an available template before suggesting problems.', 'warning');
              return false;
            }
+           const sourceRevision = getExpectedSourceRevision();
            const signature = JSON.stringify([targetTranscriptId, expectedRevision, selectedTemplateId, Boolean(retryFailedAnalysis)]);
            if (pendingProblemSuggestionRequest?.signature !== signature) {
              pendingProblemSuggestionRequest = {
@@ -5678,6 +5936,7 @@ let statusDetailsHideTimer = null;
                body: JSON.stringify({
                  client_idempotency_key: crypto.randomUUID(),
                  expected_revision: expectedRevision,
+                 expected_source_revision: sourceRevision,
                  selected_template_id: selectedTemplateId,
                  retry_failed_analysis: Boolean(retryFailedAnalysis),
                }),
@@ -5699,7 +5958,6 @@ let statusDetailsHideTimer = null;
          createNoteBatch: async ({ transcriptId: targetTranscriptId, plan } = {}) => {
            if (!targetTranscriptId || targetTranscriptId !== transcriptId || !plan?.plan_id) return false;
            const submittedPlan = structuredClone(plan);
-           const signature = JSON.stringify([targetTranscriptId, submittedPlan.plan_id, submittedPlan.revision]);
            const generationContext = dictationGenerationContext;
            const contextIsCurrent = () => !generationContext || (
              generationContext.transcriptId === targetTranscriptId
@@ -5716,11 +5974,17 @@ let statusDetailsHideTimer = null;
            if (targetTranscriptId !== transcriptId || !contextIsCurrent()) return false;
            await saveDictationBeforeGeneration(targetTranscriptId);
            if (targetTranscriptId !== transcriptId || !contextIsCurrent()) return false;
+           const sourceRevision = getExpectedSourceRevision();
+           const signature = JSON.stringify([targetTranscriptId, submittedPlan.plan_id, submittedPlan.revision]);
            if (pendingProblemBatchRequest?.signature !== signature) {
              pendingProblemBatchRequest = {
                signature, transcriptId: targetTranscriptId,
                url: `/api/v1/transcripts/${targetTranscriptId}/consultation-note-batches`,
-               body: JSON.stringify({ client_idempotency_key: crypto.randomUUID(), expected_revision: submittedPlan.revision }),
+               body: JSON.stringify({
+                 client_idempotency_key: crypto.randomUUID(),
+                 expected_revision: submittedPlan.revision,
+                 expected_source_revision: sourceRevision,
+               }),
              };
            }
            const pending = pendingProblemBatchRequest;
@@ -5745,6 +6009,7 @@ let statusDetailsHideTimer = null;
          getCapabilityAvailable: () => consultationSplittingAvailable,
          getTranscriptId: () => transcriptId,
          getTemplateId: () => generateOutputTemplateSelect?.value || '',
+         getExpectedSourceRevision,
          saveSources: async ({ transcriptId: sourceTranscriptId } = {}) => {
            const generationContext = dictationGenerationContext;
            const contextIsCurrent = () => !generationContext || (
@@ -5829,9 +6094,12 @@ let statusDetailsHideTimer = null;
         endpointForTranscript: workspaceEndpointForTranscript,
         applyWorkspacePayload,
         getActiveTranscriptId: () => transcriptId,
-        canSwitchTranscript: () => !(Boolean(telehealthUi?.isUnresolved?.())
-          || Boolean(captureController?.isLiveCaptureUiActive?.())
-          || currentTranscriptStatus === 'recording'),
+        canSwitchTranscript: (targetTranscriptId) => (
+          (!transcriptDraftEditor.dirty || targetTranscriptId === transcriptDraftEditor.transcriptId)
+          && !Boolean(telehealthUi?.isUnresolved?.())
+          && !Boolean(captureController?.isLiveCaptureUiActive?.())
+          && currentTranscriptStatus !== 'recording'
+        ),
         requestsByEndpoint: workspaceFetchesByEndpoint,
       });
       splitAnalysisRestorationPoller = createSplitAnalysisRestorationPoller({
@@ -6147,8 +6415,24 @@ let statusDetailsHideTimer = null;
         },
         routeBase,
         getTranscriptId: () => transcriptId,
+        getTranscriptSelectionVersion: () => transcriptSelectionGeneration,
+        getSelectedFollowup: () => workspaceFollowupDocuments.find(
+          (document) => document.id === selectedFollowupDocumentId && document.transcript_id === transcriptId,
+        ),
+        getIsFollowupTabActive: () => currentAssistantTab === 'followups',
         onTranscriptSelectionIntent: () => { transcriptSelectionGeneration += 1; },
         getTranscriptText: () => currentDraftText,
+        getExpectedSourceRevision,
+        getRedactedCopySource: () => {
+          const structured = Array.isArray(workspaceStructuredTurns);
+          return {
+            revision: structured ? null : transcriptDraftEditor.revision,
+            available: structured ? !transcriptTurnsEditor?.dirty : hasCurrentDraftPreview() && !transcriptEditingBlocked(),
+            structuredRevision: structured ? workspaceStructuredRevisionId : null,
+            selection: transcriptSelectionGeneration,
+          };
+        },
+        flushTranscriptDraft,
         getActiveIngestionMode: () => activeIngestionMode,
         getIsLiveCaptureUiActive: () => isLiveCaptureUiActive(),
         getIsRecordingSwitchBlocked: () => Boolean(telehealthUi?.isUnresolved?.()) || Boolean(captureController?.isLiveCaptureUiActive?.()) || currentTranscriptStatus === 'recording',
@@ -6281,6 +6565,7 @@ let statusDetailsHideTimer = null;
         getTranscriptId: () => transcriptId,
         getIngestionMode: () => activeIngestionMode,
         canUseRecording: canUseWholeFileInput,
+        beforeStartRecording: flushTranscriptDraft,
         isOtherRecordingActive: () => Boolean(
           captureController?.isCaptureUiActive?.()
           || currentTranscriptStatus === 'recording'
@@ -6401,7 +6686,7 @@ let statusDetailsHideTimer = null;
       }
 
       window.addEventListener('beforeunload', (event) => {
-        if (!transcriptTurnsEditor?.dirty && !noteEditorDirty && !noteAutosave.pending
+        if (!transcriptDraftEditor.dirty && !transcriptTurnsEditor?.dirty && !noteEditorDirty && !noteAutosave.pending
           && !workingNoteSaveAttempts.pending && !workingNoteClearAttempts.pending
           && !followupEditorDirty && !followupSaveInFlight && !hasUnsavedDictationDraft()) return;
         event.preventDefault();
@@ -6418,6 +6703,9 @@ let statusDetailsHideTimer = null;
           followupSaveTimer = null;
         }
         stopDictationRecording({ keepAudio: false });
+        if (draftPreview?.timer) window.clearTimeout(draftPreview.timer);
+        draftPreview = null;
+        void flushTranscriptDraft({ keepalive: true });
         void transcriptTurnsEditor?.flush({ keepalive: true });
         void noteAutosave.flush({ keepalive: true });
         void persistFollowupEditsSilently({ keepalive: true });

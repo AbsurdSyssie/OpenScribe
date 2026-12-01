@@ -19,13 +19,13 @@ def test_detected_initial_highlighting_requires_its_exact_standalone_case(tmp_pa
         assert.ok(start >= 0 && end > start);
         const renderSource = source.slice(start, end)
           .replace('const renderHighlightedTranscript =', 'globalThis.renderHighlightedTranscript =');
-        const activeDraft = { textContent: '', innerHTML: '' };
+        const activeDraft = { set textContent(value) { this.innerHTML = value; }, innerHTML: '' };
         const sandbox = {
           activeDraft,
           uniquePiiEntities: (entities) => entities,
           escapeRegExp: (value) => String(value).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&'),
           escapeHtml: (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;'),
-          maskedPiiText: () => '•••',
+          maskedPiiText: (text) => text.replace(/\\S/g, '•'),
           RegExp, Map, Set,
         };
         vm.createContext(sandbox);
@@ -46,10 +46,27 @@ def test_detected_initial_highlighting_requires_its_exact_standalone_case(tmp_pa
         assert.match(activeDraft.innerHTML, /AB éA Aβ Á <mark class="pii-highlight" data-real-value="A">A<\\/mark> <mark class="pii-highlight" data-real-value="B">B<\\/mark>/);
 
         sandbox.renderHighlightedTranscript('A a', [
-          { value: 'A', source: 'detected' }, { value: 'A', source: 'manual' },
+          { value: 'A', source: 'detected', start_index: 0, end_index: 1 }, { value: 'A', source: 'manual' },
         ], { maskPii: true });
         assert.equal((activeDraft.innerHTML.match(/<mark /g) || []).length, 2);
-        assert.match(activeDraft.innerHTML, />•••<\\/mark>/);
+        assert.match(activeDraft.innerHTML, />•<\\/mark>/);
+        assert.doesNotMatch(activeDraft.innerHTML, /data-real-value|>A</);
+
+        sandbox.renderHighlightedTranscript('Line\\r\\nAlex', [
+          { value: 'Alex', source: 'detected', start_index: 6, end_index: 10 },
+        ], { maskPii: true });
+        assert.doesNotMatch(activeDraft.innerHTML, /Alex/);
+        sandbox.renderHighlightedTranscript('Line\\nAlex', [
+          { value: 'Alex', source: 'detected', start_index: 6, end_index: 10 },
+        ], { maskPii: true });
+        assert.match(activeDraft.innerHTML, /Masked transcript unavailable/);
+
+        sandbox.renderHighlightedTranscript('Sample Person Smith attended.', [
+          { value: 'Sample Person', source: 'manual' },
+          { value: 'Person Smith', source: 'detected', start_index: 7, end_index: 19 },
+        ], { maskPii: true });
+        assert.doesNotMatch(activeDraft.innerHTML, /Sample|Person|Smith/);
+        assert.match(activeDraft.innerHTML, / attended\\./);
 
         sandbox.renderHighlightedTranscript('Jane & <Smith> attended.', [{ value: 'Jane & <Smith>', source: 'detected' }]);
         assert.equal((activeDraft.innerHTML.match(/<mark /g) || []).length, 0);

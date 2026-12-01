@@ -194,6 +194,14 @@ Each accepted mutation creates a new immutable source revision. Historical versi
 
 Redaction operates on the exact canonical version text. Speaker boundaries passed to generation must be mapped through redaction substitutions; original offsets cannot be applied directly to redacted text. Generation uses saved telehealth channel roles where available. Ordinary diarisation includes anonymous speaker/session context and cautions against confident clinical-role assignment when attribution is uncertain. Working note and dictation remain distinct sources.
 
+## Plain-text transcript editing
+
+The Transcript panel accepts typed or pasted text and allows the owner to edit completed plain-text transcription. The empty panel says **Start a recording or type here**. For the first nonblank save, the editor allocates an empty consultation and then submits the text to that consultation ID. Retries of the text save stay bound to that ID, including if the consultation has been deleted. An existing consultation uses the same owner, retention, and deletion rules as recorded content. The editor is unavailable during unresolved capture or transcription.
+
+The workspace saves after five seconds without input, on blur, or after 25 seconds of continuous typing. Generation, capture and consultation switching wait for pending edits to save. Changes are saved as owner-encrypted text and immutable source versions. The draft revision advances independently of version reuse, and a stale write returns a conflict so it cannot overwrite a newer source. A lost save response can be retried with the same operation ID. Unsaved text lives in page memory. The workspace warns before leaving with unsaved edits, and a browser crash or interrupted exit can still lose an unconfirmed save. Clearing the box saves an empty source. Retained versions remain bound to the consultation and its existing generation snapshots.
+
+The workspace automatically requests PII preview after a separate 12-second quiet period. Saving text does not wait for preview. The PII panel and redacted copy use results for the current saved version. Detected values and clinical hints become unavailable while the text is changing or while the latest version is unchecked. Masked review uses the original saved text and is withheld if a detected occurrence cannot be located. Manual PII protections still apply. Generation flushes the editor and checks the acknowledged source revision before binding its input. Preview and generation can share a successful scan for the same version. A request waiting for a scan checks retention again before sending content to a detector.
+
 ## Working notes
 
 Working note is clinician-authored source content separate from transcript and generated output.

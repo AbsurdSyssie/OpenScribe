@@ -55,7 +55,7 @@ from app.services.consultation_split_sources import (
 )
 from app.services.consultation_split_locks import lock_consultation_split_source_scope
 from app.services.consultation_splits import require_split_owner_transcript
-from app.services.transcripts import _has_pending_ingestion_jobs, _resolved_transcript_status, transcript_is_expired
+from app.services.transcripts import _has_pending_ingestion_jobs, _resolved_transcript_status, assert_current_transcript_source_revision, transcript_is_expired
 from app.services.content_crypto import decrypt_json_for_owner, encrypt_json_for_owner
 from app.services.consultation_problem_plans import ensure_empty_problem_plan_for_suggestion
 from app.services.consultation_split_gates import consultation_splitting_available, transcript_split_enabled
@@ -566,6 +566,7 @@ def create_or_replay_consultation_split_intent(
     problem_plan_id: UUID | None = None,
     problem_plan_revision: int | None = None,
     intent_kind: str = "legacy_generate",
+    expected_source_revision: int | None = None,
 ) -> CreateOrReplayConsultationSplitIntentResult:
     """Atomically bind one durable Generate intent to canonical analysis work.
 
@@ -611,6 +612,7 @@ def create_or_replay_consultation_split_intent(
         db.rollback()
         raise _disabled()
     _require_source_ready_for_analysis(db, transcript=initial_scope.transcript)
+    assert_current_transcript_source_revision(initial_scope.transcript, expected_source_revision)
 
     try:
         # Fail inexpensive invalid template selections before source work, then
@@ -650,6 +652,7 @@ def create_or_replay_consultation_split_intent(
             db.rollback()
             raise _disabled()
         _require_source_ready_for_analysis(db, transcript=transcript)
+        assert_current_transcript_source_revision(transcript, expected_source_revision)
 
         # Avoid creating a durable Generate request for passive/damaged cache
         # rows.  The full core repeats this check later to close the race with

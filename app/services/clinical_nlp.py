@@ -20,6 +20,7 @@ from app.services.redaction import (
     _detect_with_generic_rest,
     _resolve_overlaps,
     redaction_run_text,
+    transcript_source_is_active,
 )
 
 
@@ -278,6 +279,7 @@ def ensure_clinical_entity_run_for_transcript_version(
         return existing
 
     run = ClinicalEntityRun(
+        id=uuid.uuid4(),
         transcript_id=transcript_version.transcript_id,
         transcript_version_id=transcript_version.id,
         redaction_run_id=redaction_run.id if redaction_run is not None else None,
@@ -288,8 +290,6 @@ def ensure_clinical_entity_run_for_transcript_version(
         source_text_redacted=True,
         api_provider=provider.label,
     )
-    db.add(run)
-    db.flush()
     try:
         original_text = (
             decrypt_text_for_owner(
@@ -318,6 +318,8 @@ def ensure_clinical_entity_run_for_transcript_version(
             run.entity_count = 0
             db.add(run)
             return run
+        if not transcript_source_is_active(db, transcript_version.transcript_id):
+            return None
         detection = _detect_clinical_entities_with_generic_rest(
             db,
             provider=provider,
@@ -332,10 +334,11 @@ def ensure_clinical_entity_run_for_transcript_version(
             and len(source_text[span.start:span.end].strip()) > 1
         ]
         run.entity_count = len(clinical_spans)
+        entities = []
         for index, span in enumerate(clinical_spans, start=1):
             value = source_text[span.start:span.end]
             entity_id = uuid.uuid4()
-            db.add(
+            entities.append(
                 ClinicalEntity(
                     id=entity_id,
                     clinical_entity_run_id=run.id,
@@ -358,6 +361,9 @@ def ensure_clinical_entity_run_for_transcript_version(
                     score=span.score,
                 )
             )
+        # Inserting the run takes foreign-key locks on the owner and source.
+        # Keep the run and entities pending until detection finishes.
+        run.entities.extend(entities)
         db.add(run)
         return run
     except AppError as exc:
@@ -447,6 +453,7 @@ def ensure_optional_clinical_entity_run_for_transcript_version(
             or isolated_redaction_run is None
             or isolated_redaction_run.transcript_version_id != isolated_version.id
             or isolated_redaction_run.status is not RedactionRunStatus.succeeded
+            or not transcript_source_is_active(isolated, isolated_version.transcript_id)
         ):
             isolated.rollback()
             return None
@@ -470,7 +477,7 @@ def ensure_optional_clinical_entity_run_for_transcript_version(
                 owner_user_id=isolated_version.transcript.owner_user_id,
                 transcript_id=isolated_version.transcript_id,
             )
-            if scope is None:
+            if scope is None or not transcript_source_is_active(isolated, isolated_version.transcript_id):
                 isolated.rollback()
                 return None
         run_id = run.id if run is not None else None
@@ -489,7 +496,8 @@ def ensure_optional_clinical_entity_run_for_transcript_version(
         try:
             isolated_version = isolated.get(TranscriptVersion, transcript_version_id)
             isolated_redaction_run = isolated.get(RedactionRun, redaction_run_id)
-            if isolated_version is None or isolated_redaction_run is None:
+            if (isolated_version is None or isolated_redaction_run is None
+                    or not transcript_source_is_active(isolated, isolated_version.transcript_id)):
                 return None
             failed_run = _optional_clinical_failure_run(
                 isolated,

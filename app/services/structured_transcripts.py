@@ -207,6 +207,7 @@ def _encrypt_current_turns(db: Session, *, transcript: Transcript, turns: list[d
         field="current_draft_text_encrypted", record_id=transcript.id,
         plaintext=projection,
     )
+    transcript.source_revision += 1
     if any(turn["text"].strip() and not turn.get("source_warning") for turn in turns):
         mark_first_content_saved(db, transcript_id=transcript.id, owner_user_id=transcript.owner_user_id)
 

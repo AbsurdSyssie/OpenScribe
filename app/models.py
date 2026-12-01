@@ -1659,6 +1659,7 @@ class Transcript(Base):
             postgresql_where=text("is_example IS TRUE"),
             sqlite_where=text("is_example IS TRUE"),
         ),
+        UniqueConstraint("owner_user_id", "draft_start_operation_id", name="uq_transcripts_owner_draft_start"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1669,6 +1670,10 @@ class Transcript(Base):
     is_example: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     current_draft_text_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     current_draft_turns_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    draft_start_operation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    draft_last_operation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    draft_last_ack_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     structured_context_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     working_note_mode: Mapped[TranscriptWorkingNoteMode | None] = mapped_column(Enum(TranscriptWorkingNoteMode), nullable=True)
     freeform_working_note_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)

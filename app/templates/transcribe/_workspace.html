@@ -433,7 +433,7 @@ data-settings-url="/workspace/library/templates?scope={% if template.scope.value
 </div>
 </div>
 <button type="button" class="mobile-sheet-scrim" data-mobile-note-versions-close aria-label="Close note versions" tabindex="-1" hidden></button>
-<div class="structured-workspace__body">
+<div class="structured-workspace__body{% if latest_generated_document and latest_generated_document.status.value == 'ready' and latest_generated_document.document_mode.value == 'freeform' %} generated-freeform-note-active{% endif %}">
 <div class="assistant-subsection space-y-2" data-note-selector-wrap data-tour-target="working-note-source"{% if not active_transcript %} hidden{% endif %}>
 <div id="mobile-note-selector-sheet" data-mobile-note-selector-sheet>
 <div class="mobile-sheet-heading"><span>Note versions</span><button type="button" data-mobile-note-versions-close aria-label="Close note versions"><i data-lucide="x" aria-hidden="true"></i></button></div>
@@ -492,6 +492,7 @@ class="assistant-flat-output{% if not latest_generated_document %} assistant-fla
 data-latest-generated-output
 data-latest-generated-status="{{ latest_generated_document.status.value if latest_generated_document else '' }}"
 data-latest-generated-id="{{ latest_generated_document.id if latest_generated_document else '' }}"
+data-latest-generated-kind="{{ 'generated_note' if latest_generated_document else '' }}"
 data-latest-generated-mode="{{ latest_generated_document.document_mode.value if latest_generated_document else '' }}"
 data-latest-generated-updated-at="{{ latest_generated_document.updated_at.isoformat() if latest_generated_document else '' }}"
 {% if latest_generated_document and latest_generated_document.status.value == "ready" and (latest_generated_document.document_mode.value == "structured" and latest_generated_document.sections or latest_generated_document.document_mode.value == "freeform" and latest_generated_document.edited_output_text) %}hidden{% endif %}>
@@ -802,12 +803,16 @@ disabled>
 <div>
 <input type="text" class="followup-output-title-v2 followup-output-title-input-v2" value="{{ initial_followup_title }}" maxlength="255" aria-label="Follow-up title" data-followup-output-title data-followup-title-input {% if not (latest_followup_document and latest_followup_document.status.value == "ready") %}disabled{% endif %}>
 <div class="followup-output-subtitle-v2" data-followup-output-subtitle>{% if latest_followup_document and latest_followup_document.created_at %}Created {{ latest_followup_document.created_at.strftime("%d/%m/%y, %H:%M") }}{% else %}No follow-up selected{% endif %}</div>
+<div class="followup-output-subtitle-v2" data-followup-edit-subtitle hidden>Editing instructions · creates a new draft</div>
 </div>
 </div>
 <div class="followup-output-actions-v2">
-<button type="button" class="btn-ghost-sm" data-followup-regenerate-latest {% if not followup_is_terminal %}disabled{% endif %}><i data-lucide="rotate-ccw" aria-hidden="true"></i> <span data-followup-regenerate-label>Regenerate</span></button>
+<button type="button" class="btn-ghost-sm" data-followup-regenerate-latest disabled><i data-lucide="rotate-ccw" aria-hidden="true"></i> <span data-followup-regenerate-label>Regenerate</span></button>
+<button type="button" class="btn-ghost-sm" data-followup-edit-latest aria-controls="followup-request-editor" aria-expanded="false" disabled><i data-lucide="pencil" aria-hidden="true"></i> Edit instructions</button>
 <button type="button" class="btn-ghost-sm" data-copy-latest-followup {% if not (latest_followup_document and latest_followup_document.status.value == "ready") %}disabled{% endif %}><i data-lucide="copy" aria-hidden="true"></i> Copy</button>
 <button type="button" class="btn-ghost-sm followup-delete-action-v3" data-followup-delete-latest {% if not followup_is_terminal %}disabled{% endif %}><i data-lucide="trash-2" aria-hidden="true"></i> Delete</button>
+<button type="button" class="btn-ghost-sm" data-followup-request-cancel hidden>Cancel edit</button>
+<button type="submit" class="btn-primary-sm" form="followup-request-editor" data-followup-request-submit hidden disabled>Generate</button>
 <button type="button" class="btn-ghost-sm followup-history-open-v3" data-followup-history-open aria-label="Open Follow Ups history" aria-controls="followup-history-rail" aria-expanded="false" title="Open history" hidden><i data-lucide="panel-right-open" aria-hidden="true"></i><span class="sr-only">Open Follow Ups history</span></button>
 </div>
 </div>
@@ -821,7 +826,7 @@ data-latest-followup-status="{{ latest_followup_document.status.value if latest_
 data-latest-followup-id="{{ latest_followup_document.id if latest_followup_document else '' }}"
 data-latest-followup-updated-at="{{ latest_followup_document.updated_at if latest_followup_document else '' }}">
 {% if latest_followup_document and latest_followup_document.status.value == "ready" %}
-<textarea class="followup-output-card-v2__content followup-output-body-input-v2" aria-label="Follow-up text" data-followup-copy-body data-followup-body-input>{{ latest_followup_document.edited_output_text }}</textarea>
+<textarea class="followup-output-card-v2__content followup-output-body-input-v2" rows="3" aria-label="Follow-up text" data-followup-copy-body data-followup-body-input>{{ latest_followup_document.edited_output_text }}</textarea>
 {% elif latest_followup_document and latest_followup_document.status.value in ["queued", "processing"] %}
 {% if latest_followup_is_delayed %}{{ generation_loading('follow-up', 'This is taking a little longer than usual. We’re still working on your note.') }}{% else %}{{ generation_loading('follow-up', 'This may take a few seconds.') }}{% endif %}
 {% elif latest_followup_document and latest_followup_document.status.value == "failed" %}
@@ -835,6 +840,24 @@ data-latest-followup-updated-at="{{ latest_followup_document.updated_at if lates
 <div class="empty-state"><div class="empty-state__text">Choose a quick action or add context, then select Generate.</div></div>
 {% endif %}
 </div>
+<details class="followup-request-v3" data-followup-request-view hidden>
+<summary>Follow-up instructions</summary>
+<p class="followup-request-v3__text" data-followup-request-text></p>
+<div data-followup-request-extra hidden>
+<p class="followup-request-v3__label">Additional instructions</p>
+<p class="followup-request-v3__text" data-followup-request-extra-text></p>
+</div>
+</details>
+<form id="followup-request-editor" class="followup-output-card-v2 followup-request-editor-v3" data-followup-request-editor aria-label="Edit follow-up instructions" hidden>
+<div data-followup-request-input-wrap>
+<label class="followup-request-v3__label" for="followup-request-input">Context and instructions</label>
+<textarea id="followup-request-input" rows="4" maxlength="4000" data-followup-request-input disabled required></textarea>
+</div>
+<div data-followup-context-input-wrap>
+<label class="followup-request-v3__label" for="followup-context-edit" data-followup-context-edit-label>Context and instructions (optional)</label>
+<textarea id="followup-context-edit" rows="4" maxlength="4000" data-followup-context-edit disabled></textarea>
+</div>
+</form>
 <div data-followup-redaction-debug-slot>
 {% if show_redaction_debug and latest_followup_document %}
 <details class="border border-stone bg-white p-3 mt-4 rounded-lg" data-redaction-debug-panel data-generated-document-id="{{ latest_followup_document.id }}">
@@ -874,6 +897,7 @@ data-latest-followup-updated-at="{{ latest_followup_document.updated_at if lates
 <summary aria-label="More actions for {{ history_title }}" aria-haspopup="menu" aria-expanded="false" title="More actions"><i data-lucide="ellipsis-vertical" aria-hidden="true"></i></summary>
 <div role="menu">
 <button type="button" role="menuitem" data-followup-copy>Copy</button>
+<button type="button" role="menuitem" data-followup-history-edit {% if document.status.value not in ["ready", "failed"] %}disabled{% endif %}>Edit instructions</button>
 <button type="button" role="menuitem" class="followup-history-menu-v3__delete" data-followup-delete data-generated-document-id="{{ document.id }}">Delete</button>
 </div>
 </details>
@@ -932,19 +956,23 @@ aria-live="polite"
 <h2>Transcribing your conversation</h2>
 <p>This usually takes a few seconds.<br>We're listening and turning your conversation into a clinical note.</p>
 </div>
+<div class="transcript-source-field flex-1 min-h-0">
 <div
 class="note-generation-loading note-generation-loading--transcribing note-generation-loading--idle"
-data-transcript-empty
+data-transcript-empty aria-hidden="true"
 {% if (active_transcript and active_transcript.status.value == "transcribing") or (active_transcript and active_transcript.current_draft_text) %}hidden{% endif %}>
 {{ loading_orbit('waveform') }}
-<h2>Start a recording to see your transcript</h2>
+<h2 id="transcript-empty-instruction">Start a recording or type here</h2>
 </div>
+<textarea class="transcript-content transcript-source-input" data-transcript-source-input aria-label="Transcript" aria-describedby="transcript-empty-instruction" autocomplete="off" spellcheck="false" hidden readonly></textarea>
 <div class="transcript-content flex-1 min-h-0 overflow-y-auto" data-active-draft{% if not active_transcript or active_transcript.status.value == "transcribing" or not active_transcript.current_draft_text %} hidden{% endif %}>
 {% if active_transcript and active_transcript.current_draft_text %}
 {{ active_transcript.current_draft_text }}
 {% endif %}
 </div>
 <div class="transcript-turn-save-status" data-turn-save-status role="status" aria-live="polite" hidden><span data-turn-save-message></span><button type="button" class="btn-ghost-sm" data-turn-retry hidden>Retry</button></div>
+</div>
+<div class="transcript-turn-save-status" data-transcript-draft-status role="status" aria-live="polite" hidden><span data-transcript-draft-message></span><button type="button" class="btn-ghost-sm" data-transcript-draft-retry hidden>Retry</button></div>
 <button type="button" class="mobile-sheet-scrim" data-mobile-dictation-close aria-label="Close dictation" tabindex="-1" hidden></button>
 <section class="dictation-compact" data-dictation-compact>
 <div class="mobile-sheet-heading"><span>Post-consultation dictation</span><button type="button" data-mobile-dictation-close aria-label="Close dictation"><i data-lucide="x" aria-hidden="true"></i></button></div>

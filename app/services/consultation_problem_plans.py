@@ -22,7 +22,7 @@ from app.services.consultation_split_drafts import _latest_accessible_template
 from app.services.consultation_split_gates import consultation_splitting_available
 from app.services.consultation_split_locks import lock_consultation_split_source_scope
 from app.services.consultation_splits import require_split_owner_transcript
-from app.services.transcripts import transcript_is_expired
+from app.services.transcripts import assert_current_transcript_source_revision, transcript_is_expired
 
 _TABLE = "consultation_problem_plans"
 
@@ -70,12 +70,14 @@ def read_consultation_problem_plan(db: Session, actor: User, *, transcript_id: U
 
 def ensure_empty_problem_plan_for_suggestion(
     db: Session, actor: User, *, transcript_id: UUID, expected_revision: int,
+    expected_source_revision: int | None = None,
 ) -> ConsultationProblemPlan:
     """Create the revision-zero storage root only when Auto suggest is submitted."""
     _owner(actor)
     scope = lock_consultation_split_source_scope(db, owner_user_id=actor.id, transcript_id=transcript_id)
     if scope is None or transcript_is_expired(scope.transcript):
         raise AppError(404, "not_found", "Transcript not found", {"resource": "transcript"})
+    assert_current_transcript_source_revision(scope.transcript, expected_source_revision)
     row = db.scalar(select(ConsultationProblemPlan).where(
         ConsultationProblemPlan.transcript_id == scope.transcript.id,
         ConsultationProblemPlan.owner_user_id == scope.owner.id,
@@ -105,6 +107,7 @@ def ensure_empty_problem_plan_for_suggestion(
 def start_consultation_problem_suggestion(
     db: Session, actor: User, *, transcript_id: UUID, client_idempotency_key: UUID,
     expected_revision: int, selected_template_id: UUID, retry_failed_analysis: bool = False,
+    expected_source_revision: int | None = None,
 ):
     """Queue/replay the existing analysis workflow as an Auto suggest action."""
     from app.services.consultation_split_intents import (
@@ -119,6 +122,7 @@ def start_consultation_problem_suggestion(
         return result
     plan = ensure_empty_problem_plan_for_suggestion(
         db, actor, transcript_id=transcript_id, expected_revision=expected_revision,
+        expected_source_revision=expected_source_revision,
     )
     return create_or_replay_consultation_split_intent(
         db, actor, transcript_id=transcript_id,
@@ -126,6 +130,7 @@ def start_consultation_problem_suggestion(
         selected_template_id=selected_template_id, manual_review_requested=True,
         retry_failed_analysis=retry_failed_analysis, problem_plan_id=plan.id,
         problem_plan_revision=expected_revision, intent_kind="problem_suggestion",
+        expected_source_revision=expected_source_revision,
     )
 
 
@@ -297,6 +302,7 @@ def _normalized_request(payload: ConsultationProblemPlanReplace) -> str:
 def create_consultation_notes_from_problem_plan(
     db: Session, actor: User, *, transcript_id: UUID, client_idempotency_key: UUID,
     expected_revision: int,
+    expected_source_revision: int | None = None,
 ) -> ConsultationProblemPlanCreateResponse:
     """Freeze a living plan against current redacted sources and queue one batch."""
     from app.services.consultation_split_sources import prepare_source_bound_consultation_split_analysis, resolve_ready_consultation_split_analysis_source_state
@@ -329,6 +335,7 @@ def create_consultation_notes_from_problem_plan(
     if scope is None or transcript_is_expired(scope.transcript):
         raise AppError(404, "not_found", "Transcript not found", {"resource": "transcript"})
     transcript = scope.transcript
+    assert_current_transcript_source_revision(transcript, expected_source_revision)
     plan_row = db.scalar(select(ConsultationProblemPlan).where(
         ConsultationProblemPlan.owner_user_id == actor.id, ConsultationProblemPlan.team_id == actor.team_id,
         ConsultationProblemPlan.transcript_id == transcript.id,
@@ -385,6 +392,7 @@ def create_consultation_notes_from_problem_plan(
         return ConsultationProblemPlanCreateResponse(batch_id=replay_batch.id, status="generation_queued",
             separate_note_count=len(replay_batch.topics), topic_count=len(replay_batch.topics),
             created_at=replay_batch.created_at, updated_at=replay_batch.updated_at, idempotency_replayed=True)
+    assert_current_transcript_source_revision(scope.transcript, expected_source_revision)
     assert_no_unresolved_stream_session(db, transcript_id=transcript.id)
     if db.scalar(select(ConsultationSplitExecution.id).where(
         ConsultationSplitExecution.owner_user_id == actor.id,

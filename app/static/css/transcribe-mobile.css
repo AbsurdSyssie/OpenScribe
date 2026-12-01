@@ -502,7 +502,7 @@
   body.mobile-dictation-sheet-open .dictation-compact { position: fixed; z-index: 220; right: 0; bottom: 0; left: 0; display: block; max-height: min(65dvh, 34rem); overflow-y: auto; padding: 0 1rem calc(1rem + env(safe-area-inset-bottom)); border-radius: 1.25rem 1.25rem 0 0; background: var(--card); box-shadow: 0 -16px 48px rgba(20,45,42,.22); }
   .followup-tab-panel { overflow-y: auto; padding-bottom: calc(5.75rem + env(safe-area-inset-bottom)); }
   .followup-composer-v3 { padding: .75rem; }
-  .followup-output-actions-v2 .btn-ghost-sm:not(:last-child) { display: none; }
+  .followup-output-actions-v2 :is([data-copy-latest-followup], [data-followup-delete-latest]) { display: none; }
   .followup-history-open-v3 { display: inline-flex !important; }
   .followup-history-rail-v3 { position: fixed; z-index: 220; right: 0; bottom: 0; left: 0; width: auto; max-height: min(72dvh, 36rem); transform: translateY(105%); transition: transform 180ms ease; border-radius: 1.25rem 1.25rem 0 0; background: var(--card); box-shadow: 0 -16px 48px rgba(20,45,42,.22); }
   .followup-workspace-v3[data-history-collapsed="false"] .followup-history-rail-v3 { transform: translateY(0); }

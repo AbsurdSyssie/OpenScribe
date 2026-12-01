@@ -5,8 +5,14 @@ export function attachTranscribeActions({
   dom,
   routeBase,
   getTranscriptId,
+  getExpectedSourceRevision = () => undefined,
+  getTranscriptSelectionVersion = () => 0,
+  getSelectedFollowup,
+  getIsFollowupTabActive = () => true,
   onTranscriptSelectionIntent,
   getTranscriptText,
+  getRedactedCopySource,
+  flushTranscriptDraft,
   getActiveIngestionMode,
   getIsLiveCaptureUiActive,
   getIsRecordingSwitchBlocked,
@@ -214,15 +220,13 @@ export function attachTranscribeActions({
   const setFollowupSubmitting = (submitting) => {
     followupSubmitting = Boolean(submitting);
     if (dom.followupGenerateLabel) dom.followupGenerateLabel.textContent = followupSubmitting ? 'Starting…' : 'Generate';
-    syncGenerationAvailability?.();
-    if (followupSubmitting && dom.runQuickActionTrigger) dom.runQuickActionTrigger.disabled = true;
+    syncFollowupRequest();
   };
 
   const clearSteeringAfterQueue = () => {
     if (!dom.quickActionContextInput) return;
     dom.quickActionContextInput.value = '';
     dom.quickActionContextInput.dispatchEvent(new Event('input', { bubbles: true }));
-    dom.quickActionContextInput.focus();
   };
 
   let quickActionContextRecorder = null;
@@ -442,6 +446,26 @@ export function attachTranscribeActions({
   });
 
   dom.followupHistory?.addEventListener('click', async (event) => {
+    const editButton = event.target.closest('[data-followup-history-edit]');
+    if (editButton) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (followupRegenerating || followupSubmitting || editButton.disabled) return;
+      const documentId = editButton.closest('[data-document-id]')?.dataset.documentId;
+      const transcriptId = getTranscriptId();
+      const transcriptSelectionVersion = getTranscriptSelectionVersion();
+      if (!documentId || !(await selectDocumentFromUi('followup', documentId))) return;
+      if (getTranscriptId() !== transcriptId || getTranscriptSelectionVersion() !== transcriptSelectionVersion
+        || getSelectedFollowup?.()?.id !== documentId || !getIsFollowupTabActive()) return;
+      if (historyMobileMedia.matches && !dom.followupHistoryRail?.hidden) {
+        closeHistoryRail({ restoreFocus: false });
+      }
+      const historyMenu = dom.followupHistory?.querySelector('[data-followup-history-menu][open]');
+      if (historyMenu) historyMenu.open = false;
+      openFollowupRequestEditor();
+      return;
+    }
+
     const copyButton = event.target.closest('[data-followup-copy]');
     if (copyButton) {
       event.preventDefault();
@@ -501,35 +525,168 @@ export function attachTranscribeActions({
     });
   });
 
-  dom.regenerateLatestFollowupButton?.addEventListener('click', async () => {
-    const generatedDocumentId = dom.latestFollowupOutput?.dataset.latestFollowupId || '';
-    if (!generatedDocumentId || followupRegenerating) return;
-    const label = dom.regenerateLatestFollowupButton.querySelector('[data-followup-regenerate-label]');
+  const followupWorkspace = dom.followupWorkspace;
+  const followupRequestView = followupWorkspace?.querySelector('[data-followup-request-view]');
+  const followupRequestText = followupWorkspace?.querySelector('[data-followup-request-text]');
+  const followupRequestExtra = followupWorkspace?.querySelector('[data-followup-request-extra]');
+  const followupRequestExtraText = followupWorkspace?.querySelector('[data-followup-request-extra-text]');
+  const followupRequestEditor = followupWorkspace?.querySelector('[data-followup-request-editor]');
+  const followupRequestInputWrap = followupWorkspace?.querySelector('[data-followup-request-input-wrap]');
+  const followupRequestInput = followupWorkspace?.querySelector('[data-followup-request-input]');
+  const followupContextInputWrap = followupWorkspace?.querySelector('[data-followup-context-input-wrap]');
+  const followupContextEditLabel = followupWorkspace?.querySelector('[data-followup-context-edit-label]');
+  const followupContextEdit = followupWorkspace?.querySelector('[data-followup-context-edit]');
+  const followupRequestSubmit = followupWorkspace?.querySelector('[data-followup-request-submit]');
+  const followupRequestCancel = followupWorkspace?.querySelector('[data-followup-request-cancel]');
+  const followupEditSubtitle = followupWorkspace?.querySelector('[data-followup-edit-subtitle]');
+  const followupEditButton = followupWorkspace?.querySelector('[data-followup-edit-latest]');
+  const followupRegenerateButton = dom.regenerateLatestFollowupButton;
+  const followupRegenerateLabel = followupRegenerateButton?.querySelector('[data-followup-regenerate-label]');
+  let displayedFollowupId = '';
+  let followupSelectionVersion = 0;
+  let followupRequestEdit = null;
+  const followupCanEditInstructions = (selected) => ['ready', 'failed'].includes(selected?.status);
+  const followupComposerBlocked = () => Boolean(followupRequestEdit || followupRegenerating || followupSubmitting);
+
+  const syncFollowupRequest = () => {
+    if (!followupRequestEditor) {
+      syncGenerationAvailability?.();
+      return;
+    }
+    const selected = getSelectedFollowup?.();
+    const selectedId = selected?.id || '';
+    const isQuickAction = selected?.generator_type === 'quick_action';
+    const editable = followupCanEditInstructions(selected);
+    const contextText = selected?.follow_up_context_text || '';
+    if (selectedId !== displayedFollowupId) {
+      displayedFollowupId = selectedId;
+      followupSelectionVersion += 1;
+      followupRequestEdit = null;
+      followupRequestView.open = false;
+    }
+    const editing = Boolean(followupRequestEdit && editable);
+    if (!editing) {
+      followupRequestEdit = null;
+      followupRequestInput.value = '';
+      followupContextEdit.value = '';
+    }
+    followupRequestText.textContent = isQuickAction
+      ? (contextText || 'No context added.')
+      : (selected?.follow_up_prompt_text || 'No saved request available.');
+    followupRequestExtra.hidden = isQuickAction || !contextText;
+    followupRequestExtraText.textContent = isQuickAction ? '' : contextText;
+    followupRequestView.hidden = !selectedId || editing;
+    dom.latestFollowupOutput.hidden = editing;
+    if (dom.followupOutputTitle) dom.followupOutputTitle.readOnly = editing;
+    if (dom.followupOutputSubtitle) dom.followupOutputSubtitle.hidden = editing;
+    if (followupEditSubtitle) followupEditSubtitle.hidden = !editing;
+    followupRequestEditor.hidden = !editing;
+    followupRequestEditor.setAttribute('aria-busy', editing && followupRegenerating ? 'true' : 'false');
+    followupRequestInputWrap.hidden = isQuickAction;
+    followupRequestInput.disabled = !editing || isQuickAction || followupRegenerating;
+    followupContextInputWrap.hidden = !isQuickAction && !contextText;
+    followupContextEdit.disabled = !editing || followupContextInputWrap.hidden || followupRegenerating;
+    followupContextEditLabel.textContent = isQuickAction ? 'Context and instructions (optional)' : 'Additional instructions (optional)';
+    followupRequestSubmit.hidden = !editing;
+    followupRequestSubmit.disabled = !editing || followupRegenerating || (!isQuickAction && !followupRequestInput.value.trim());
+    followupRequestSubmit.textContent = editing && followupRegenerating ? 'Starting…' : 'Generate';
+    followupRequestCancel.hidden = !editing;
+    followupRequestCancel.disabled = followupRegenerating;
+    followupRegenerateButton.hidden = editing;
+    followupRegenerateButton.disabled = !editable || followupComposerBlocked() || (!isQuickAction && !selected?.follow_up_prompt_text?.trim());
+    if (followupRegenerateLabel) followupRegenerateLabel.textContent = followupRegenerating && !editing ? 'Starting…' : 'Regenerate';
+    followupEditButton.hidden = editing;
+    followupEditButton.disabled = !editable || followupComposerBlocked();
+    followupEditButton.setAttribute('aria-expanded', editing ? 'true' : 'false');
+    if (dom.copyLatestFollowupButton) dom.copyLatestFollowupButton.hidden = editing;
+    if (dom.deleteLatestFollowupButton) dom.deleteLatestFollowupButton.hidden = editing;
+    const composerBlocked = followupComposerBlocked() ? 'true' : 'false';
+    if (followupWorkspace.dataset.followupComposerBlocked !== composerBlocked) {
+      followupWorkspace.dataset.followupComposerBlocked = composerBlocked;
+      syncGenerationAvailability?.();
+    }
+  };
+
+  const openFollowupRequestEditor = () => {
+    const selected = getSelectedFollowup?.();
+    if (!followupRequestEditor || !followupCanEditInstructions(selected) || followupRegenerating || followupSubmitting) return;
+    if (followupRequestEdit?.documentId === selected.id) {
+      (followupRequestEdit.isQuickAction ? followupContextEdit : followupRequestInput).focus();
+      return;
+    }
+    followupRequestEdit = { documentId: selected.id, isQuickAction: selected.generator_type === 'quick_action' };
+    followupRequestInput.value = selected.follow_up_prompt_text || '';
+    followupContextEdit.value = selected.follow_up_context_text || '';
+    syncFollowupRequest();
+    (followupRequestEdit.isQuickAction ? followupContextEdit : followupRequestInput).focus();
+  };
+  followupEditButton?.addEventListener('click', openFollowupRequestEditor);
+
+  followupRequestInput?.addEventListener('input', syncFollowupRequest);
+  followupRequestCancel?.addEventListener('click', () => {
+    if (followupRegenerating) return;
+    followupRequestEdit = null;
+    syncFollowupRequest();
+    followupEditButton.focus();
+  });
+  const queueFollowupRegeneration = async ({ documentId, payload, edit = null }) => {
+    const transcriptId = getTranscriptId();
+    if (!transcriptId || followupRegenerating || followupSubmitting) return;
+    const transcriptSelectionVersion = getTranscriptSelectionVersion();
+    const documentSelectionVersion = followupSelectionVersion;
+    const sameSelection = () => (
+      getTranscriptId() === transcriptId
+      && getTranscriptSelectionVersion() === transcriptSelectionVersion
+      && followupSelectionVersion === documentSelectionVersion
+      && getSelectedFollowup?.()?.id === documentId
+      && getIsFollowupTabActive()
+    );
+    const sameAction = () => sameSelection() && followupRequestEdit === edit;
     followupRegenerating = true;
-    dom.regenerateLatestFollowupButton.disabled = true;
-    if (label) label.textContent = 'Starting…';
+    syncFollowupRequest();
     try {
       if (persistPendingEditorsBeforeWorkspaceSwitch
         && !(await persistPendingEditorsBeforeWorkspaceSwitch())) return;
-      await saveWorkingNoteBeforeGeneration?.();
-      await saveDictationBeforeGeneration?.();
-      const steeringText = dom.quickActionContextInput?.value?.trim() || '';
-      const response = await csrfFetch(`/api/v1/generated-documents/${generatedDocumentId}/regenerate`, {
+      if (!sameAction()) return;
+      await saveWorkingNoteBeforeGeneration?.(transcriptId);
+      if (!sameAction()) return;
+      await saveDictationBeforeGeneration?.(transcriptId);
+      if (!sameAction()) return;
+      const response = await csrfFetch(`/api/v1/generated-documents/${documentId}/regenerate`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ steering_text: steeringText || null }),
+        body: JSON.stringify(payload),
       });
       if (!response.ok) throw new Error(await parseErrorMessage(response, 'We couldn’t regenerate the follow-up.'));
-      await finishQueuedFollowup(await response.json());
+      const queued = await response.json();
+      if (!sameAction()) return;
+      followupRequestEdit = null;
+      await finishQueuedFollowup(queued, { transcriptId, canPresent: sameSelection });
     } catch (error) {
-      showFlash(error instanceof Error ? error.message : 'We couldn’t regenerate the follow-up.', 'error');
+      if (sameAction()) {
+        showFlash(error instanceof Error ? error.message : 'We couldn’t regenerate the follow-up.', 'error');
+      }
     } finally {
       followupRegenerating = false;
-      if (label) label.textContent = 'Regenerate';
-      const status = dom.latestFollowupOutput?.dataset.latestFollowupStatus || '';
-      dom.regenerateLatestFollowupButton.disabled = !['ready', 'failed'].includes(status);
+      syncFollowupRequest();
     }
+  };
+  followupRegenerateButton?.addEventListener('click', () => {
+    const selected = getSelectedFollowup?.();
+    if (!followupCanEditInstructions(selected) || followupRegenerateButton.disabled) return;
+    void queueFollowupRegeneration({
+      documentId: selected.id,
+      payload: { steering_text: selected.follow_up_context_text || null },
+    });
+  });
+  followupRequestEditor?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const edit = followupRequestEdit;
+    if (!edit || followupRequestSubmit.disabled) return;
+    const payload = { steering_text: followupContextEdit.value.trim() || null };
+    if (!edit.isQuickAction) payload.follow_up_prompt_text = followupRequestInput.value.trim();
+    void queueFollowupRegeneration({ documentId: edit.documentId, payload, edit });
   });
 
   if (dom.copyTranscriptButton) {
@@ -558,14 +715,24 @@ export function attachTranscribeActions({
         return;
       }
       const requestedTranscriptId = transcriptId;
+      const source = getRedactedCopySource?.();
+      if (source && !source.available) {
+        showFlash('Wait for the transcript to save and the redaction check to finish before copying.', 'warning');
+        return;
+      }
+      const revisionQuery = source?.revision != null ? `?expected_revision=${source.revision}` : '';
       try {
-        const response = await csrfFetch(`/api/v1/transcripts/${requestedTranscriptId}/copy-redacted`, {
+        const response = await csrfFetch(`/api/v1/transcripts/${requestedTranscriptId}/copy-redacted${revisionQuery}`, {
           method: 'POST',
           credentials: 'include',
         });
         if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not copy the redacted transcript.'));
         const payload = await response.json();
-        if (getTranscriptId?.() !== requestedTranscriptId) return;
+        const currentSource = getRedactedCopySource?.();
+        if (getTranscriptId?.() !== requestedTranscriptId || (source
+          && (!currentSource?.available || currentSource.revision !== source.revision
+            || currentSource.structuredRevision !== source.structuredRevision
+            || currentSource.selection !== source.selection))) return;
         if (!payload || typeof payload.text !== 'string' || !payload.text.trim()) {
           throw new Error('A non-empty redacted transcript is not available yet.');
         }
@@ -706,6 +873,7 @@ export function attachTranscribeActions({
         showFlash('Stop recording before switching consultations.', 'warning');
         return;
       }
+      if (flushTranscriptDraft && !(await flushTranscriptDraft())) return;
       window.location.assign(link.href);
       return;
     }
@@ -742,6 +910,7 @@ export function attachTranscribeActions({
           showFlash('Stop recording before switching consultations.', 'warning');
           return;
         }
+        if (flushTranscriptDraft && !(await flushTranscriptDraft())) return;
         window.location.assign(`${routeBase}?transcript_id=${transcript.id}`);
       } catch (error) {
         showFlash(error instanceof Error ? error.message : 'Could not create a new consultation.', 'error');
@@ -881,6 +1050,13 @@ export function attachTranscribeActions({
         }
         dom.uploadForm.dataset.uploadInFlight = 'true';
         try {
+        if (flushTranscriptDraft && !(await flushTranscriptDraft())) {
+          if (dom.pendingAudioRetryButton) dom.pendingAudioRetryButton.disabled = false;
+          showFlash('Save the transcript edits before uploading a recording.', 'error');
+          await fetchWorkspace(transcriptId, { guardTranscriptId: transcriptId });
+          return false;
+        }
+        if (transcriptId !== getTranscriptId()) return false;
         if (dom.pendingAudioRetryButton) dom.pendingAudioRetryButton.disabled = true;
         setVisibleStatus('uploading');
         setSessionProgress('Uploading your recording...');
@@ -958,6 +1134,8 @@ export function attachTranscribeActions({
       event.preventDefault();
       const transcriptId = getTranscriptId();
       if (!transcriptId) return;
+      if (flushTranscriptDraft && !(await flushTranscriptDraft())) return;
+      if (transcriptId !== getTranscriptId()) return;
       const retryJobId = dom.retryIngestionJobIdInput?.value || '';
       if (dom.retryIngestionTrigger) dom.retryIngestionTrigger.disabled = true;
       setVisibleStatus('uploading');
@@ -1001,11 +1179,15 @@ export function attachTranscribeActions({
     });
   }
 
-  const finishQueuedFollowup = async (queued) => {
-    clearSteeringAfterQueue();
-    setTab('followups');
+  const finishQueuedFollowup = async (queued, { transcriptId, canPresent } = {}) => {
+    if (canPresent && !canPresent()) return;
+    if (!canPresent) {
+      clearSteeringAfterQueue();
+      setTab('followups');
+    }
     showFlash('Follow-up started.', 'success');
-    await fetchWorkspace();
+    await fetchWorkspace(transcriptId);
+    if (canPresent && !canPresent()) return;
     if (queued?.id) await selectDocumentFromUi('followup', queued.id);
     scheduleWorkspaceRefreshBurst();
   };
@@ -1015,16 +1197,17 @@ export function attachTranscribeActions({
       event.preventDefault();
       const transcriptId = getTranscriptId();
       const promptText = dom.quickActionContextInput?.value?.trim() || '';
-      if (!transcriptId || !promptText || followupSubmitting) return;
+      if (!transcriptId || !promptText || followupComposerBlocked()) return;
       setFollowupSubmitting(true);
       try {
-        await saveWorkingNoteBeforeGeneration?.();
-        await saveDictationBeforeGeneration?.();
+        await saveWorkingNoteBeforeGeneration?.(transcriptId);
+        await saveDictationBeforeGeneration?.(transcriptId);
+        if (getTranscriptId() !== transcriptId) return;
         const response = await csrfFetch(`/api/v1/transcripts/${transcriptId}/generate-followup`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt_text: promptText }),
+          body: JSON.stringify({ prompt_text: promptText, expected_source_revision: getExpectedSourceRevision() }),
         });
         if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not create the follow-up.'));
         await finishQueuedFollowup(await response.json());
@@ -1146,6 +1329,7 @@ export function attachTranscribeActions({
   });
 
   dom.runQuickActionTrigger?.addEventListener('click', () => {
+    if (followupComposerBlocked()) return;
     if (dom.runQuickActionSelect?.value) {
       dom.runQuickActionForm?.requestSubmit?.();
       return;
@@ -1162,7 +1346,7 @@ export function attachTranscribeActions({
     dom.runQuickActionForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       const transcriptId = getTranscriptId();
-      if (!transcriptId) return;
+      if (!transcriptId || followupComposerBlocked()) return;
       const quickActionId = dom.runQuickActionSelect?.value
         || dom.runQuickActionForm.querySelector('[data-quick-action-id-input]')?.value
         || '';
@@ -1181,16 +1365,20 @@ export function attachTranscribeActions({
       if (hiddenContextInput) {
         hiddenContextInput.value = quickActionContextText;
       }
-      if (followupSubmitting) return;
       setFollowupSubmitting(true);
       try {
-        await saveWorkingNoteBeforeGeneration?.();
-        await saveDictationBeforeGeneration?.();
+        await saveWorkingNoteBeforeGeneration?.(transcriptId);
+        await saveDictationBeforeGeneration?.(transcriptId);
+        if (getTranscriptId() !== transcriptId) return;
         const response = await csrfFetch(`/api/v1/transcripts/${transcriptId}/run-quick-action`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ quick_action_id: quickActionId, context_text: quickActionContextText || null }),
+          body: JSON.stringify({
+            quick_action_id: quickActionId,
+            context_text: quickActionContextText || null,
+            expected_source_revision: getExpectedSourceRevision(),
+          }),
         });
         if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not create the follow-up.'));
         await finishQueuedFollowup(await response.json());
@@ -1304,6 +1492,7 @@ export function attachTranscribeActions({
   };
   dom.followupHistorySearch?.addEventListener('input', filterFollowupHistory);
   window.document.addEventListener('transcribe:followup-history-rendered', () => {
+    syncFollowupRequest();
     filterFollowupHistory();
     positionOpenFollowupHistoryMenus();
   });
@@ -1360,4 +1549,5 @@ export function attachTranscribeActions({
     summary?.focus();
   });
   syncQuickActionContextRecorderControls();
+  syncFollowupRequest();
 }

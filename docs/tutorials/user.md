@@ -185,7 +185,9 @@ In the **Follow Ups** tab, choose a Quick Action or add context and instructions
 
 Use the search box in the Quick Action menu to narrow the list. The history rail lists drafts for the current consultation only. You can collapse the rail, search its titles, or use a draft's menu to copy or delete it. Editing a draft changes that draft only.
 
-**Regenerate** starts a new draft with the original task or Quick Action and the consultation's latest transcript, Working note, and dictation. Add context first when you want the new draft changed in a specific way. If the context field is empty, OpenScribe reruns the original task with those fresh sources.
+Select a draft in history and expand **Follow-up instructions** below the draft to see the request or Quick Action context that produced it. Choose **Edit instructions** in the draft header or history menu to open that text in the draft area. Select **Cancel edit** to return to the draft, or **Generate** to create a new one. You can also add or clear optional Quick Action context. **Regenerate** in the draft header runs the saved instructions again.
+
+Both actions use the consultation's latest saved transcript, Working note, and dictation. The earlier draft and its instructions stay in history.
 
 If voice input is available, use the microphone in the context field. OpenScribe inserts the text at the cursor and does not start generation. Voice input uses the team's post-consultation dictation service without showing its provider name.
 

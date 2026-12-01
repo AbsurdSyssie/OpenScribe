@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import Depends, Form, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from .. import main as main_module
@@ -48,6 +48,7 @@ from ..models import (
     TeamStatus,
     TeamSttConfig,
     TemplateMode,
+    Transcript,
     User,
     UserQuotaReasonCode,
     UserStatus,
@@ -99,6 +100,8 @@ from ..services.admin import (
     update_team_quota_defaults as update_team_quota_defaults_service,
 )
 from ..services.generation_trace import set_user_generation_trace_enabled
+from ..services.team_transfer import get_team_transfer_for_owner_status, get_team_transfer_status, request_team_transfer
+from ..services.transcripts import active_transcript_condition
 from ..services.admin_quotas import (
     grant_user_quota_batch,
     reset_user_quota_batch,
@@ -3584,6 +3587,113 @@ def admin_remove_deidentification_provider_assignment(
         )
     return RedirectResponse(
         url=_admin_redirect_url(return_view=return_view, return_tab=return_tab or "providers", team_id=team_id),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+
+
+def _render_team_transfer(
+    request: Request,
+    db: Session,
+    *,
+    actor: User,
+    target: User,
+    result: dict[str, object] | None = None,
+    error: AppError | None = None,
+    destination_team_id: UUID | None = None,
+    destination_role: TeamRole | None = None,
+):
+    needs_approval = db.scalar(
+        select(exists().where(Transcript.owner_user_id == target.id, active_transcript_condition()))
+    )
+    return render_admin(
+        request,
+        db,
+        current_user=actor,
+        selected_team_id=str(target.team_id),
+        workspace_team_tab="members",
+        admin_return_view="workspace",
+        status_code=error.status_code if error else status.HTTP_200_OK,
+        team_transfer={
+            "target": target,
+            "needs_approval": needs_approval,
+            "result": result,
+            "error": error.message if error else None,
+            "destination_team_id": destination_team_id,
+            "destination_role": destination_role,
+        },
+    )
+
+
+@app.get("/admin/users/{user_id}/move", response_class=HTMLResponse)
+def admin_team_transfer_page(
+    request: Request,
+    user_id: UUID,
+    transfer_id: UUID | None = None,
+    db: Session = Depends(get_db),
+):
+    context, response = _page_context_or_redirect(request, db, require_full=True)
+    if response is not None:
+        return response
+    if not context.user.is_system_admin:
+        return HTMLResponse("Forbidden", status_code=status.HTTP_403_FORBIDDEN)
+    target = db.get(User, user_id)
+    if target is None or target.is_system_admin or target.team_id is None:
+        return HTMLResponse("Member not found", status_code=status.HTTP_404_NOT_FOUND)
+    if transfer_id:
+        result = get_team_transfer_status(db, transfer_id=transfer_id, owner_user_id=user_id)
+        if result is None:
+            return HTMLResponse("Team move not found", status_code=status.HTTP_404_NOT_FOUND)
+    else:
+        latest = get_team_transfer_for_owner_status(db, owner_user_id=user_id)
+        result = latest if latest and latest["status"] == "waiting" else None
+    return _render_team_transfer(request, db, actor=context.user, target=target, result=result)
+
+
+@app.post("/admin/users/{user_id}/move", response_class=HTMLResponse)
+def admin_request_team_transfer(
+    request: Request,
+    user_id: UUID,
+    expected_source_team_id: UUID = Form(...),
+    destination_team_id: UUID = Form(...),
+    destination_role: TeamRole = Form(...),
+    approved: bool = Form(False),
+    approval_description: str = Form(""),
+    force: bool = Form(False),
+    csrf_protected: BrowserCsrf = None,
+    db: Session = Depends(get_db),
+):
+    context, response = _page_context_or_redirect(request, db, require_full=True)
+    if response is not None:
+        return response
+    if not context.user.is_system_admin:
+        return HTMLResponse("Forbidden", status_code=status.HTTP_403_FORBIDDEN)
+    try:
+        transfer = request_team_transfer(
+            db,
+            context.user,
+            owner_user_id=user_id,
+            expected_source_team_id=expected_source_team_id,
+            destination_team_id=destination_team_id,
+            destination_role=destination_role,
+            force=force,
+            approval_description=approval_description if approved else None,
+        )
+    except AppError as exc:
+        db.rollback()
+        target = db.get(User, user_id)
+        if target is None or target.is_system_admin or target.team_id is None:
+            return HTMLResponse("Member not found", status_code=status.HTTP_404_NOT_FOUND)
+        return _render_team_transfer(
+            request,
+            db,
+            actor=context.user,
+            target=target,
+            error=exc,
+            destination_team_id=destination_team_id,
+            destination_role=destination_role,
+        )
+    return RedirectResponse(
+        f"/admin/users/{user_id}/move?{urlencode({'transfer_id': transfer.id})}",
         status_code=status.HTTP_303_SEE_OTHER,
     )
 

@@ -38,6 +38,7 @@ celery_app.conf.update(
         "openscribe.expire_security_audit_events": {"queue": "control"},
         "openscribe.expire_legal_document_versions": {"queue": "control"},
         "openscribe.process_provider_secret_cleanup_jobs": {"queue": "control"},
+        "openscribe.process_team_transfers": {"queue": "control"},
         "openscribe.process_generated_document": {"queue": "generation"},
         "openscribe.process_template_suggestion": {"queue": "generation"},
         "openscribe.process_consultation_split_execution": {"queue": "generation"},
@@ -79,6 +80,11 @@ celery_app.conf.update(
             "task": "openscribe.process_provider_secret_cleanup_jobs",
             "schedule": 10.0,
             "options": {"expires": 10.0},
+        },
+        "process-team-transfers-every-5-seconds": {
+            "task": "openscribe.process_team_transfers",
+            "schedule": 5.0,
+            "options": {"expires": 5.0},
         },
         "publish-task-dispatch-outbox-every-1-second": {
             "task": "openscribe.process_task_dispatch_outbox",

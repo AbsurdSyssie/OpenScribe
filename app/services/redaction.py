@@ -858,16 +858,49 @@ def restore_detected_pii_entity_service(
     return True
 
 
-def ensure_redaction_run_for_transcript_version(db: Session, *, transcript_version: TranscriptVersion) -> RedactionRun:
-    existing = db.scalar(
+def _successful_redaction_for_version(db: Session, version: TranscriptVersion) -> RedactionRun | None:
+    return db.scalar(
         select(RedactionRun)
         .where(
-            RedactionRun.transcript_version_id == transcript_version.id,
+            RedactionRun.transcript_version_id == version.id,
+            RedactionRun.team_id == version.transcript.team_id,
+            (RedactionRun.created_at >= version.transcript.last_team_transfer_at) if version.transcript.last_team_transfer_at is not None else True,
             RedactionRun.status == RedactionRunStatus.succeeded,
         )
         .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
         .limit(1)
     )
+
+
+def ensure_redaction_run_for_transcript_version(
+    db: Session, *, transcript_version: TranscriptVersion,
+) -> RedactionRun:
+    from app.services.team_transfer_scope import provider_scope_guard
+    from app.models_team_transfer import TeamTransferRequest
+
+    owner_id = transcript_version.transcript.owner_user_id
+    with provider_scope_guard(db, owner_user_id=owner_id):
+        pending = db.scalar(select(TeamTransferRequest.id).where(
+            TeamTransferRequest.owner_user_id == owner_id,
+            TeamTransferRequest.status == "waiting",
+            TeamTransferRequest.force.is_(True),
+        ).limit(1))
+        if pending is not None:
+            raise AppError(409, "team_transfer_pending", "A team transfer is in progress")
+        db.flush()
+        db.refresh(transcript_version.transcript)
+        db.refresh(transcript_version.transcript.owner)
+        if transcript_version.transcript.team_id != transcript_version.transcript.owner.team_id:
+            raise AppError(409, "team_transfer_pending", "Consultation scope changed")
+        return _ensure_redaction_run_for_transcript_version(
+            db, transcript_version=transcript_version,
+        )
+
+
+def _ensure_redaction_run_for_transcript_version(
+    db: Session, *, transcript_version: TranscriptVersion,
+) -> RedactionRun:
+    existing = _successful_redaction_for_version(db, transcript_version)
     if existing is not None:
         from app.services.clinical_nlp import ensure_optional_clinical_entity_run_for_transcript_version
 

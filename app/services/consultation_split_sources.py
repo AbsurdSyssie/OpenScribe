@@ -172,6 +172,7 @@ def _require_bound_redaction_run(
                 RedactionRun.transcript_id == transcript.id,
                 RedactionRun.owner_user_id == transcript.owner_user_id,
                 RedactionRun.team_id == transcript.team_id,
+                (RedactionRun.created_at >= transcript.last_team_transfer_at) if transcript.last_team_transfer_at is not None else True,
                 RedactionRun.status == RedactionRunStatus.succeeded,
             )
             .order_by(RedactionRun.created_at.desc(), RedactionRun.id.desc())
@@ -185,6 +186,7 @@ def _require_bound_redaction_run(
         or run.transcript_version_id != transcript_version.id
         or run.owner_user_id != transcript.owner_user_id
         or run.team_id != transcript.team_id
+        or (transcript.last_team_transfer_at is not None and run.created_at < transcript.last_team_transfer_at)
     ):
         raise AppError(422, "validation_error", "Redaction run does not match this consultation source")
     return run
@@ -447,6 +449,7 @@ def _read_only_current_transcript_binding(
         or run.transcript_version_id != version.id
         or run.owner_user_id != transcript.owner_user_id
         or run.team_id != transcript.team_id
+        or (transcript.last_team_transfer_at is not None and run.created_at < transcript.last_team_transfer_at)
         or run.status is not RedactionRunStatus.succeeded
     ):
         return None
@@ -606,6 +609,8 @@ def resolve_consultation_split_analysis_source_state(
             redaction_run=redaction_run,
         ),
     }
+    if transcript.last_team_transfer_at is not None:
+        source_snapshot["last_team_transfer_at"] = transcript.last_team_transfer_at.isoformat()
     candidate_template_snapshot = _candidate_template_snapshot(db, actor=actor) if include_candidate_templates else {}
     fingerprint_digest = keyed_digest_for_owner if create_digest_key else keyed_digest_for_existing_owner
     fingerprint = fingerprint_digest(
@@ -1058,6 +1063,7 @@ def find_cached_prepared_consultation_split_analysis(
         .where(
             ConsultationSplitAnalysis.owner_user_id == owner.id,
             ConsultationSplitAnalysis.team_id == owner.team_id,
+            (ConsultationSplitAnalysis.created_at >= locked_transcript.last_team_transfer_at) if locked_transcript.last_team_transfer_at is not None else True,
             ConsultationSplitAnalysis.transcript_id == locked_transcript.id,
             ConsultationSplitAnalysis.source_fingerprint == current.source_fingerprint,
             ConsultationSplitAnalysis.status != ConsultationSplitAnalysisStatus.stale,

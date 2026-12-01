@@ -361,6 +361,8 @@ Structured source mutations use `POST /api/v1/transcripts/{id}/turns` to insert 
 
 Microphone batch capture starts with owner-authorized `POST /api/v1/transcripts/{id}/capture-settings`. Its server-created `capture_settings_id` is attached to the recording's whole-file upload parts, including rollovers, to preserve the diarisation choice from recording start. It is not a client-supplied permission flag. File uploads without a capture token freeze their choice at acceptance; the normal provider credential, authorization, quota, and dispatch checks still apply.
 
+Before starting browser-local recording, the workspace calls `POST /api/v1/capture-activity` with the consultation ID and capture source. It renews the owner-bound lease with `POST /api/v1/capture-activity/{lease_id}/renew` and releases it with `DELETE /api/v1/capture-activity/{lease_id}`. Leases expire if the browser stops renewing them. The routes manage capture activity metadata and accept no audio or other clinical content.
+
 Transcript history items expose two separate booleans. `has_transcript_content` reports non-blank transcript draft/version text and continues to drive transcription status and generation readiness. `has_saved_content` reports whether deletion confirmation is required; it includes that transcript text plus saved Working-note, post-consultation dictation, or ready generated-note records. The latter is a presence flag only: it does not disclose content, and derived-source checks use owner-scoped record/envelope metadata without decrypting those sources.
 
 Full-user owner-scoped routes include:

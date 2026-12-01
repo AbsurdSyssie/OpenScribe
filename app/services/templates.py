@@ -5017,6 +5017,8 @@ def queue_document_generation_from_template(
     request: Request | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
     transcript, waiting_for_transcript = _ensure_generation_can_be_queued(db, transcript=transcript)
 
@@ -5090,6 +5092,8 @@ def queue_followup_generation(
     request: Request | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
     transcript, waiting_for_transcript = _ensure_generation_can_be_queued(db, transcript=transcript)
 
@@ -5154,6 +5158,8 @@ def queue_quick_action_generation(
     request: Request | None = None,
 ) -> GeneratedDocument:
     _require_team_member(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     transcript = get_active_owner_transcript(db, actor, transcript_id=transcript_id)
     transcript, waiting_for_transcript = _ensure_generation_can_be_queued(db, transcript=transcript)
 
@@ -5325,9 +5331,11 @@ def _queue_template_document_regeneration(
         raise AppError(422, "business_rule_violation", "Only template notes can be regenerated")
     if source_document.status not in {GeneratedDocumentStatus.ready, GeneratedDocumentStatus.failed}:
         raise AppError(409, "conflict", "This note is still being generated")
+    if (source_document.team_id != scope.transcript.team_id or
+        (scope.transcript.last_team_transfer_at is not None and source_document.created_at < scope.transcript.last_team_transfer_at)):
+        raise AppError(409, "generation_source_transferred", "Generate a new note using a template available in your current team.")
     if (
         source_document.transcript_id != scope.transcript.id
-        or source_document.team_id != scope.transcript.team_id
         or source_document.retention_expires_at != scope.transcript.retention_expires_at
     ):
         raise AppError(
@@ -5553,6 +5561,8 @@ def queue_generated_document_regeneration(
 ) -> GeneratedDocument:
     """Queue a new immutable revision for one generated document."""
     _require_team_member(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     source_document = db.get(GeneratedDocument, generated_document_id)
     if source_document is None:
         raise AppError(
@@ -5606,6 +5616,9 @@ def queue_generated_document_regeneration(
         actor,
         transcript_id=source_document.transcript_id,
     )
+    if (source_document.team_id != transcript.team_id or
+        (transcript.last_team_transfer_at is not None and source_document.created_at < transcript.last_team_transfer_at)):
+        raise AppError(409, "generation_source_transferred", "Create a new follow-up using an action available in your current team.")
     transcript, waiting_for_transcript = _ensure_generation_can_be_queued(
         db,
         transcript=transcript,

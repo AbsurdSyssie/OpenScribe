@@ -20,6 +20,7 @@ from app.services.legal_content_retention import expire_legal_document_versions
 from app.services.provider_secret_cleanup import process_provider_secret_cleanup_jobs
 from app.services.task_outbox import publish_pending_task_dispatches
 from app.services.quota_lifecycle import process_quota_lifecycle
+from app.services.team_transfer import process_team_transfers
 
 
 _consultation_split_worker_logger = logging.getLogger("openscribe.tasks")
@@ -316,3 +317,9 @@ def expire_legal_document_versions_task(*, batch_size: int = 100) -> int:
 def process_provider_secret_cleanup_jobs_task(*, batch_size: int = 100) -> int:
     with SessionLocal() as db:
         return process_provider_secret_cleanup_jobs(db, batch_size=batch_size)
+
+
+@celery_app.task(name="openscribe.process_team_transfers")
+def process_team_transfers_task(*, batch_size: int = 50) -> int:
+    with SessionLocal() as db:
+        return process_team_transfers(db, batch_size=batch_size)

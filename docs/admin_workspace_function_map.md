@@ -147,6 +147,14 @@ Current member actions can include:
 - hard delete;
 - open Usage → Quotas for an eligible selected member.
 
+System administrators can move a regular member or team leader to another active team. The move form asks for the destination role. If existing consultations will carry over, the administrator must confirm data-controller permission and describe the approval without entering patient or consultation information. Without permission, the clinician must clear their own consultations or wait until they are no longer available.
+
+Active audio capture blocks moves and hard deletion, including deletion through a team. An open editor does not block these actions. A normal move waits for accepted work to finish. A force move cancels work that has not reached a provider and completes automatically once submitted work has safely finished. The clinician keeps their consultations and original expiry dates. New processing uses the destination team's settings. Quota limits, grants and usage already counted follow the account.
+
+The previous team remains tied to the consultations it hosted. Hard deletion of that team waits while a transferred consultation or a surviving clinician's current quota depends on its records.
+
+An unfinished split review must be resolved before a transfer. A completed split and its notes remain in the owner's account. To generate again after a move, start a new draft with an available Template or Quick Action. The saved draft remains editable.
+
 Protected rules include:
 
 - no manager self-suspend/reactivate/delete;

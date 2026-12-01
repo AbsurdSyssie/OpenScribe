@@ -222,6 +222,10 @@ Implemented manager lifecycle rules:
 - manager deletion is an immediate hard delete with the implemented user/transcript cascades;
 - preserved account-request records have their nullable user reference cleared.
 
+System administrators alone can move a non-admin account to another active team. The move revokes existing browser sessions. After signing back in, the clinician sees a one-time notice. OpenScribe sends a separate confirmation email when transactional email is configured. Credentials, MFA configuration and account identity carry over.
+
+Active audio capture blocks managed account deletion and team moves, including force moves. The check also applies to team deletion that would delete the capturing member's account.
+
 Manager authority never grants transcript, working-note, dictation, generated-document, redaction, or other owner-content readability.
 
 ## Rate limits

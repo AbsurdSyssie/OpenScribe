@@ -175,6 +175,8 @@ def confirm_split_draft(
     No caller body is consulted after a matching batch exists.
     """
     _require_owner(db, actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     scope = lock_consultation_split_source_scope(db, owner_user_id=actor.id, transcript_id=transcript_id)
     if scope is None or scope.owner.team_id != actor.team_id or scope.owner.is_system_admin or transcript_is_expired(scope.transcript):
         raise _not_found(transcript_id)

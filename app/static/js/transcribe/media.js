@@ -100,6 +100,10 @@ export function createAudioCaptureController({
   let batchRestartPending = false;
   let batchRolloverUploadPending = false;
   let batchUploadQueue = Promise.resolve();
+  let batchCaptureLeaseId = null;
+  let batchCaptureLeaseTimer = null;
+  let liveChunkCaptureLeaseId = null;
+  let liveChunkCaptureLeaseTimer = null;
   let recordStartGuardInFlight = false;
   let batchCaptureGeneration = 0;
   let liveChunkTimeoutId = null;
@@ -719,11 +723,13 @@ export function createAudioCaptureController({
   const finalizeLiveCaptureIfNeeded = async ({ keepalive = false } = {}) => {
     clearSilencePromptTimer();
     hideSilencePrompt();
+    const captureLeaseId = liveChunkCaptureLeaseId;
     const { transcriptId } = getState();
     if (!transcriptId || typeof finalizeLiveCapture !== 'function') {
       if (transcriptId) {
         scheduleWorkspaceRefreshBurst({ attempts: 45, minimumAttempts: 4 });
       }
+      await releaseLiveChunkCaptureLease(captureLeaseId);
       return;
     }
     setVisibleStatus('finalizing');
@@ -737,7 +743,14 @@ export function createAudioCaptureController({
       setMicStatus(message, 'error');
       showFlash(message, 'error');
       scheduleWorkspaceRefreshBurst({ attempts: 45, minimumAttempts: 4 });
+    } finally {
+      await releaseLiveChunkCaptureLease(captureLeaseId);
     }
+  };
+
+  const drainBrowserLiveChunksAndFinalize = async (pending = liveChunkProcessing, { keepalive = false } = {}) => {
+    try { await pending; } catch (_) {}
+    if (liveChunkCaptureLeaseId) await finalizeLiveCaptureIfNeeded({ keepalive });
   };
 
   const buildLiveVadInstance = async ({ streaming = false, stream = null, generation = liveCaptureGeneration, startOnLoad = !getState().deepgramLiveStreamingAvailable } = {}) => {
@@ -833,23 +846,21 @@ export function createAudioCaptureController({
         },
       }),
     });
-    if (streaming) {
-      const ownedMic = createOwnedMicStream({
-        acquire: () => navigator.mediaDevices.getUserMedia({ audio: true }),
-        canAcquire: canAcquireLiveMic,
-        onAcquire: (microphoneStream) => {
-          mediaStream = microphoneStream;
-          pendingLiveMicStreams.set(microphoneStream, generation);
-        },
-        onRelease: (microphoneStream) => {
-          pendingLiveMicStreams.delete(microphoneStream);
-          if (mediaStream === microphoneStream) mediaStream = null;
-        },
-      });
-      vadOptions.getStream = ownedMic.getStream;
-      vadOptions.resumeStream = ownedMic.resumeStream;
-      vadOptions.pauseStream = ownedMic.pauseStream;
-    }
+    const ownedMic = createOwnedMicStream({
+      acquire: () => navigator.mediaDevices.getUserMedia({ audio: true }),
+      canAcquire: canAcquireLiveMic,
+      onAcquire: (microphoneStream) => {
+        mediaStream = microphoneStream;
+        pendingLiveMicStreams.set(microphoneStream, generation);
+      },
+      onRelease: (microphoneStream) => {
+        pendingLiveMicStreams.delete(microphoneStream);
+        if (mediaStream === microphoneStream) mediaStream = null;
+      },
+    });
+    vadOptions.getStream = ownedMic.getStream;
+    vadOptions.resumeStream = ownedMic.resumeStream;
+    vadOptions.pauseStream = ownedMic.pauseStream;
     const vadInstance = await window.vad.MicVAD.new(vadOptions);
     if (streaming) {
       // This integration relies on vad-web 0.0.29's pinned FrameProcessor
@@ -1019,6 +1030,7 @@ export function createAudioCaptureController({
         resetRecordingState();
         const micStatusState = getDefaultMicStatusState();
         setMicStatus(micStatusState.message, micStatusState.kind);
+        void finalizeLiveCaptureIfNeeded();
         return;
       }
       liveVadInstance = await buildLiveVadInstance();
@@ -1028,6 +1040,7 @@ export function createAudioCaptureController({
       liveRestartPending = false;
       resetRecordingState();
       setMicStatus('Could not restart live capture.', 'error');
+      if (liveChunkCaptureLeaseId) await finalizeLiveCaptureIfNeeded();
     }
   };
 
@@ -1073,6 +1086,7 @@ export function createAudioCaptureController({
       showFlash(message, 'error');
       reflectBackendStatus('failed', message);
       resetRecordingState();
+      if (liveChunkCaptureLeaseId) await finalizeLiveCaptureIfNeeded();
     }
   };
 
@@ -1082,6 +1096,98 @@ export function createAudioCaptureController({
   };
 
   const activeBatchTranscriptId = () => recordingTranscriptId || getState().transcriptId || null;
+
+  const releaseBatchCaptureLease = async (leaseId = batchCaptureLeaseId) => {
+    if (!leaseId) return;
+    if (batchCaptureLeaseId === leaseId) {
+      if (batchCaptureLeaseTimer) window.clearInterval(batchCaptureLeaseTimer);
+      batchCaptureLeaseTimer = null;
+      batchCaptureLeaseId = null;
+    }
+    try {
+      await csrfFetch(`/api/v1/capture-activity/${encodeURIComponent(leaseId)}`, {
+        method: 'DELETE', credentials: 'include', keepalive: true,
+      });
+    } catch (_) {}
+  };
+
+  const beginBatchCaptureLease = async (transcriptId, source = 'vad', onRenewalFailure = null) => {
+    const response = await csrfFetch('/api/v1/capture-activity', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcript_id: transcriptId, source }),
+    });
+    if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not start audio capture.'));
+    const lease = await response.json();
+    if (!lease?.id) throw new Error('The server did not confirm audio capture.');
+    batchCaptureLeaseId = lease.id;
+    const leaseId = lease.id;
+    batchCaptureLeaseTimer = window.setInterval(async () => {
+      if (batchCaptureLeaseId !== leaseId) return;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const renewed = await csrfFetch(`/api/v1/capture-activity/${encodeURIComponent(leaseId)}/renew`, {
+          method: 'POST', credentials: 'include', signal: controller.signal,
+        });
+        if (!renewed.ok) throw new Error('Capture lease renewal failed.');
+      } catch (_) {
+        if (batchCaptureLeaseId !== leaseId) return;
+        if (onRenewalFailure) onRenewalFailure(leaseId);
+        else {
+          batchStopRequested = true;
+          try { endMicrophoneBatch(); } catch (_) {}
+          setMicStatus('Audio capture stopped because the server could not confirm it.', 'error');
+        }
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    }, 15000);
+    return leaseId;
+  };
+
+  const releaseLiveChunkCaptureLease = async (leaseId = liveChunkCaptureLeaseId) => {
+    if (!leaseId) return;
+    if (liveChunkCaptureLeaseId === leaseId) {
+      if (liveChunkCaptureLeaseTimer) window.clearInterval(liveChunkCaptureLeaseTimer);
+      liveChunkCaptureLeaseTimer = null;
+      liveChunkCaptureLeaseId = null;
+    }
+    try {
+      await csrfFetch(`/api/v1/capture-activity/${encodeURIComponent(leaseId)}`, {
+        method: 'DELETE', credentials: 'include', keepalive: true,
+      });
+    } catch (_) {}
+  };
+
+  const beginLiveChunkCaptureLease = async (transcriptId) => {
+    const response = await csrfFetch('/api/v1/capture-activity', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcript_id: transcriptId, source: 'live_chunk' }),
+    });
+    if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not start live audio capture.'));
+    const lease = await response.json();
+    if (!lease?.id) throw new Error('The server did not confirm live audio capture.');
+    const leaseId = lease.id;
+    liveChunkCaptureLeaseId = leaseId;
+    liveChunkCaptureLeaseTimer = window.setInterval(async () => {
+      if (liveChunkCaptureLeaseId !== leaseId) return;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const renewed = await csrfFetch(`/api/v1/capture-activity/${encodeURIComponent(leaseId)}/renew`, {
+          method: 'POST', credentials: 'include', signal: controller.signal,
+        });
+        if (!renewed.ok) throw new Error('Capture lease renewal failed.');
+      } catch (_) {
+        if (liveChunkCaptureLeaseId !== leaseId) return;
+        void endLiveTranscription();
+        setMicStatus('Live capture stopped because the server could not confirm it.', 'error');
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    }, 15000);
+    return leaseId;
+  };
 
   const uploadMicrophoneBatch = async (blob, { rollover = false, transcriptId = null, captureSettingsId = null } = {}) => {
     clearSilencePromptTimer();
@@ -1324,11 +1430,13 @@ export function createAudioCaptureController({
       setVisibleStatus('failed');
       dispatchWorkspaceRecordingEvent('failed');
       setSessionProgress('Recording stopped because this part could not be uploaded. No later audio was recorded after the failed part.');
+      await releaseBatchCaptureLease();
       return;
     }
     if (batchStopRequested) {
       batchRestartPending = false;
       resetRecordingState();
+      await releaseBatchCaptureLease();
       const micStatusState = getDefaultMicStatusState();
       setMicStatus(micStatusState.message, micStatusState.kind);
       return;
@@ -1339,21 +1447,25 @@ export function createAudioCaptureController({
   };
 
   const finalizeMicrophoneBatchCapture = async () => {
+    const captureLeaseId = batchCaptureLeaseId;
     const transcriptId = activeBatchTranscriptId();
     const captureSettingsId = batchCaptureSettings?.captureSettingsId || null;
     const combinedAudio = concatVadAudioSegments(batchSpeechSegments);
     resetRecordingState();
     if (combinedAudio.length === 0) {
       setMicStatus('No voice activity was captured.', 'error');
+      await releaseBatchCaptureLease(captureLeaseId);
       return;
     }
     const blob = createLiveVadWavBlob(combinedAudio);
     if (!blob || blob.size === 0) {
       setMicStatus('No voice activity was captured.', 'error');
+      await releaseBatchCaptureLease(captureLeaseId);
       return;
     }
     setMicStatus('Voice activity captured. Preparing upload...', 'success');
-    await queueMicrophoneBatchUpload(blob, { transcriptId, captureSettingsId });
+    try { await queueMicrophoneBatchUpload(blob, { transcriptId, captureSettingsId }); }
+    finally { await releaseBatchCaptureLease(captureLeaseId); }
   };
 
   const beginLiveTranscription = async () => {
@@ -1374,6 +1486,7 @@ export function createAudioCaptureController({
     const streamingRequested = Boolean(getState().deepgramLiveStreamingAvailable);
     const captureGeneration = ++liveCaptureGeneration;
     let streamingInstance = null;
+    let browserCaptureLeaseId = null;
     try {
       captureMode = 'live';
       setMicButtons(true);
@@ -1449,6 +1562,14 @@ export function createAudioCaptureController({
         }
         liveVadInstance = vadInstance;
       } else {
+        liveRestartPending = true;
+        browserCaptureLeaseId = await beginLiveChunkCaptureLease(streamTranscriptId);
+        if (captureGeneration !== liveCaptureGeneration || liveStopRequested
+          || streamTranscriptId !== getState().transcriptId
+          || liveChunkCaptureLeaseId !== browserCaptureLeaseId) {
+          await releaseLiveChunkCaptureLease(browserCaptureLeaseId);
+          return;
+        }
         liveVadInstance = await buildLiveVadInstance({
           streaming: false,
           generation: captureGeneration,
@@ -1456,18 +1577,28 @@ export function createAudioCaptureController({
       }
       if (captureGeneration !== liveCaptureGeneration) {
         cleanupLiveVad();
+        await releaseLiveChunkCaptureLease(browserCaptureLeaseId);
         return;
       }
-      if (!streamingRequested) deepgramConnectPending = false;
+      if (!streamingRequested) {
+        deepgramConnectPending = false;
+        liveRestartPending = false;
+      }
       reportMicIssue?.(null);
-      if (!await startLiveListeningLoop({ generation: captureGeneration, transcriptId: streamTranscriptId })) return;
+      if (!await startLiveListeningLoop({ generation: captureGeneration, transcriptId: streamTranscriptId })) {
+        await releaseLiveChunkCaptureLease(browserCaptureLeaseId);
+        return;
+      }
       deepgramConnectPending = false;
       beginAccumulatedTimer();
       timerId = window.setInterval(renderTimer, 1000);
       setMicButtons(true);
       dispatchWorkspaceRecordingEvent('started');
     } catch (error) {
-      if (captureGeneration !== liveCaptureGeneration) return;
+      if (captureGeneration !== liveCaptureGeneration) {
+        await releaseLiveChunkCaptureLease(browserCaptureLeaseId);
+        return;
+      }
       if (deepgramStream) {
         deepgramStream.interrupt();
       } else if (streamingRequested && captureMode === 'batch') {
@@ -1476,6 +1607,7 @@ export function createAudioCaptureController({
       } else {
         resetRecordingState();
         dispatchWorkspaceRecordingEvent('failed');
+        await releaseLiveChunkCaptureLease(browserCaptureLeaseId);
       }
       reportMicIssue?.(error);
       if (!deepgramRecovery) setMicStatus('Microphone access was denied, or live speech detection could not start.', 'error');
@@ -1506,25 +1638,28 @@ export function createAudioCaptureController({
     setMicStatus('Stopping live recording...');
     setSessionProgress('Finishing the current speech segment...');
       if (liveRestartPending && !liveSpeechActive) {
+        const pendingChunks = liveChunkProcessing;
         resetRecordingState();
         const micStatusState = getDefaultMicStatusState();
         setMicStatus(micStatusState.message, micStatusState.kind);
-        void finalizeLiveCaptureIfNeeded();
+        void drainBrowserLiveChunksAndFinalize(pendingChunks);
         return;
       }
     try {
       liveVadInstance?.pause();
       if (!liveSpeechActive) {
+        const pendingChunks = liveChunkProcessing;
         resetRecordingState();
         const micStatusState = getDefaultMicStatusState();
         setMicStatus(micStatusState.message, micStatusState.kind);
-        void finalizeLiveCaptureIfNeeded();
+        void drainBrowserLiveChunksAndFinalize(pendingChunks);
       }
     } catch (_) {
+      const pendingChunks = liveChunkProcessing;
       resetRecordingState();
       const micStatusState = getDefaultMicStatusState();
       setMicStatus(micStatusState.message, micStatusState.kind);
-      void finalizeLiveCaptureIfNeeded();
+      void drainBrowserLiveChunksAndFinalize(pendingChunks);
     }
   };
 
@@ -1548,6 +1683,7 @@ export function createAudioCaptureController({
     }
     const captureGeneration = ++batchCaptureGeneration;
     const transcriptId = getState().transcriptId;
+    let captureLeaseId = null;
     let preparedVad = null;
     try {
       captureMode = 'batch';
@@ -1580,13 +1716,20 @@ export function createAudioCaptureController({
         diarizationEnabled: captureSettings.diarisation_enabled,
       };
       recordingTranscriptId = transcriptId;
+      captureLeaseId = await beginBatchCaptureLease(transcriptId);
+      if (captureGeneration !== batchCaptureGeneration || batchStopRequested || batchCaptureLeaseId !== captureLeaseId) {
+        await releaseBatchCaptureLease(captureLeaseId);
+        return;
+      }
       preparedVad = await buildBatchVadInstance({ generation: captureGeneration, transcriptId });
       if (captureGeneration !== batchCaptureGeneration || batchStopRequested) {
         disposeBatchVad(preparedVad);
+        await releaseBatchCaptureLease(captureLeaseId);
         return;
       }
       if (transcriptId !== getState().transcriptId) {
         disposeBatchVad(preparedVad);
+        await releaseBatchCaptureLease(captureLeaseId);
         resetRecordingState();
         return;
       }
@@ -1605,6 +1748,7 @@ export function createAudioCaptureController({
       setSessionProgress('Listening on this device. Silence is skipped; voiced audio with buffer stays local until upload.');
       markVadSpeechEndedOrIdle();
     } catch (error) {
+      await releaseBatchCaptureLease(captureLeaseId);
       disposeBatchVad(preparedVad);
       if (captureGeneration !== batchCaptureGeneration || batchStopRequested) return;
       if (transcriptId !== getState().transcriptId) {
@@ -1826,7 +1970,7 @@ export function createAudioCaptureController({
     } catch (_) {}
     stopStreamTracks();
     cleanupLiveVad();
-    void finalizeLiveCaptureIfNeeded({ keepalive: true });
+    void drainBrowserLiveChunksAndFinalize(liveChunkProcessing, { keepalive: true });
     return true;
   };
 

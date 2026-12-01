@@ -41,8 +41,54 @@ export function attachTranscribeActions({
   let followupRegenerating = false;
   let quickActionComboboxOpen = false;
   let pendingWholeFileUpload = null;
+  let quickActionCaptureLeaseId = null;
+  let quickActionCaptureLeaseTimer = null;
   const pendingAudioRetryOwner = 'file-upload';
   const sharedPendingAudioRetry = () => dom.pendingAudioRetryButton?._openscribePendingAudioRetry || null;
+  const releaseQuickActionCaptureLease = async (leaseId = quickActionCaptureLeaseId) => {
+    if (!leaseId || quickActionCaptureLeaseId !== leaseId) return;
+    if (quickActionCaptureLeaseTimer) window.clearInterval(quickActionCaptureLeaseTimer);
+    quickActionCaptureLeaseTimer = null;
+    quickActionCaptureLeaseId = null;
+    try { await csrfFetch(`/api/v1/capture-activity/${encodeURIComponent(leaseId)}`, { method: 'DELETE', credentials: 'include', keepalive: true }); } catch (_) {}
+  };
+  const beginQuickActionCaptureLease = async (transcriptId) => {
+    const response = await csrfFetch('/api/v1/capture-activity', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transcript_id: transcriptId, source: 'quick_action' }),
+    });
+    if (!response.ok) throw new Error(await parseErrorMessage(response, 'Could not start audio capture.'));
+    const lease = await response.json();
+    if (!lease?.id) throw new Error('The server did not confirm audio capture.');
+    quickActionCaptureLeaseId = lease.id;
+    const leaseId = lease.id;
+    quickActionCaptureLeaseTimer = window.setInterval(async () => {
+      if (quickActionCaptureLeaseId !== leaseId) return;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const renewed = await csrfFetch(`/api/v1/capture-activity/${encodeURIComponent(leaseId)}/renew`, {
+          method: 'POST', credentials: 'include', signal: controller.signal,
+        });
+        if (!renewed.ok) throw new Error('Capture lease renewal failed.');
+      } catch (_) {
+        if (quickActionCaptureLeaseId !== leaseId) return;
+        if (quickActionContextRecorder && quickActionContextRecorder.state !== 'inactive') {
+          window.clearInterval(quickActionCaptureLeaseTimer);
+          quickActionCaptureLeaseTimer = null;
+          stopQuickActionContextRecording();
+        } else {
+          quickActionContextStarting = false;
+          void releaseQuickActionCaptureLease(leaseId);
+          syncQuickActionContextRecorderControls();
+        }
+        setQuickActionContextStatus('Recording stopped because the server could not confirm it.', 'error');
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    }, 15000);
+    return leaseId;
+  };
 
   const newUploadIdempotencyKey = () => {
     if (window.crypto?.randomUUID) return window.crypto.randomUUID();
@@ -183,6 +229,7 @@ export function attachTranscribeActions({
   let quickActionContextStream = null;
   let quickActionContextChunks = [];
   let quickActionContextRecording = false;
+  let quickActionContextStarting = false;
   let quickActionContextTranscribing = false;
 
   const setQuickActionContextStatus = (message = '') => {
@@ -195,7 +242,7 @@ export function attachTranscribeActions({
     if (dom.quickActionContextRecordButton) {
       const voiceUnavailable = dom.quickActionContextRecordButton.dataset.voiceUnavailable === 'true';
       dom.quickActionContextRecordButton.disabled = !quickActionContextRecording && (
-        voiceUnavailable || quickActionContextTranscribing || !getTranscriptId() || Boolean(dom.quickActionContextInput?.disabled)
+        voiceUnavailable || quickActionContextStarting || quickActionContextTranscribing || !getTranscriptId() || Boolean(dom.quickActionContextInput?.disabled)
       );
       dom.quickActionContextRecordButton.dataset.state = quickActionContextTranscribing
         ? 'transcribing'
@@ -263,13 +310,26 @@ export function attachTranscribeActions({
   };
 
   const startQuickActionContextRecording = async () => {
+    if (quickActionContextStarting || quickActionContextRecording) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       showFlash('Context recording is not supported in this browser.', 'error');
       return;
     }
+    quickActionContextStarting = true;
+    syncQuickActionContextRecorderControls();
+    let captureLeaseId = null;
     try {
+      const transcriptId = getTranscriptId();
+      if (!transcriptId) throw new Error('Open a consultation before recording context.');
+      captureLeaseId = await beginQuickActionCaptureLease(transcriptId);
       quickActionContextChunks = [];
-      quickActionContextStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!quickActionContextStarting || quickActionCaptureLeaseId !== captureLeaseId) {
+        stream.getTracks?.().forEach((track) => track.stop());
+        await releaseQuickActionCaptureLease(captureLeaseId);
+        return;
+      }
+      quickActionContextStream = stream;
       quickActionContextRecorder = new MediaRecorder(quickActionContextStream);
       quickActionContextRecorder.addEventListener('dataavailable', (event) => {
         if (event.data && event.data.size > 0) {
@@ -282,8 +342,10 @@ export function attachTranscribeActions({
         const type = quickActionContextRecorder?.mimeType || 'audio/webm';
         const blob = quickActionContextChunks.length ? new Blob(quickActionContextChunks, { type }) : null;
         stopQuickActionContextStream();
+        quickActionContextRecorder = null;
         if (!blob) {
           setQuickActionContextStatus('No speech heard.');
+          await releaseQuickActionCaptureLease(captureLeaseId);
           return;
         }
         try {
@@ -294,14 +356,18 @@ export function attachTranscribeActions({
           setQuickActionContextStatus('');
           showFlash(message, 'error');
         } finally {
+          await releaseQuickActionCaptureLease(captureLeaseId);
           syncQuickActionContextRecorderControls();
         }
       });
+      quickActionContextStarting = false;
       quickActionContextRecording = true;
       quickActionContextRecorder.start();
       setQuickActionContextStatus('Recording…');
       syncQuickActionContextRecorderControls();
     } catch (_) {
+      quickActionContextStarting = false;
+      await releaseQuickActionCaptureLease(captureLeaseId);
       quickActionContextRecording = false;
       stopQuickActionContextStream();
       setQuickActionContextStatus('');

@@ -78,6 +78,9 @@ def _file(name: str = "sample.wav") -> dict[str, tuple[str, bytes, str]]:
 
 
 ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
+    AuditCase("POST", "/api/v1/capture-activity", AccessTier.full, json_body=_json(transcript_id=PLACEHOLDER_UUID, source="whole_file")),
+    AuditCase("POST", f"/api/v1/capture-activity/{PLACEHOLDER_UUID}/renew", AccessTier.full),
+    AuditCase("DELETE", f"/api/v1/capture-activity/{PLACEHOLDER_UUID}", AccessTier.full),
     AuditCase("GET", f"/api/v1/transcripts/{PLACEHOLDER_UUID}/generation-traces", AccessTier.full),
     AuditCase("GET", f"/api/v1/transcripts/{PLACEHOLDER_UUID}/generation-traces/{PLACEHOLDER_UUID_2}", AccessTier.full),
     AuditCase("DELETE", f"/api/v1/transcripts/{PLACEHOLDER_UUID}/generation-traces", AccessTier.full),
@@ -772,6 +775,7 @@ def missing_route_specs() -> set[tuple[str, str]]:
             .replace("{user_id}", "{id}")
             .replace("{transcript_id}", "{id}")
             .replace("{capture_session_id}", "{id}")
+            .replace("{lease_id}", "{id}")
             .replace("{entity_id}", "{id}")
             .replace("{generated_document_id}", "{id}"),
         )

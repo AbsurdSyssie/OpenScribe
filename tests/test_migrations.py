@@ -428,8 +428,10 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "legal_document_roots",
         "legal_document_versions",
         "legal_document_version_holds",
+        "capture_activity_leases",
         "clinical_entities",
         "clinical_entity_runs",
+        "consultation_former_teams",
         "consultation_split_analyses",
         "consultation_split_intents",
         "consultation_problem_plans",
@@ -479,6 +481,7 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "team_llm_backup_selections",
         "team_stt_configs",
         "team_stt_selections",
+        "team_transfer_requests",
         "template_versions",
         "templates",
         "template_suggestion_jobs",
@@ -4348,6 +4351,30 @@ def test_problem_plan_revision_repair_fails_closed_on_preexisting_unknown_revisi
         if item["name"] == "ck_consultation_split_intents_plan_revision"
     )
     assert "IS NOT NULL" in repaired_check
+
+
+@pytest.mark.migration
+def test_clinician_team_transfer_migration_protects_retained_history():
+    reset_public_schema()
+    config = alembic_config()
+    previous = "05e6f7a8b9c0"
+    command.upgrade(config, previous)
+    with engine.begin() as connection:
+        ids = _seed_problem_plan_owner(connection)
+    command.upgrade(config, "17a8b9c0d1e2")
+    assert {"team_transfer_requests", "consultation_former_teams", "capture_activity_leases"} <= current_tables()
+    source = {"id": ids["transcript"]}
+    with engine.begin() as connection:
+        assert connection.scalar(text("SELECT last_team_transfer_at FROM transcripts WHERE id = :id"), source) is None
+        connection.execute(text("UPDATE transcripts SET last_team_transfer_at = NOW() WHERE id = :id"), source)
+    with pytest.raises(RuntimeError, match="dependent data exists: transferred_transcripts"):
+        command.downgrade(config, previous)
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM transcripts WHERE id = :id"), source)
+    command.downgrade(config, previous)
+    assert "team_transfer_requests" not in current_tables()
+    command.upgrade(config, "head")
+    assert "team_transfer_requests" in current_tables()
 
 
 @pytest.mark.migration

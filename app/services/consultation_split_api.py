@@ -30,7 +30,7 @@ from app.services.consultation_splits import read_split_analysis_json, read_spli
 from app.services.preferences import consultation_splitting_enabled, consultation_splitting_feature_enabled
 from app.services.consultation_split_gates import analysis_split_enabled
 from app.services.generation_presentation import active_retry_presentation, generation_failure_presentation
-from app.services.transcripts import get_active_owner_transcript, transcript_is_expired
+from app.services.transcripts import active_transcript_condition, get_active_owner_transcript, transcript_is_expired
 from app.services.llm_backup import effective_provider_attempt
 
 
@@ -372,15 +372,49 @@ def read_workspace_split_analysis(
     )
 
 
+
+def _historical_batch_topic_title(db: Session, actor: User, transcript: Transcript, batch: ConsultationSplitBatch, topic: ConsultationSplitBatchTopic) -> str:
+    """Read an exact historical topic without authorizing its saved provider work."""
+    from app.services.content_crypto import decrypt_text_for_owner, is_encrypted_envelope
+
+    if (batch.owner_user_id != actor.id or batch.transcript_id != transcript.id
+        or topic.batch_id != batch.id or topic.owner_user_id != actor.id
+        or topic.transcript_id != transcript.id or topic.team_id != batch.team_id
+        or topic.retention_expires_at != transcript.retention_expires_at
+        or not is_encrypted_envelope(topic.title_encrypted)):
+        raise AppError(500, "consultation_split_scope_invalid", "Consultation split content is unavailable")
+    value = decrypt_text_for_owner(db, owner_user_id=actor.id, table="consultation_split_batch_topics",
+                                   field="title_encrypted", record_id=topic.id, stored_value=topic.title_encrypted)
+    if not isinstance(value, str):
+        raise AppError(500, "consultation_split_scope_invalid", "Consultation split content is unavailable")
+    return value
+
 def read_workspace_split_batch(db: Session, actor: User, *, transcript_id: UUID) -> ConsultationSplitBatchDetail | None:
     """Return actions derived solely from locked durable batch state."""
+    if actor.is_system_admin or actor.team_id is None:
+        return None
+    transcript = db.scalar(select(Transcript).where(
+        Transcript.id == transcript_id,
+        Transcript.owner_user_id == actor.id,
+        Transcript.team_id == actor.team_id,
+        active_transcript_condition(),
+    ))
+    if transcript is None:
+        return None
     batch = db.scalar(select(ConsultationSplitBatch).where(
         ConsultationSplitBatch.owner_user_id == actor.id,
-        ConsultationSplitBatch.team_id == actor.team_id,
         ConsultationSplitBatch.transcript_id == transcript_id,
+        ConsultationSplitBatch.retention_expires_at == transcript.retention_expires_at,
     ).order_by(ConsultationSplitBatch.updated_at.desc()).limit(1))
     if batch is None:
         return None
+    historical = batch.team_id != transcript.team_id or (
+        transcript.last_team_transfer_at is not None and batch.created_at < transcript.last_team_transfer_at
+    )
+    if historical:
+        from app.models_team_transfer import ConsultationFormerTeam
+        if db.get(ConsultationFormerTeam, (transcript.id, batch.team_id)) is None:
+            raise AppError(500, "consultation_split_scope_invalid", "Consultation split content is unavailable")
     topics = db.scalars(select(ConsultationSplitBatchTopic).where(ConsultationSplitBatchTopic.batch_id == batch.id)).all()
     outcomes = {row.batch_topic_id: row for row in db.scalars(select(ConsultationSplitTopicOutcome).where(
         ConsultationSplitTopicOutcome.batch_topic_id.in_([topic.id for topic in topics])
@@ -499,11 +533,11 @@ def read_workspace_split_batch(db: Session, actor: User, *, transcript_id: UUID)
     return ConsultationSplitBatchDetail(
         batch_id=batch.id, status=batch.status.value, failed_topic_count=len(failed),
         validated_topic_count=len(validated), primary_failed=any(topic.is_primary for topic in failed),
-        can_retry_missing=partial and bool(failed) and active is None,
-        can_keep_available=partial and bool(validated) and active is None,
+        can_retry_missing=not historical and partial and bool(failed) and active is None,
+        can_keep_available=not historical and partial and bool(validated) and active is None,
         active_execution_id=active.id if active else None,
         active_since=(active.started_at or active.created_at) if active else None,
-        submitted_tiles=[{"topic_uuid": topic.topic_uuid, "title": read_split_topic_title(db, actor, topic=topic),
+        submitted_tiles=[{"topic_uuid": topic.topic_uuid, "title": _historical_batch_topic_title(db, actor, transcript, batch, topic) if historical else read_split_topic_title(db, actor, topic=topic),
                           "order": topic.topic_order, "is_primary": topic.is_primary}
                          for topic in sorted(topics, key=lambda item: (item.topic_order, str(item.id)))
                          if topic.disposition is ConsultationSplitTopicDisposition.separate_note],

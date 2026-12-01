@@ -124,7 +124,7 @@ Use the dedicated `CIS2_OIDC_*` settings, not the custom `OIDC_*` provider worka
 | `CELERY_TASK_ALWAYS_EAGER` | `false` | Test-only synchronous execution switch. Compose forces `false`. |
 | `TASK_OUTBOX_MAX_ATTEMPTS` | `10` | Maximum broker-publication attempts before a durable task-dispatch row becomes failed. Retry delay starts at 10 seconds and is capped at one hour. |
 
-Celery Beat publishes pending task-dispatch outbox rows every second. Transcript-root retention, 24-hour failed-ingestion source expiry, Telehealth capture reconciliation, transcript-audio cleanup, six-month security-audit expiry, legal-document retention, provider-secret cleanup, and quota lifecycle processing run every 10 seconds. These schedules are code constants, not environment settings.
+Celery Beat publishes pending task-dispatch outbox rows every second and checks pending forced team transfers every five seconds. Transcript-root retention, 24-hour failed-ingestion source expiry, Telehealth capture reconciliation, transcript-audio cleanup, six-month security-audit expiry, legal-document retention, provider-secret cleanup, and quota lifecycle processing run every 10 seconds. These schedules are code constants, not environment settings.
 
 Maintained launchers validate the mode and all concurrency values before bootstrap. Workers use the prefork pool and prefetch multiplier 1; task acknowledgement and durable claim/idempotency behavior are unchanged. Each runtime starts one Beat. Size concurrency against measured memory, CPU, and provider capacity: setting generation concurrency to 10 is supported, but a 1 CPU / 2 GB host is too small to enable ten slots without capacity assessment. Changing these settings requires restarting the runtime.
 

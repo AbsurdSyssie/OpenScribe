@@ -1,0 +1,66 @@
+{% set member = team_transfer.target %}
+{% set back_url = '/admin?team_id=' ~ member.team_id ~ '&team_tab=members' %}
+<dialog class="modal-backdrop admin-native-dialog team-transfer-admin-dialog" open aria-labelledby="team-transfer-title" data-team-transfer-dialog>
+  <section class="modal">
+    <header>
+      <h2 id="team-transfer-title">Move to another team</h2>
+      <p>{{ member.full_name or member.email }} · {{ member.team.name }}</p>
+    </header>
+    {% if team_transfer.result %}
+      {% set result = team_transfer.result %}
+      <div class="modal-body">
+      {% if result.status == 'completed' %}
+        <p role="status">The clinician moved to {{ result.destination_team_name }}.</p>
+      {% elif result.status == 'waiting' %}
+        <p role="status">The move to {{ result.destination_team_name }} will finish automatically once work already in progress has safely stopped.</p>
+        <a class="btn" href="/admin/users/{{ member.id }}/move?transfer_id={{ result.transfer_id }}">Refresh status</a>
+      {% elif result.blocker_code in ['open_split_review', 'split_intent_pending'] %}
+        <p role="status">The move stopped because a consultation review needs the clinician’s attention. Ask them to finish the review before trying again.</p>
+      {% elif result.blocker_code == 'failed_capture_work' %}
+        <p role="status">The move stopped because a recording needs recovery. Ask the clinician to resolve the recording before trying again.</p>
+      {% else %}
+        <p role="status">The move did not complete. Check the clinician's current team and any unfinished work before trying again.</p>
+      {% endif %}
+      </div>
+      <div class="admin-create-team-actions"><a class="btn" href="{{ back_url }}" data-team-transfer-close>Back to members</a></div>
+    {% else %}
+      {% if team_transfer.error %}<p class="flash error" role="alert">{{ team_transfer.error }}</p>{% endif %}
+      <form method="post" action="/admin/users/{{ member.id }}/move">
+        <input type="hidden" name="_csrf_token" value="{{ request.state.csrf_token }}">
+        <input type="hidden" name="expected_source_team_id" value="{{ member.team_id }}">
+        <div class="modal-body form-grid">
+          <label class="field">Destination team
+            <select name="destination_team_id" required autofocus>
+              <option value="">Choose a team</option>
+              {% for team in teams if team.id != member.team_id and team.status.value == 'active' %}
+              <option value="{{ team.id }}"{% if team.id == team_transfer.destination_team_id %} selected{% endif %}>{{ team.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field">Role in the new team
+            <select name="destination_role" required>
+              <option value="">Choose a role</option>
+              <option value="user"{% if team_transfer.destination_role == 'user' %} selected{% endif %}>Regular member</option>
+              <option value="leader"{% if team_transfer.destination_role == 'leader' %} selected{% endif %}>Team leader</option>
+            </select>
+          </label>
+          {% if team_transfer.needs_approval %}
+          <p class="field-full">Existing consultations stay in the clinician's account. The destination team's configured services may process them. Confirm that you have data-controller permission for this move. Without permission, ask the clinician to delete their consultations before continuing.</p>
+          <label class="field field-full"><span><input type="checkbox" name="approved" value="true" required> I have data-controller permission for this move.</span></label>
+          <label class="field field-full">Describe the approval
+            <textarea name="approval_description" required maxlength="500" rows="3" aria-describedby="team-transfer-approval-help"></textarea>
+            <small id="team-transfer-approval-help">Include approval details only. Leave out patient and consultation information.</small>
+          </label>
+          {% endif %}
+          <p class="field-full">A force move cancels queued work and waits for submitted work to settle. Both actions are blocked during active audio capture.</p>
+        </div>
+        <div class="admin-create-team-actions">
+          <a class="btn" href="{{ back_url }}" data-team-transfer-close>Cancel</a>
+          <button class="btn primary" type="submit" name="force" value="false">Move clinician</button>
+          <button class="btn" type="submit" name="force" value="true">Force move</button>
+        </div>
+      </form>
+    {% endif %}
+  </section>
+</dialog>
+<script src="/static/js/team-transfer-dialog.js" defer></script>

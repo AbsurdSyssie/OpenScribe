@@ -1927,10 +1927,10 @@
       .modal-backdrop[hidden] {
         display: none;
       }
-      .scribe-terms-delete-dialog:not([open]) {
+      .admin-native-dialog:not([open]) {
         display: none;
       }
-      .scribe-terms-delete-dialog {
+      .admin-native-dialog {
         width: auto;
         height: auto;
         max-width: none;
@@ -1940,8 +1940,12 @@
         border: 0;
         color: inherit;
       }
-      .scribe-terms-delete-dialog::backdrop {
+      .admin-native-dialog::backdrop {
         background: transparent;
+      }
+      .team-transfer-admin-dialog > .modal {
+        max-height: calc(100dvh - 40px);
+        overflow-y: auto;
       }
       .modal {
         width: min(560px, 100%);
@@ -5134,6 +5138,7 @@
                       <div class="member-menu" id="member-menu-panel-{{ user.id }}" hidden>
                         <a class="btn small" href="/admin/usage?team_id={{ selected_team.id }}&amp;view=quotas&amp;member_id={{ user.id }}">Manage quotas</a>
                         {% if current_user.is_system_admin %}
+                        <a class="btn small" href="/admin/users/{{ user.id }}/move" aria-haspopup="dialog">Move to another team</a>
                         <details class="member-terms-history">
                           <summary>Terms acceptance history</summary>
                           {% set acceptances = scribe_terms_acceptances_by_user.get(user.id, []) %}
@@ -5475,8 +5480,9 @@
     </div>
 
     {% if quota_table_flow and selected_quota_member and quota_detail %}{% include "admin_quota_limits_modal.html" %}{% endif %}
+    {% if team_transfer %}{% include "_admin_team_transfer.html" %}{% endif %}
 
-    <dialog class="modal-backdrop scribe-terms-delete-dialog" id="scribe-terms-delete-modal" aria-labelledby="scribe-terms-delete-title" aria-describedby="scribe-terms-delete-copy">
+    <dialog class="modal-backdrop admin-native-dialog" id="scribe-terms-delete-modal" aria-labelledby="scribe-terms-delete-title" aria-describedby="scribe-terms-delete-copy">
       <section class="modal">
         <header><h2 id="scribe-terms-delete-title">Delete account</h2></header>
         <p id="scribe-terms-delete-copy">Delete <strong id="scribe-terms-delete-account"></strong> and all owned transcript-derived content and personal assets? This cannot be undone.</p>

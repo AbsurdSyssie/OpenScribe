@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from ..models import TeamRole, User
 from ..services.preferences import get_user_app_preferences
+from ..services.team_transfer import consume_team_transfer_notice
 from .transcribe_workspace import TRANSCRIPT_HISTORY_DEFAULT_LIMIT, list_transcript_history_page
 from .templates import templates
 
@@ -140,4 +141,6 @@ def render_workspace(
     context["workspace_content_template"] = WORKSPACE_SECTION_TEMPLATES.get(active_section)
     context["is_manager"] = context["is_workspace_manager"]
     context["workspace_page_title"] = active_section.replace("-", " ").title()
+    if request.method == "GET" and not context.get("scribe_terms_required") and not current_user.is_system_admin:
+        context["team_transfer_notice"] = consume_team_transfer_notice(db, owner_user_id=current_user.id)
     return templates.TemplateResponse(request, "workspace.html", context, status_code=status_code)

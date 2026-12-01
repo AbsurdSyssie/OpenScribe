@@ -576,6 +576,8 @@ def create_or_replay_consultation_split_intent(
     any durable split write.
     """
     _require_normal_owner(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
 
     existing = _existing_intent(
         db,
@@ -791,6 +793,8 @@ def continue_consultation_split_intent_as_one_note(
     publish attempt.
     """
     _require_normal_owner(actor)
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=actor.id)
     try:
         # Preserve content-owner semantics before acquiring the durable source
         # serialization chain.  Administrators and team members never reach
@@ -844,6 +848,7 @@ def continue_consultation_split_intent_as_one_note(
         if (
             intent.owner_user_id != actor.id
             or intent.team_id != actor.team_id
+            or (scope.transcript.last_team_transfer_at is not None and intent.created_at < scope.transcript.last_team_transfer_at)
             or intent.transcript_id != scope.transcript.id
             or intent.retention_expires_at != scope.transcript.retention_expires_at
         ):

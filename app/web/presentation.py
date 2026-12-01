@@ -1030,6 +1030,7 @@ def render_admin(
     usage_page_view: str = "team",
     admin_create_team_open: bool = False,
     admin_create_team_values: dict[str, object] | None = None,
+    team_transfer: dict[str, object] | None = None,
     legal_context: dict[str, object] | None = None,
 ):
     workspace_team_tabs = {"overview", "members", "quotas", "provider-policy", "stt", "llm", "deidentification", "security-data"}
@@ -1383,6 +1384,7 @@ def render_admin(
         "users": users,
         "selected_team": selected_team,
         "selected_team_users": selected_team_users,
+        "team_transfer": team_transfer,
         "scribe_terms_acceptances_by_user": scribe_terms_acceptances_by_user,
         "selected_quota_member": selected_quota_member,
         "eligible_quota_users": eligible_quota_users,

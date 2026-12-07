@@ -244,21 +244,37 @@ def test_workspace_does_not_expose_foreign_consultation(
     assert "Foreign confidential consultation" not in response.text
 
 
-def test_new_consultation_post_redirects_to_canonical_workspace(
+def test_new_consultation_from_settings_keeps_workspace_sidebar(
     client, make_team, make_user
 ):
     team = make_team(name="Workspace Create")
     user = make_user(email="workspace-create@example.com", password="Password123", team=team)
     _login(client, user)
 
+    settings = client.get("/workspace/preferences")
+    assert settings.status_code == 200
+    assert 'form="new-session-form"' in settings.text
+    assert '<form id="new-session-form" method="post" action="/workspace"' in settings.text
+
     response = client.post(
-        "/transcribe/sessions",
+        "/workspace",
         data={"ingestion_mode": "whole_file"},
         follow_redirects=False,
     )
 
     assert response.status_code == 303
     assert response.headers["location"].startswith("/workspace?transcript_id=")
+    scribe = client.get(response.headers["location"])
+    assert scribe.status_code == 200
+    assert 'id="workspace-sidebar"' in scribe.text
+    assert '<form id="new-session-form" method="post" action="/workspace"' in scribe.text
+
+    blocked = client.post("/workspace", data={"ingestion_mode": "whole_file"})
+    assert blocked.status_code == 409
+    assert blocked.url.path == "/workspace"
+    assert 'id="workspace-sidebar"' in blocked.text
+    assert "Finish or delete the current empty session before creating a new one" in blocked.text
+    assert client.post("/transcribe/sessions").status_code == 404
 
 
 def test_transcribe_compatibility_redirect_preserves_only_transcript_id(raw_client):

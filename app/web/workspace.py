@@ -86,7 +86,6 @@ def build_workspace_shell_context(
         # overwrite browser memory of an older, deliberately selected session.
         "active_transcript_id": None,
         "back_to_scribe_url": "/workspace?open_recent=1",
-        "new_consultation_action": "/transcribe/sessions",
         "is_workspace_manager": (
             not current_user.is_system_admin
             and current_user.team_id is not None

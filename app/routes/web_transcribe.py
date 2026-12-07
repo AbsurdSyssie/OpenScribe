@@ -134,7 +134,7 @@ def workspace_scribe_page(
             },
         )
     safe_message_kind = message_kind if message_kind in {"success", "error"} else "success"
-    legacy_response = _render_transcribe_page(
+    return _render_scribe_workspace(
         request,
         db,
         current_user=context.user,
@@ -144,6 +144,10 @@ def workspace_scribe_page(
         message=message,
         message_kind=safe_message_kind,
     )
+
+
+def _render_scribe_workspace(request: Request, db: Session, *, current_user: User, **kwargs):
+    legacy_response = _render_transcribe_page(request, db, current_user=current_user, **kwargs)
     section_context = dict(legacy_response.context)
     section_context["transcribe_route_base"] = "/workspace"
     active_transcript = section_context.get("active_transcript")
@@ -151,9 +155,10 @@ def workspace_scribe_page(
     return render_workspace(
         request,
         db,
-        current_user=context.user,
+        current_user=current_user,
         active_section=WORKSPACE_SCRIBE,
         section_context=section_context,
+        status_code=legacy_response.status_code,
     )
 
 
@@ -561,8 +566,8 @@ def transcribe_run_quick_action(
     )
 
 
-@app.post("/transcribe/sessions", response_class=HTMLResponse)
-def transcribe_create_session(
+@app.post("/workspace", response_class=HTMLResponse)
+def workspace_create_consultation(
     request: Request,
     title: str = Form(""),
     ingestion_mode: TranscriptIngestionMode = Form(default=TranscriptIngestionMode.whole_file),
@@ -572,6 +577,8 @@ def transcribe_create_session(
     context, response = _scribe_page_context_or_redirect(request, db)
     if response is not None:
         return response
+    if context.user.is_system_admin:
+        return RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
     try:
         transcript = start_transcript_service(
             db,
@@ -582,7 +589,7 @@ def transcribe_create_session(
             ),
         )
     except AppError as exc:
-        return _render_transcribe_page(
+        return _render_scribe_workspace(
             request,
             db,
             current_user=context.user,

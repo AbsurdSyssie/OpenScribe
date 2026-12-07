@@ -244,7 +244,7 @@ def test_login_page_exposes_bootstrap_when_database_is_empty(client, monkeypatch
     assert page.status_code == 200
     assert 'action="/bootstrap/system-admin"' in page.text
     assert 'name="bootstrap_token"' in page.text
-    assert 'action="/transcribe/sessions"' not in page.text
+    assert 'action="/workspace"' not in page.text
     assert 'action="/transcribe/sessions/start"' not in page.text
     assert "Create the first system admin" in page.text
 
@@ -1600,7 +1600,7 @@ def test_workspace_settings_new_consultation_uses_preferred_recording_mode(
 
         assert page.status_code == 200
         assert (
-            '<form id="new-session-form" method="post" action="/transcribe/sessions" hidden>'
+            '<form id="new-session-form" method="post" action="/workspace" hidden>'
             '<input type="hidden" name="ingestion_mode" value="live_chunked">'
             "</form>"
         ) in page.text
@@ -4776,7 +4776,7 @@ def test_user_home_can_queue_file_transcription_and_see_recent_transcript(client
 
     client.post("/login", data={"email": "member@example.com", "password": "password-3"}, follow_redirects=False)
     created = client.post(
-        "/transcribe/sessions",
+        "/workspace",
         data={"title": "Visit recording", "ingestion_mode": "whole_file"},
         follow_redirects=False,
     )
@@ -6124,7 +6124,7 @@ def test_user_transcribe_page_can_create_and_rename_session(client, db_session, 
 
     client.post("/login", data={"email": "member@example.com", "password": "password-3"}, follow_redirects=False)
     created = client.post(
-        "/transcribe/sessions",
+        "/workspace",
         data={"ingestion_mode": "whole_file"},
         follow_redirects=False,
     )
@@ -6152,7 +6152,7 @@ def test_user_transcribe_page_can_create_live_chunked_session(client, db_session
 
     client.post("/login", data={"email": "member@example.com", "password": "password-3"}, follow_redirects=False)
     created = client.post(
-        "/transcribe/sessions",
+        "/workspace",
         data={"ingestion_mode": "live_chunked"},
         follow_redirects=False,
     )
@@ -6586,7 +6586,7 @@ def test_user_transcribe_page_blocks_new_blank_session_when_latest_is_still_empt
 
     client.post("/login", data={"email": "member@example.com", "password": "password-3"}, follow_redirects=False)
     created = client.post(
-        "/transcribe/sessions",
+        "/workspace",
         data={"ingestion_mode": "whole_file"},
         follow_redirects=False,
     )
@@ -6600,7 +6600,7 @@ def test_user_transcribe_page_blocks_new_blank_session_when_latest_is_still_empt
     assert "data-new-session-block-message" not in page.text
 
     blocked = client.post(
-        "/transcribe/sessions",
+        "/workspace",
         data={"ingestion_mode": "whole_file"},
         follow_redirects=True,
     )
@@ -6769,7 +6769,7 @@ def test_user_transcribe_upload_targets_active_session_when_selected(client, db_
 
     client.post("/login", data={"email": "member@example.com", "password": "password-3"}, follow_redirects=False)
     created = client.post(
-        "/transcribe/sessions",
+        "/workspace",
         data={"title": "Existing session", "ingestion_mode": "whole_file"},
         follow_redirects=False,
     )

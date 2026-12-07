@@ -910,3 +910,12 @@ Reconciled on 19 October 2026 against `97da191926db1da74fdf741e01f4f8490d60f6c8`
 - Scope: Clinical NLP refresh behavior is outside the Follow Ups change.
 - Follow-up: verify that stale workspace payloads cannot replace the current transcript's Clinical NLP status, then update the assertion to cover that behavior.
 - Resolution: the assertion now requires the workspace to clear Clinical NLP status when the response does not match the current source.
+
+### REDACTION-OVERLAP-PARTIAL-POSTCODE — 2026-12-01
+
+- Discovery commit: `ff4683d`.
+- Location: `app/services/redaction.py::_resolve_overlaps`.
+- Observed problem: on the synthetic input `Postcode SW1A 1AA.`, the native detector finds `Postcode SW1A` as `PERSON` and `SW1A 1AA` as `UK_POSTCODE`. The overlap resolver keeps only the earlier span, leaving ` 1AA` outside the redacted span.
+- Impact: overlapping findings can leave part of a detected identifier visible in the redacted text.
+- Scope: detector tuning investigation. The resolver is shared with the REST adapter and needs separate regression coverage.
+- Follow-up: test that crossing overlaps protect the full detected range and preserve reidentification behavior in both adapters.

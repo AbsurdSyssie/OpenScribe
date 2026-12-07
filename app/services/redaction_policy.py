@@ -69,6 +69,34 @@ ADDRESS_LEADING_STOPWORDS = {
 }
 
 FIELD_LABEL_PATTERN = re.compile(r"^[A-Z][A-Za-z]+(?:\s+[A-Za-z][A-Za-z]+){0,7}$")
+# Native Presidio's spaCy recognizer can label ordinary treatment and
+# family-reference words as identifiers. Exempt only complete literal spans;
+# larger spans such as "Grandad John Smith" must remain redacted.
+NATIVE_NON_PHI_TERMS = frozenset(
+    {
+        "ibuprofen", "paracetamol", "oxygen",
+        "mum", "mom", "mummy", "mommy", "mother", "dad", "daddy", "father",
+        "sister", "brother", "sibling", "parent", "parents", "grandmother", "grandma", "granny", "nan", "nanna", "nana",
+        "grandfather", "grandpa", "grandad", "granddad", "granda", "grandparent", "grandparents",
+        "aunt", "aunty", "auntie", "uncle", "wife", "husband", "partner", "son", "daughter",
+        "child", "children", "cousin", "niece", "nephew", "stepmother", "stepfather", "stepmum",
+        "stepmom", "stepdad", "stepsister", "stepbrother", "mother-in-law", "father-in-law",
+        "sister-in-law", "brother-in-law", "son-in-law", "daughter-in-law",
+    }
+)
+
+
+def is_native_non_phi_term(text: str, start: int, end: int) -> bool:
+    value = text[start:end]
+    if value.casefold() not in NATIVE_NON_PHI_TERMS:
+        return False
+    # Do not exempt a detector's partial-word span (e.g. "mum" in "mummyish").
+    return not (
+        (start > 0 and (text[start - 1].isalnum() or text[start - 1] == "_"))
+        or (end < len(text) and (text[end].isalnum() or text[end] == "_"))
+    )
+
+
 LABELLED_ACKNOWLEDGEMENT_PREFIX_PATTERN = re.compile(
     r"(?:^|[.!?]\s+|\n+)"
     r"(?:(?:the\s+)?(?:patient|pt\.?|doctor|clinician)\s*:\s*|"

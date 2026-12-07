@@ -1,7 +1,45 @@
 from types import SimpleNamespace
 
+import pytest
+
 from app.services.redaction import Span, _detect_with_presidio, _filter_provider_spans, _filter_results, _redaction_runtime
 from app.services.redaction_primitives import ManualPiiProtection, apply_manual_pii_redaction
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Ibuprofen 200 mg as needed. Jane Smith agreed.", ["Jane Smith"]),
+        ("Oxygen was given at 2 L/min. Jane Smith agreed.", ["Jane Smith"]),
+        ("Grandad reported a cough.", []),
+        ("Grandad said he feels better.", []),
+        ("Grandad John Smith reported a cough.", ["Grandad John Smith"]),
+    ],
+)
+def test_native_presidio_ignores_standalone_clinical_and_family_terms(text, expected):
+    result = _detect_with_presidio(text, language="en", score_threshold=0.35, entities=None)
+    assert [text[span.start:span.end] for span in result.spans] == expected
+
+
+@pytest.mark.parametrize("value", ["PARACETAMOL", "ibuprofen", "oxygen", "grandad", "Mum", "sister"])
+def test_native_term_exclusion_is_case_insensitive_and_leaves_manual_and_rest_detection_available(value):
+    span = Span(start=0, end=len(value), entity_type="PERSON", score=0.85)
+    assert _filter_results(value, [span]) == []
+    assert _filter_provider_spans(value, [span], score_threshold=0.35, entities=None) == [span]
+
+    redacted, _, mappings = apply_manual_pii_redaction(
+        transcript_text=value,
+        dictation_text="",
+        start_index=1,
+        protections=[ManualPiiProtection("PERSON", value)],
+    )
+    assert redacted == "[PHI-1]"
+    assert mappings[0]["value"] == value
+
+
+def test_native_term_exclusion_keeps_partial_word_detections():
+    span = Span(start=0, end=3, entity_type="PERSON", score=0.85)
+    assert _filter_results("Mumford", [span]) == [span]
 
 
 def test_native_presidio_filters_configured_labelled_acknowledgement_false_positive_corpus():

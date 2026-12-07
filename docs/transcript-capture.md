@@ -249,6 +249,8 @@ At 1,200 transcript characters, an owner who has not explicitly disabled templat
 
 A transcript version can have a redaction run containing encrypted redacted text and encrypted detected values. The owner workspace exposes a minimized PII table. Original values require a separate owner-only POST+CSRF reveal path and sensitive responses are `no-store`.
 
+When the built-in detector scans text, it ignores standalone detections of ibuprofen, paracetamol, oxygen, and common family relationship terms such as grandad, mum, and sister, regardless of case. Longer detections such as “Grandad John Smith” remain eligible for redaction. Manual PII protections still apply, and external redaction providers use their own detections. Existing successful runs are reused for the same saved transcript version.
+
 Owners can add/delete manual PII values. Values are encrypted and duplicate detection uses an owner-scoped keyed digest rather than a plain hash. Manual values participate in pre-LLM redaction and post-generation reidentification.
 
 An owner can dismiss a detected PII occurrence as a false positive. A dismissal is an encrypted, reversible owner decision; it never changes the source RedactionRun or RedactionEntity. It applies only when the current redaction can prove the same transcript version, source span, and source text. A changed transcript version never inherits it, and an uncertain rerun remains redacted pending review. Manual PII protections are applied after dismissals and always remain redacted.

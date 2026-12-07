@@ -1,6 +1,7 @@
 import pytest
+from sqlalchemy import select
 
-from app.models import TeamRole
+from app.models import TeamRole, Transcript, TranscriptIngestionMode, utcnow
 from app.schemas import TranscriptStart
 from app.services.transcripts import start_transcript
 from app.web.workspace import (
@@ -275,6 +276,43 @@ def test_new_consultation_from_settings_keeps_workspace_sidebar(
     assert 'id="workspace-sidebar"' in blocked.text
     assert "Finish or delete the current empty session before creating a new one" in blocked.text
     assert client.post("/transcribe/sessions").status_code == 404
+
+
+def test_scribe_opens_first_blank_consultation_through_empty_only_post(
+    client, db_session, make_team, make_user, make_user_app_preference
+):
+    team = make_team(name="Empty Scribe")
+    user = make_user(email="empty-scribe@example.com", password="Password123", team=team)
+    make_user_app_preference(user=user, preferences_json={"preferred_recording_mode": "live_chunked"})
+    expired = start_transcript(db_session, user, TranscriptStart(title="Expired consultation"))
+    expired.retention_expires_at = utcnow()
+    db_session.commit()
+    _login(client, user)
+
+    settings = client.get("/workspace/preferences")
+    assert 'name="start_if_empty"' not in settings.text
+    scribe = client.get(f"/workspace?transcript_id={expired.id}&open_recent=1")
+    assert 'name="start_if_empty"' in scribe.text
+    assert 'name="ingestion_mode" value="live_chunked"' in scribe.text
+    assert db_session.scalars(select(Transcript).where(Transcript.owner_user_id == user.id)).all() == [expired]
+
+    def open_empty_workspace():
+        return client.post(
+            "/workspace?open_recent=1",
+            data={"start_if_empty": "true", "ingestion_mode": "live_chunked"},
+            follow_redirects=False,
+        )
+
+    opened = open_empty_workspace()
+    assert opened.status_code == 303
+    active = client.get(opened.headers["location"])
+    transcript_id = active.context["active_transcript_id"]
+    assert transcript_id and transcript_id != str(expired.id)
+    assert opened.headers["location"] == f"/workspace?transcript_id={transcript_id}&open_recent=1"
+    assert active.context["active_transcript"].ingestion_mode == TranscriptIngestionMode.live_chunked
+    assert 'name="start_if_empty"' not in active.text
+    assert open_empty_workspace().headers["location"] == opened.headers["location"]
+    assert len(db_session.scalars(select(Transcript).where(Transcript.owner_user_id == user.id)).all()) == 2
 
 
 def test_transcribe_compatibility_redirect_preserves_only_transcript_id(raw_client):

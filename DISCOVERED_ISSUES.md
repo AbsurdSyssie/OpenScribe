@@ -910,3 +910,19 @@ Reconciled on 19 October 2026 against `97da191926db1da74fdf741e01f4f8490d60f6c8`
 - Scope: Clinical NLP refresh behavior is outside the Follow Ups change.
 - Follow-up: verify that stale workspace payloads cannot replace the current transcript's Clinical NLP status, then update the assertion to cover that behavior.
 - Resolution: the assertion now requires the workspace to clear Clinical NLP status when the response does not match the current source.
+
+### DOCUMENT-SELECTION-ASYNC-ASSERTION-DRIFT — 2026-12-07
+
+- Discovery commit: `9642bea`.
+- Location: `tests/test_admin_ui.py::test_transcribe_frontend_uses_global_template_selector_for_generation_controls` and `app/static/js/transcribe/documents.js::selectDocumentFromUi`.
+- Observed problem: the static test expects `const selectDocumentFromUi = async (kind, documentId) => {`. The baseline implementation uses a synchronous wrapper that returns and reuses the promise from `selectDocumentWithIntent`.
+- Impact: the assertion fails before the test reaches later generation-control checks.
+- Scope: document selection is outside the empty-workspace startup change.
+- Follow-up: check that duplicate selections reuse the pending promise and that a newer selection takes precedence, then align the assertion with that behavior.
+
+### SCRIBE-SIDEBAR-FIRST-SAVE-ORDER — 2026-12-07
+
+- Discovery commit: `9642bea`.
+- Location: `tests/test_csrf_browser.py::test_first_save_moves_open_consultation_in_sidebar` and the Scribe consultation rail in `app/static/js/transcribe/app.js`.
+- Observed problem: after the synthetic first Working note save returns HTTP 200, the open Recent consultations rail keeps `Already saved` above `First save pending`. The test expects the newly saved consultation to move to the top. The same failure reproduced in a clean archive of the committed branch.
+- Resolution: the timestamp is persisted before the save returns, and the open rail reorders on the next workspace refresh. The direct API save bypasses the editor's immediate refresh. The test's default five-second assertion could expire before the idle stream's five-second refresh completed. The test now checks the saved timestamp and allows time for the refresh, then verifies the order and selection.

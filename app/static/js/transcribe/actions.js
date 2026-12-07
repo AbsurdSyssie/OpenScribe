@@ -887,6 +887,7 @@ export function attachTranscribeActions({
 
   if (dom.newSessionForm) {
     dom.newSessionForm.addEventListener('submit', async (event) => {
+      if (event.submitter?.name === 'start_if_empty') return;
       event.preventDefault();
       if (getIsRecordingSwitchBlocked?.()) {
         showFlash('Stop recording before creating a new consultation.', 'warning');

@@ -75,15 +75,18 @@ def live_server(db_session):
         app.dependency_overrides.clear()
 
 
-def test_browser_transcribe_start_sends_csrf_header(live_server, make_team, make_user):
+def test_browser_transcribe_start_sends_csrf_header(live_server, db_session, make_team, make_user):
     team = make_team(name="Browser CSRF Clinic")
-    make_user(
+    user = make_user(
         email="browser-csrf@example.com",
         password="password-1",
         team=team,
         team_role=TeamRole.user,
         mfa_required=False,
         mfa_enabled=False,
+    )
+    start_transcript(
+        db_session, user, TranscriptStart(title="Saved consultation", current_draft_text_encrypted="Synthetic text")
     )
 
     try:
@@ -128,6 +131,37 @@ def test_browser_transcribe_start_sends_csrf_header(live_server, make_team, make
         playwright.stop()
 
 
+def test_browser_opens_blank_consultation_on_entering_empty_scribe(live_server, make_user):
+    user = make_user(email="browser-empty-scribe@example.com", mfa_required=False, mfa_enabled=False)
+
+    with playwright_sync.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except playwright_sync.Error as exc:
+            pytest.skip(f"Playwright browser unavailable: {exc}")
+
+        try:
+            page = browser.new_page(base_url=live_server)
+            page.goto("/login")
+            page.locator('form[action="/login"] input[name="email"]').fill(user.email)
+            page.locator('form[action="/login"] input[name="password"]').fill("password-1")
+            with page.expect_response(
+                lambda response: response.request.method == "POST" and response.url.endswith("/workspace")
+            ) as startup:
+                page.get_by_role("button", name="Sign in").click()
+            assert startup.value.status == 303
+            page.wait_for_url("**/workspace?transcript_id=*")
+            expect(page.locator("[data-transcript-title-input]")).to_have_value("Untitled session")
+            active_transcript_id = page.locator("body").get_attribute("data-active-transcript-id")
+
+            page.goto("/workspace/preferences")
+            page.goto("/workspace")
+            expect(page.locator("body")).to_have_attribute("data-active-transcript-id", active_transcript_id)
+            expect(page.locator('[name="start_if_empty"]')).to_have_count(0)
+        finally:
+            browser.close()
+
+
 @pytest.mark.parametrize("trigger", ["tab_focus", "workspace_action"])
 def test_browser_returns_to_login_after_session_expires(live_server, db_session, make_user, trigger):
     user = make_user(
@@ -149,7 +183,7 @@ def test_browser_returns_to_login_after_session_expires(live_server, db_session,
             page.locator('form[action="/login"] input[name="email"]').fill(user.email)
             page.locator('form[action="/login"] input[name="password"]').fill("password-1")
             page.get_by_role("button", name="Sign in").click()
-            page.wait_for_url("**/workspace")
+            page.wait_for_url("**/workspace?transcript_id=*")
             workspace_url = page.url
 
             if trigger == "tab_focus":
@@ -240,10 +274,14 @@ def test_first_save_moves_open_consultation_in_sidebar(live_server, db_session, 
                 str(selected.id),
             )
             assert saved_status == 200
-            expect(rows.locator(".session-title")).to_have_text(["First save pending", "Already saved"])
+            db_session.refresh(selected)
+            assert selected.first_content_at is not None
+            # A direct API save reaches this idle tab through the five-second stream refresh.
+            expect(rows.locator(".session-title")).to_have_text(
+                ["First save pending", "Already saved"], timeout=12_000
+            )
             expect(active.locator(".session-title")).to_have_text("First save pending")
             expect(panel.locator("[data-session-select]:checked")).to_have_count(2)
-            db_session.refresh(selected)
             expect(active.locator("[data-session-created-at]")).to_have_text(selected.first_content_at.strftime("%H:%M"))
             expect(panel.locator(".session-date-divider").first).to_have_text(selected.first_content_at.strftime("%d/%m/%Y"))
             assert page.url == workspace_url
@@ -284,7 +322,7 @@ def test_first_scribe_visit_opens_editable_fictional_example(live_server, db_ses
                 return
             if request.url.endswith("/api/v1/transcribe/example-consultation"):
                 example_requests.append(request)
-            elif request.url.endswith("/api/v1/transcripts/start"):
+            elif request.url.endswith(("/api/v1/transcripts/start", "/workspace")):
                 session_start_requests.append(request)
 
         page.on("request", track_request)
@@ -656,7 +694,7 @@ def test_workspace_styles_apply_under_strict_style_attribute_csp(live_server, ma
         page.locator('form[action="/login"] input[name="email"]').fill("browser-csp@example.com")
         page.locator('form[action="/login"] input[name="password"]').fill("password-1")
         page.get_by_role("button", name="Sign in").click()
-        page.wait_for_url("**/workspace")
+        page.wait_for_url("**/workspace?transcript_id=*")
 
         response = page.goto("/workspace")
         assert response is not None
@@ -709,7 +747,7 @@ def test_dynamic_cssom_mutations_work_under_strict_style_attribute_csp(live_serv
         page.locator('form[action="/login"] input[name="email"]').fill("browser-dynamic-csp@example.com")
         page.locator('form[action="/login"] input[name="password"]').fill("password-1")
         page.get_by_role("button", name="Sign in").click()
-        page.wait_for_url("**/workspace")
+        page.wait_for_url("**/workspace?transcript_id=*")
         transcribe_response = page.goto("/transcribe")
 
         assert transcribe_response is not None
@@ -836,10 +874,22 @@ def test_browser_pastes_first_transcript_and_saves_edits_on_blur(
                 base_url=live_server, permissions=["clipboard-read", "clipboard-write"]
             )
             page = context.new_page()
+
+            # Exercise first-input recovery when automatic startup has not opened a consultation.
+            def leave_workspace_empty(route):
+                if route.request.method == "POST":
+                    route.fulfill(status=204)
+                else:
+                    route.continue_()
+
+            page.route("**/workspace", leave_workspace_empty)
             page.goto("/login")
             page.locator('form[action="/login"] input[name="email"]').fill("typed-transcript@example.com")
             page.locator('form[action="/login"] input[name="password"]').fill("password-1")
-            page.get_by_role("button", name="Sign in").click()
+            with page.expect_response(
+                lambda response: response.request.method == "POST" and response.url.endswith("/workspace")
+            ):
+                page.get_by_role("button", name="Sign in").click()
             page.wait_for_url("**/workspace")
             transcript_tab = page.get_by_role("tab", name="Transcript")
             transcript_tab.click()

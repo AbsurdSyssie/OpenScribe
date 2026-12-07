@@ -863,7 +863,7 @@ def test_note_regeneration_controls_and_scroll_rail_contract():
 
     app = (root / "app/static/js/transcribe/app.js").read_text(encoding="utf-8")
     shell = (root / "app/templates/transcribe/_shell_extras.html").read_text(encoding="utf-8")
-    assert "actions.js?v=20261201-production-reconcile" in app
+    assert "actions.js?v=20261207-empty-workspace" in app
     assert "documents.js?v=20261201-production-reconcile" in app
     assert "structured.js?v=20261129-freeform-editor-surface" in app
     assert re.search(r"app\.js\?v=[^\"\s]+", shell)

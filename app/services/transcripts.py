@@ -694,6 +694,28 @@ def _create_transcript_row(
     return transcript
 
 
+def open_empty_workspace_consultation(
+    db: Session, owner: User, *, ingestion_mode: TranscriptIngestionMode
+) -> Transcript | None:
+    """Open the owner's first available consultation, serializing concurrent startup requests."""
+    owner = db.scalar(
+        select(User).where(User.id == owner.id).with_for_update().execution_options(populate_existing=True)
+    )
+    if owner is None or owner.is_system_admin or owner.team_id is None:
+        raise AppError(403, "forbidden", "A user team is required to create a consultation")
+    existing = _latest_owner_transcript(db, owner)
+    if existing is not None or owner.example_consultation_pending:
+        return existing
+    return _create_transcript_row(
+        db,
+        owner=owner,
+        title="Untitled session",
+        current_draft_text_encrypted=None,
+        structured_context_json=None,
+        ingestion_mode=ingestion_mode,
+    )
+
+
 def start_transcript(
     db: Session,
     owner: User,
@@ -1595,9 +1617,13 @@ def _transcript_has_meaningful_content(db: Session, transcript: Transcript) -> b
 def can_create_new_session(db: Session, owner: User) -> tuple[bool, str | None]:
     latest = _latest_owner_transcript(db, owner)
     if latest is None:
-        return True, None
-    latest = reconcile_transcript_status(db, transcript=latest)
-    if _transcript_has_meaningful_content(db, latest):
+        # Serialize starts from an empty workspace with its automatic startup.
+        # Reconciliation can commit, so inspect any newly visible root directly.
+        db.scalar(select(User.id).where(User.id == owner.id).with_for_update())
+        latest = _latest_owner_transcript(db, owner)
+    else:
+        latest = reconcile_transcript_status(db, transcript=latest)
+    if latest is None or _transcript_has_meaningful_content(db, latest):
         return True, None
     return False, "Finish or delete the current empty session before creating a new one"
 

@@ -41,7 +41,9 @@ For consultations created after the first-save timestamp migration, **Recent con
 
 **Create new consultation** submits to `/workspace` from every workspace section. Scribe keeps the sidebar visible when creation is blocked and shows the reason. The controls use the signed-in user's normalized preferred recording mode. They fall back to whole-file upload only when no supported preference is set.
 
-On the first fully authenticated Scribe visit, new accounts and existing accounts with no sign-in, consultation-root, or recorded root-deletion history receive one fictional **Example consultation**. It includes a sample transcript, structured Working note, saved dictation, editable consultation-note draft, and editable follow-up draft. The example is clearly labelled and follows the owner's normal team retention period. Recording or uploading while the example is open starts a fresh consultation so real content is not added to the example. The example is seeded once; deleting or allowing it to expire does not recreate it. Existing accounts whose history cannot establish first use are left unchanged.
+On the first fully authenticated Scribe visit, new accounts and existing accounts with no sign-in, consultation-root, or recorded root-deletion history receive one fictional **Example consultation**. It includes a sample transcript, structured Working note, saved dictation, editable consultation-note draft, and editable follow-up draft. The example is clearly labelled and follows the owner's normal team retention period. Recording or uploading while the example is open starts a fresh consultation so real content is not added to the example. The example is seeded once; deleting or allowing it to expire does not recreate it.
+
+When an eligible user opens Scribe with no available consultations and no example pending, the workspace starts and opens a blank consultation using their preferred recording mode. This also applies when all previous consultations have been deleted or expired. Automatic startup requests reuse an available consultation if one already exists by the time the protected form submits.
 
 ## Recording navigation lock
 

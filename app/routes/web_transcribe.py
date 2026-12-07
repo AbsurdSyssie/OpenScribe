@@ -44,6 +44,7 @@ from ..services.templates import (
 from ..services.transcripts import (
     clear_ingestion_retry_source,
     delete_transcripts as delete_transcripts_service,
+    open_empty_workspace_consultation,
     queue_audio_file_ingestion,
     retry_audio_file_ingestion,
     start_transcript as start_transcript_service,
@@ -138,6 +139,7 @@ def workspace_scribe_page(
         request,
         db,
         current_user=context.user,
+        auto_start_if_empty=message is None,
         transcript_id=transcript_id,
         queued_transcript_id=queued_transcript_id,
         active_tab=tab,
@@ -146,12 +148,20 @@ def workspace_scribe_page(
     )
 
 
-def _render_scribe_workspace(request: Request, db: Session, *, current_user: User, **kwargs):
+def _render_scribe_workspace(
+    request: Request, db: Session, *, current_user: User, auto_start_if_empty: bool = False, **kwargs
+):
     legacy_response = _render_transcribe_page(request, db, current_user=current_user, **kwargs)
     section_context = dict(legacy_response.context)
     section_context["transcribe_route_base"] = "/workspace"
     active_transcript = section_context.get("active_transcript")
     section_context["active_transcript_id"] = str(active_transcript.id) if active_transcript else None
+    section_context["start_empty_consultation"] = (
+        auto_start_if_empty
+        and active_transcript is None
+        and current_user.team_id is not None
+        and not section_context["example_consultation_pending"]
+    )
     return render_workspace(
         request,
         db,
@@ -571,6 +581,8 @@ def workspace_create_consultation(
     request: Request,
     title: str = Form(""),
     ingestion_mode: TranscriptIngestionMode = Form(default=TranscriptIngestionMode.whole_file),
+    start_if_empty: bool = Form(False),
+    open_recent: str | None = None,
     csrf_protected: BrowserCsrf = None,
     db: Session = Depends(get_db),
 ):
@@ -580,15 +592,17 @@ def workspace_create_consultation(
     if context.user.is_system_admin:
         return RedirectResponse(url="/admin", status_code=status.HTTP_303_SEE_OTHER)
     try:
-        transcript = start_transcript_service(
-            db,
-            context.user,
-            TranscriptStart(
-                title=title or "Untitled session",
-                ingestion_mode=ingestion_mode,
-            ),
-        )
+        if start_if_empty:
+            transcript = open_empty_workspace_consultation(db, context.user, ingestion_mode=ingestion_mode)
+        else:
+            transcript = start_transcript_service(
+                db,
+                context.user,
+                TranscriptStart(title=title or "Untitled session", ingestion_mode=ingestion_mode),
+            )
     except AppError as exc:
+        if start_if_empty:
+            db.rollback()
         return _render_scribe_workspace(
             request,
             db,
@@ -597,7 +611,11 @@ def workspace_create_consultation(
             message_kind="error",
             status_code=exc.status_code,
         )
-    return RedirectResponse(url=f"/workspace?transcript_id={transcript.id}", status_code=status.HTTP_303_SEE_OTHER)
+    params = {"transcript_id": str(transcript.id)} if transcript is not None else {}
+    if open_recent == "1":
+        params["open_recent"] = "1"
+    destination = f"/workspace?{urlencode(params)}" if params else "/workspace"
+    return RedirectResponse(url=destination, status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post("/transcribe/sessions/delete", response_class=HTMLResponse)

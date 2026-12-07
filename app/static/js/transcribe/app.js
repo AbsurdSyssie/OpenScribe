@@ -1,4 +1,4 @@
-import { attachTranscribeActions } from './actions.js?v=20261201-production-reconcile';
+import { attachTranscribeActions } from './actions.js?v=20261207-empty-workspace';
 import { readTranscribeBootstrap } from './bootstrap.js?v=20261005-multiple-problems';
 import { clearDelayedGenerationStatus, createDocumentNavigator, createInitialNoteRenderPreserver, formatWorkspaceCreatedAt, generationFailureDetailsHtml, generationFailureMessage, generationLoadingHtml, scheduleDelayedGenerationStatus } from './documents.js?v=20261201-production-reconcile';
 import { createTranscribeLayout } from './layout.js?v=20260810-followups-accessibility';
@@ -6798,6 +6798,12 @@ let statusDetailsHideTimer = null;
         if (exampleConsultationPending && !transcriptId && !exampleInitializationStarted) {
           exampleInitializationStarted = true;
           void initializeExampleConsultation();
+          return;
+        }
+        const emptyConsultationSubmitter = newSessionForm?.querySelector('[name="start_if_empty"]');
+        if (emptyConsultationSubmitter && !transcriptId && !transcriptDraftEditor.dirty
+          && transcriptSelectionGeneration === initialTranscriptSelectionGeneration) {
+          newSessionForm.requestSubmit(emptyConsultationSubmitter);
         } else if (!hasAppliedInitialWorkspacePayload) {
           void fetchWorkspace();
         }

@@ -102,7 +102,7 @@ Third-party browser asset provenance, checksums, and licence locations are recor
 - Operator legal-content admin: `http://127.0.0.1:8080/admin?tab=legal`
 - Published operator privacy/cookie/terms/accessibility routes: `/privacy`, `/cookies`, `/terms`, `/accessibility`
 
-Successful normal-user and team-leader login lands directly on `/workspace`. Legacy `GET /home`, `/transcribe`, and `/settings` links redirect into canonical `/workspace` routes; `/home` is no longer a separately rendered landing page. The former `/transcribe-claude`, `/transcribe-glm-2`, and `/transcriber_col_changes` prototype routes have been removed. `/workspace` is the only Scribe product surface and handles **Create new consultation** from every workspace section.
+Successful normal-user and team-leader login lands directly on `/workspace`. Legacy `GET /home`, `/transcribe`, and `/settings` links redirect into canonical `/workspace` routes; `/home` is no longer a separately rendered landing page. The former `/transcribe-claude`, `/transcribe-glm-2`, and `/transcriber_col_changes` prototype routes have been removed. `/workspace` is the only Scribe product surface. **Create new consultation** opens Scribe from each workspace section.
 
 Once a consultation has enough transcript text, the Scribe can suggest one accessible note template. The suggestion is advisory: accepting it uses the ordinary template picker and does not generate a note. Classification runs through the encrypted, redacted, quota-backed provider workflow described in [docs/transcript-capture.md](docs/transcript-capture.md).
 

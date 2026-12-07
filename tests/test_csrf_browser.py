@@ -131,8 +131,23 @@ def test_browser_transcribe_start_sends_csrf_header(live_server, db_session, mak
         playwright.stop()
 
 
-def test_browser_opens_blank_consultation_on_entering_empty_scribe(live_server, make_user):
+@pytest.mark.parametrize("show_transfer_notice", [False, True], ids=["empty", "transfer-notice"])
+def test_browser_opens_blank_consultation_on_entering_empty_scribe(
+    live_server, make_user, monkeypatch, show_transfer_notice
+):
     user = make_user(email="browser-empty-scribe@example.com", mfa_required=False, mfa_enabled=False)
+    user_id = user.id
+    notice = {"old_team_name": "Synthetic previous team", "new_team_name": "Synthetic new team", "new_role": "user"}
+
+    def consume_notice(_db, *, owner_user_id):
+        nonlocal notice
+        if owner_user_id != user_id:
+            return None
+        consumed, notice = notice, None
+        return consumed
+
+    if show_transfer_notice:
+        monkeypatch.setattr("app.web.workspace.consume_team_transfer_notice", consume_notice)
 
     with playwright_sync.sync_playwright() as playwright:
         try:
@@ -142,13 +157,35 @@ def test_browser_opens_blank_consultation_on_entering_empty_scribe(live_server, 
 
         try:
             page = browser.new_page(base_url=live_server)
+            if show_transfer_notice:
+                page.clock.install()
             page.goto("/login")
             page.locator('form[action="/login"] input[name="email"]').fill(user.email)
             page.locator('form[action="/login"] input[name="password"]').fill("password-1")
-            with page.expect_response(
-                lambda response: response.request.method == "POST" and response.url.endswith("/workspace")
-            ) as startup:
-                page.get_by_role("button", name="Sign in").click()
+            sign_in = page.get_by_role("button", name="Sign in")
+
+            def is_startup_request(request):
+                return request.method == "POST" and request.url.endswith("/workspace")
+
+            startup_requests = []
+
+            def track_startup(request):
+                if is_startup_request(request):
+                    startup_requests.append(request)
+
+            page.on("request", track_startup)
+            if show_transfer_notice:
+                sign_in.click()
+                page.wait_for_url("**/workspace")
+                dialog = page.get_by_role("dialog", name="Your team has changed")
+                expect(dialog).to_be_visible()
+                page.clock.run_for(1_000)
+                assert startup_requests == []
+                with page.expect_response(lambda response: is_startup_request(response.request)) as startup:
+                    dialog.get_by_role("button", name="Continue to workspace").click()
+            else:
+                with page.expect_response(lambda response: is_startup_request(response.request)) as startup:
+                    sign_in.click()
             assert startup.value.status == 303
             page.wait_for_url("**/workspace?transcript_id=*")
             expect(page.locator("[data-transcript-title-input]")).to_have_value("Untitled session")
@@ -158,6 +195,7 @@ def test_browser_opens_blank_consultation_on_entering_empty_scribe(live_server, 
             page.goto("/workspace")
             expect(page.locator("body")).to_have_attribute("data-active-transcript-id", active_transcript_id)
             expect(page.locator('[name="start_if_empty"]')).to_have_count(0)
+            assert len(startup_requests) == 1
         finally:
             browser.close()
 

@@ -6801,10 +6801,25 @@ let statusDetailsHideTimer = null;
           return;
         }
         const emptyConsultationSubmitter = newSessionForm?.querySelector('[name="start_if_empty"]');
-        if (emptyConsultationSubmitter && !transcriptId && !transcriptDraftEditor.dirty
-          && transcriptSelectionGeneration === initialTranscriptSelectionGeneration) {
+        const startEmptyConsultation = () => {
+          if (!emptyConsultationSubmitter || transcriptId || transcriptDraftEditor.dirty
+            || transcriptSelectionGeneration !== initialTranscriptSelectionGeneration) return false;
           newSessionForm.requestSubmit(emptyConsultationSubmitter);
-        } else if (!hasAppliedInitialWorkspacePayload) {
+          return true;
+        };
+        const transferDialog = document.querySelector('dialog[data-team-transfer-dialog][open]');
+        if (emptyConsultationSubmitter && transferDialog) {
+          // A full-page submit would discard the one-time notice.
+          const startAfterTransferNotice = () => {
+            if (transferDialog.open) return;
+            transferDialog.removeEventListener('close', startAfterTransferNotice);
+            startEmptyConsultation();
+          };
+          transferDialog.addEventListener('close', startAfterTransferNotice);
+        } else if (startEmptyConsultation()) {
+          return;
+        }
+        if (!hasAppliedInitialWorkspacePayload) {
           void fetchWorkspace();
         }
       }, 250);

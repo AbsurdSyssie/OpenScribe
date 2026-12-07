@@ -309,7 +309,7 @@ def test_generation_loading_replaces_plain_text_placeholders():
     assert "structured.js?v=20261129-freeform-editor-surface" in app_js
     assert "documents.js?v=20261201-production-reconcile" in app_js
     assert "actions.js?v=20261207-empty-workspace" in app_js
-    assert "/static/js/transcribe/app.js?v=20261207-empty-workspace" in shell_extras
+    assert "/static/js/transcribe/app.js?v=20261207-empty-workspace-notice" in shell_extras
     assert ".note-generation-loading" in transcribe_css
     assert "@keyframes note-generation-orbit" in transcribe_css
     assert 'data-transcription-loading' in workspace_template

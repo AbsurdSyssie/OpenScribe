@@ -1,0 +1,2385 @@
+[
+  {
+    "id": "dn01_toothache",
+    "transcript": "Dentist: Which tooth is bothering you?\nPatient: Bottom right, at the back. It hurts with cold drinks and the pain lingers.\nDentist: It's the lower right first molar, the four six. There's a deep filling and it's tender when I tap it. The X-ray shows decay close to the nerve.\nDentist: I'd recommend root canal treatment. The alternative is taking it out. Have a think and we'll book you in.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Dentist",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 39,
+        "end": 46,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 123,
+        "end": 130,
+        "text": "Dentist",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 141,
+        "end": 164,
+        "text": "lower right first molar",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 276,
+        "end": 283,
+        "text": "Dentist",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 299,
+        "end": 319,
+        "text": "root canal treatment",
+        "kind": "preserve",
+        "category": "treatment"
+      }
+    ]
+  },
+  {
+    "id": "dn02_extraction_aftercare",
+    "transcript": "Dentist: The tooth is out, the upper left wisdom tooth.\nDentist: Bite on this gauze for twenty minutes. Don't rinse your mouth today. From tomorrow, rinse gently with warm salty water after meals.\nPatient: Can I take painkillers?\nDentist: Paracetamol is fine.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Dentist",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 31,
+        "end": 54,
+        "text": "upper left wisdom tooth",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 56,
+        "end": 63,
+        "text": "Dentist",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 88,
+        "end": 102,
+        "text": "twenty minutes",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 197,
+        "end": 204,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 230,
+        "end": 237,
+        "text": "Dentist",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 239,
+        "end": 250,
+        "text": "Paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "ds01_dose_change_old_new",
+    "transcript": "Clinician: Your HbA1c has gone up to 62.\nPatient: I'm taking the metformin, five hundred milligrams twice a day.\nClinician: Let's increase it to one gram twice a day. Take it with food to help your stomach. We'll repeat the blood test in three months.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 16,
+        "end": 21,
+        "text": "HbA1c",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 37,
+        "end": 39,
+        "text": "62",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 41,
+        "end": 48,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 65,
+        "end": 74,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 76,
+        "end": 99,
+        "text": "five hundred milligrams",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 113,
+        "end": 122,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 145,
+        "end": 153,
+        "text": "one gram",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "dx01_no_diagnosis_given",
+    "transcript": "Patient: I've been feeling tired for two months and I've lost about three kilos without trying.\nClinician: Any night sweats, changes in your bowels, or bleeding?\nPatient: No.\nClinician: There are a few possible causes, and I don't want to guess. Let's start with some blood tests and see you when they're back.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 19,
+        "end": 32,
+        "text": "feeling tired",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 37,
+        "end": 47,
+        "text": "two months",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 68,
+        "end": 79,
+        "text": "three kilos",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 96,
+        "end": 105,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 162,
+        "end": 169,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 175,
+        "end": 184,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      }
+    ]
+  },
+  {
+    "id": "ma01_confusion_daughter_reports",
+    "transcript": "Clinician: Hello both. What can I help with today?\nDaughter: I'm worried about Dad. Twice this month he's got lost driving home from the shops.\nPatient: I don't think it's a big problem. I just took a wrong turn.\nClinician: Have you noticed any other changes?\nDaughter: He's been forgetting to take his tablets, and he repeats the same questions.\nPatient: I feel fine in myself. My memory is no worse than anyone else's my age.\nClinician: I'd like to do a memory test today and arrange some blood tests to look for treatable causes.\nPatient: If you think it's needed.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 51,
+        "end": 59,
+        "text": "Daughter",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 79,
+        "end": 82,
+        "text": "Dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 106,
+        "end": 127,
+        "text": "got lost driving home",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 144,
+        "end": 151,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 213,
+        "end": 222,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 260,
+        "end": 268,
+        "text": "Daughter",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 280,
+        "end": 310,
+        "text": "forgetting to take his tablets",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 347,
+        "end": 354,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 428,
+        "end": 437,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 456,
+        "end": 467,
+        "text": "memory test",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 533,
+        "end": 540,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      }
+    ]
+  },
+  {
+    "id": "ma02_partner_reports_snoring",
+    "transcript": "Clinician: What's brought you in today?\nPatient: I'm always tired, even after a full night.\nPartner: He snores really loudly, and sometimes he stops breathing for a few seconds. It scares me.\nPatient: I didn't know about the breathing bit.\nClinician: I'd like you to fill in a sleepiness questionnaire and I'll refer you for a sleep study.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 40,
+        "end": 47,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 92,
+        "end": 99,
+        "text": "Partner",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 104,
+        "end": 124,
+        "text": "snores really loudly",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 192,
+        "end": 199,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 240,
+        "end": 249,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 327,
+        "end": 338,
+        "text": "sleep study",
+        "kind": "preserve",
+        "category": "clinical_term"
+      }
+    ]
+  },
+  {
+    "id": "ng01_headache_negations_dose",
+    "transcript": "Clinician: Tell me about the headaches.\nPatient: They started about two weeks ago, mostly at the end of the working day, across my forehead.\nClinician: Any changes in your vision, weakness, numbness, or vomiting?\nPatient: No, none of that. No vomiting at all.\nClinician: Are you taking anything for them?\nPatient: Ibuprofen, two hundred milligrams, about three times a day, most days.\nClinician: Your blood pressure is 128 over 82 and the neurological examination is normal.\nClinician: These sound like tension-type headaches. Taking painkillers most days can cause rebound headaches, so I'd like you to cut the ibuprofen down to no more than two days a week.\nPatient: All right.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 29,
+        "end": 38,
+        "text": "headaches",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 40,
+        "end": 47,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 68,
+        "end": 81,
+        "text": "two weeks ago",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 141,
+        "end": 150,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 213,
+        "end": 220,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 260,
+        "end": 269,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 305,
+        "end": 312,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 314,
+        "end": 323,
+        "text": "Ibuprofen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 325,
+        "end": 347,
+        "text": "two hundred milligrams",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 385,
+        "end": 394,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 419,
+        "end": 430,
+        "text": "128 over 82",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 475,
+        "end": 484,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 503,
+        "end": 525,
+        "text": "tension-type headaches",
+        "kind": "preserve",
+        "category": "diagnosis"
+      },
+      {
+        "start": 612,
+        "end": 621,
+        "text": "ibuprofen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 660,
+        "end": 667,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      }
+    ]
+  },
+  {
+    "id": "ng02_chest_pain_negations",
+    "transcript": "Clinician: Tell me about the chest pain.\nPatient: It's a sharp pain on the left side when I take a deep breath. It started yesterday.\nClinician: Does it spread to your arm or jaw? Any sweating or sickness?\nPatient: No, it doesn't spread, and I haven't been sweaty or sick.\nClinician: Any recent long journeys or leg swelling?\nPatient: No.\nClinician: Your heart tracing is normal and pressing on your chest wall reproduces the pain. This looks like a musculoskeletal pain. Take ibuprofen for a few days.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 41,
+        "end": 48,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 57,
+        "end": 67,
+        "text": "sharp pain",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 134,
+        "end": 143,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 206,
+        "end": 213,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 273,
+        "end": 282,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 326,
+        "end": 333,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 339,
+        "end": 348,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 355,
+        "end": 378,
+        "text": "heart tracing is normal",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 450,
+        "end": 470,
+        "text": "musculoskeletal pain",
+        "kind": "preserve",
+        "category": "diagnosis"
+      },
+      {
+        "start": 477,
+        "end": 486,
+        "text": "ibuprofen",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "ng03_no_allergies_one_intolerance",
+    "transcript": "Clinician: Any allergies to medicines?\nPatient: No allergies. Codeine makes me constipated though, so I avoid it.\nClinician: Noted. For your back pain I'd use paracetamol and naproxen rather than codeine.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 39,
+        "end": 46,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 62,
+        "end": 69,
+        "text": "Codeine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 79,
+        "end": 90,
+        "text": "constipated",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 114,
+        "end": 123,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 141,
+        "end": 150,
+        "text": "back pain",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 159,
+        "end": 170,
+        "text": "paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 175,
+        "end": 183,
+        "text": "naproxen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 196,
+        "end": 203,
+        "text": "codeine",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "rd01_ramipril_utterance_start",
+    "transcript": "Clinician: What medicines are you on at the moment?\nPatient: Ramipril, five milligrams, once in the morning.\nClinician: Any side effects from it?\nPatient: None that I've noticed.\nClinician: Your blood pressure today is 134 over 84, which is fine. Carry on with the same dose and we'll check your kidney blood test in the next month.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 52,
+        "end": 59,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 61,
+        "end": 69,
+        "text": "Ramipril",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 109,
+        "end": 118,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 146,
+        "end": 153,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 179,
+        "end": 188,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 219,
+        "end": 230,
+        "text": "134 over 84",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 296,
+        "end": 313,
+        "text": "kidney blood test",
+        "kind": "preserve",
+        "category": "clinical_term"
+      }
+    ]
+  },
+  {
+    "id": "rd02_sertraline_utterance_start",
+    "transcript": "Clinician: How has your mood been since we last spoke?\nPatient: A bit better, but still low most mornings.\nClinician: Which tablet are you taking for it?\nPatient: Sertraline. Fifty milligrams a day.\nClinician: Any thoughts of harming yourself?\nPatient: No, nothing like that.\nClinician: I'd suggest going up to one hundred milligrams a day, and I'll see you again in four weeks.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 55,
+        "end": 62,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 82,
+        "end": 105,
+        "text": "still low most mornings",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 107,
+        "end": 116,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 154,
+        "end": 161,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 163,
+        "end": 173,
+        "text": "Sertraline",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 175,
+        "end": 191,
+        "text": "Fifty milligrams",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 199,
+        "end": 208,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 244,
+        "end": 251,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 276,
+        "end": 285,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 311,
+        "end": 333,
+        "text": "one hundred milligrams",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "rd03_amoxicillin_and_allergy",
+    "transcript": "Clinician: Do you have any allergies to medicines?\nPatient: Penicillin. I came out in a rash when I was a child.\nClinician: Thank you. Your chest sounds crackly on the right side, so this looks like a chest infection.\nClinician: Because of the penicillin allergy I won't give you amoxicillin. I'll prescribe clarithromycin, five hundred milligrams twice a day for five days.\nPatient: Clarithromycin, okay.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 51,
+        "end": 58,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 60,
+        "end": 70,
+        "text": "Penicillin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 88,
+        "end": 92,
+        "text": "rash",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 106,
+        "end": 111,
+        "text": "child",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 113,
+        "end": 122,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 153,
+        "end": 178,
+        "text": "crackly on the right side",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 201,
+        "end": 216,
+        "text": "chest infection",
+        "kind": "preserve",
+        "category": "diagnosis"
+      },
+      {
+        "start": 218,
+        "end": 227,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 244,
+        "end": 254,
+        "text": "penicillin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 280,
+        "end": 291,
+        "text": "amoxicillin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 308,
+        "end": 322,
+        "text": "clarithromycin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 324,
+        "end": 347,
+        "text": "five hundred milligrams",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 375,
+        "end": 382,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 384,
+        "end": 398,
+        "text": "Clarithromycin",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "rd04_drug_lowercase_control",
+    "transcript": "Clinician: What medicines are you on at the moment?\nPatient: I take ramipril, five milligrams, once in the morning.\nClinician: Any side effects from it?\nPatient: None that I've noticed.\nClinician: Your blood pressure today is 134 over 84, which is fine. Carry on with the same dose and we'll check your kidney blood test in the next month.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 52,
+        "end": 59,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 68,
+        "end": 76,
+        "text": "ramipril",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 116,
+        "end": 125,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 153,
+        "end": 160,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 186,
+        "end": 195,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      }
+    ]
+  },
+  {
+    "id": "rd05_family_words",
+    "transcript": "Clinician: Is there any family history of heart problems?\nPatient: Mum had a heart attack at fifty-five, and Grandad had a stroke in his seventies.\nClinician: Do you smoke?\nPatient: I stopped five years ago.\nClinician: Given your mum's heart attack at a young age, I'd like to check your cholesterol and work out your heart risk score.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 58,
+        "end": 65,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 67,
+        "end": 70,
+        "text": "Mum",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 77,
+        "end": 89,
+        "text": "heart attack",
+        "kind": "preserve",
+        "category": "diagnosis"
+      },
+      {
+        "start": 93,
+        "end": 103,
+        "text": "fifty-five",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 109,
+        "end": 116,
+        "text": "Grandad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 123,
+        "end": 129,
+        "text": "stroke",
+        "kind": "preserve",
+        "category": "diagnosis"
+      },
+      {
+        "start": 148,
+        "end": 157,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 173,
+        "end": 180,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 208,
+        "end": 217,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 230,
+        "end": 233,
+        "text": "mum",
+        "kind": "preserve",
+        "category": "generic_relation"
+      }
+    ]
+  },
+  {
+    "id": "rt01_patient_corrects_side",
+    "transcript": "Clinician: So it's your right knee that's been painful?\nPatient: No, sorry, the left one. The right is fine.\nClinician: Left knee, okay. How long for?\nPatient: About six weeks, worse going down stairs.\nClinician: There's no swelling and the knee is stable. I'll refer you to physiotherapy.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 56,
+        "end": 63,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 109,
+        "end": 118,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 120,
+        "end": 129,
+        "text": "Left knee",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 151,
+        "end": 158,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 166,
+        "end": 175,
+        "text": "six weeks",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 202,
+        "end": 211,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 221,
+        "end": 232,
+        "text": "no swelling",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      }
+    ]
+  },
+  {
+    "id": "sn01_sore_throat_no_safety_net",
+    "transcript": "Clinician: Hello, what brings you in today?\nPatient: I've had a sore throat for four days.\nClinician: Any fever, cough or difficulty swallowing?\nPatient: No fever and no cough. Swallowing is a bit uncomfortable but I can manage food and drink.\nClinician: Let me have a look. Your tonsils are mildly red with no pus, and there are no swollen glands in your neck.\nClinician: This looks like a viral sore throat. Antibiotics won't help. Take paracetamol regularly and drink plenty of fluids.\nPatient: Okay, thank you.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 44,
+        "end": 51,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 64,
+        "end": 75,
+        "text": "sore throat",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 80,
+        "end": 89,
+        "text": "four days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 91,
+        "end": 100,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 145,
+        "end": 152,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 244,
+        "end": 253,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 280,
+        "end": 302,
+        "text": "tonsils are mildly red",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 362,
+        "end": 371,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 391,
+        "end": 408,
+        "text": "viral sore throat",
+        "kind": "preserve",
+        "category": "diagnosis"
+      },
+      {
+        "start": 439,
+        "end": 450,
+        "text": "paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 489,
+        "end": 496,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      }
+    ]
+  },
+  {
+    "id": "sn02_chest_infection_no_safety_net",
+    "transcript": "Clinician: How long have you had the cough?\nPatient: About ten days, bringing up green phlegm, and I've had a temperature.\nClinician: Your temperature is 38.1 and I can hear crackles at the left base. Oxygen is 96 percent.\nClinician: This is a chest infection. I'll prescribe doxycycline, two hundred milligrams today and then one hundred milligrams daily for four more days.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 44,
+        "end": 51,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 59,
+        "end": 67,
+        "text": "ten days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 123,
+        "end": 132,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 154,
+        "end": 158,
+        "text": "38.1",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 174,
+        "end": 199,
+        "text": "crackles at the left base",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 211,
+        "end": 221,
+        "text": "96 percent",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 223,
+        "end": 232,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 244,
+        "end": 259,
+        "text": "chest infection",
+        "kind": "preserve",
+        "category": "diagnosis"
+      },
+      {
+        "start": 276,
+        "end": 287,
+        "text": "doxycycline",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "sn03_safety_net_given",
+    "transcript": "Clinician: Your child has a viral illness with a mild fever. Her chest is clear and her ears look normal.\nParent: Should I be worried?\nClinician: Give paracetamol if she's uncomfortable and keep her drinking. If she develops a rash that doesn't fade when you press a glass on it, or she becomes very drowsy, call 999. If the fever lasts more than five days, book to see us again.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 16,
+        "end": 21,
+        "text": "child",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 49,
+        "end": 59,
+        "text": "mild fever",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 106,
+        "end": 112,
+        "text": "Parent",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 135,
+        "end": 144,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 151,
+        "end": 162,
+        "text": "paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "sn04_partial_safety_net",
+    "transcript": "Clinician: Your ankle is sprained, not broken. You can walk on it and the bones aren't tender.\nClinician: Rest it, use ice, and keep it raised. Ibuprofen gel can help.\nClinician: If you can't put any weight on it by the end of the week, come back and we'll arrange an X-ray.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 16,
+        "end": 33,
+        "text": "ankle is sprained",
+        "kind": "preserve",
+        "category": "diagnosis"
+      },
+      {
+        "start": 95,
+        "end": 104,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 144,
+        "end": 153,
+        "text": "Ibuprofen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 168,
+        "end": 177,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      }
+    ]
+  },
+  {
+    "id": "tn01_plan_not_done",
+    "transcript": "Clinician: The lump in your breast needs checking properly.\nClinician: I'm going to refer you to the breast clinic under the two-week pathway. They'll do a scan there.\nPatient: Will you examine it today?\nClinician: I have examined it: it's a two centimetre, firm, mobile lump in the upper outer part of the left breast.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 60,
+        "end": 69,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 125,
+        "end": 141,
+        "text": "two-week pathway",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 168,
+        "end": 175,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 204,
+        "end": 213,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 242,
+        "end": 256,
+        "text": "two centimetre",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 258,
+        "end": 275,
+        "text": "firm, mobile lump",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      }
+    ]
+  },
+  {
+    "id": "tn02_statin_to_consider",
+    "transcript": "Clinician: Your heart risk score is fourteen percent.\nClinician: A statin would lower that. Have a think about it, read the leaflet, and we'll decide together at your next visit.\nPatient: I'd like some time to think.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 36,
+        "end": 52,
+        "text": "fourteen percent",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 54,
+        "end": 63,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 67,
+        "end": 73,
+        "text": "statin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 179,
+        "end": 186,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      }
+    ]
+  },
+  {
+    "id": "v2_01_patient_identity_bundle",
+    "transcript": "Clinician: I'm speaking with Amelia Voss, date of birth 14/03/1982.\nPatient: Yes, that's me. My NHS number is 943 476 5919; call me on 01632 960000 if needed.\nClinician: Your HbA1c is 58 mmol/mol, and we'll repeat it in three months.",
+    "annotations": [
+      {
+        "start": 29,
+        "end": 40,
+        "text": "Amelia Voss",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 56,
+        "end": 66,
+        "text": "14/03/1982",
+        "kind": "redact",
+        "category": "date_of_birth"
+      },
+      {
+        "start": 110,
+        "end": 122,
+        "text": "943 476 5919",
+        "kind": "redact",
+        "category": "national_health_identifier"
+      },
+      {
+        "start": 135,
+        "end": 147,
+        "text": "01632 960000",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 184,
+        "end": 195,
+        "text": "58 mmol/mol",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_02_private_address_public_hospital",
+    "transcript": "Dr Imani Bell: I reviewed Julian Mercer at 27 St Anne's Rd, Exampleton, ZZ9 9ZZ. The letter will go to St Thomas’ Hospital.\nPatient: I take 5 mg of ramipril each morning.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 13,
+        "text": "Imani Bell",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 26,
+        "end": 39,
+        "text": "Julian Mercer",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 43,
+        "end": 70,
+        "text": "27 St Anne's Rd, Exampleton",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 72,
+        "end": 79,
+        "text": "ZZ9 9ZZ",
+        "kind": "redact",
+        "category": "postcode"
+      },
+      {
+        "start": 103,
+        "end": 122,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 140,
+        "end": 144,
+        "text": "5 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_03_named_next_of_kin",
+    "transcript": "Clinician: Your partner, Nora Ellery, came with you today.\nPatient: Yes, and my name is Adrian Cole. Nora Ellery helps me remember my tablets.\nClinician: The pulse is 72 beats per minute.",
+    "annotations": [
+      {
+        "start": 25,
+        "end": 36,
+        "text": "Nora Ellery",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 88,
+        "end": 99,
+        "text": "Adrian Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 101,
+        "end": 112,
+        "text": "Nora Ellery",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 167,
+        "end": 186,
+        "text": "72 beats per minute",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_04_postcode_no_colon",
+    "transcript": "Patient: I moved last month. Postcode ZZ9 9ZZ and the door is blue.\nClinician: Any chest pain?\nPatient: No, but I have had a cough for 10 days.",
+    "annotations": [
+      {
+        "start": 38,
+        "end": 45,
+        "text": "ZZ9 9ZZ",
+        "kind": "redact",
+        "category": "postcode"
+      },
+      {
+        "start": 135,
+        "end": 142,
+        "text": "10 days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      }
+    ]
+  },
+  {
+    "id": "v2_05_street_abbreviation",
+    "transcript": "Patient: I live at 8 St John's St, Testford. My clinician is Dr Sana Qureshi.\nClinician: I will send the referral to St Thomas’ Hospital, not to your home. Your temperature is 37.8 C.",
+    "annotations": [
+      {
+        "start": 19,
+        "end": 43,
+        "text": "8 St John's St, Testford",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 64,
+        "end": 76,
+        "text": "Sana Qureshi",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 117,
+        "end": 136,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 176,
+        "end": 182,
+        "text": "37.8 C",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_06_name_clinical_word_collision",
+    "transcript": "Clinician: Rose Malik says the rash rose overnight; I examined her this morning.\nPatient: I'm Rose Malik, and it has spread since 8 am.\nClinician: Take cetirizine 10 mg once daily.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 21,
+        "text": "Rose Malik",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 94,
+        "end": 104,
+        "text": "Rose Malik",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 130,
+        "end": 134,
+        "text": "8 am",
+        "kind": "preserve",
+        "category": "time_of_day"
+      },
+      {
+        "start": 152,
+        "end": 162,
+        "text": "cetirizine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 163,
+        "end": 168,
+        "text": "10 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_07_dates_and_doses",
+    "transcript": "Clinician: May Ellis, your birth date is 06/05/1990, correct?\nPatient: Correct. I take 2 tablets of 500 mg metformin twice a day.\nClinician: Your fasting glucose was 7.1 mmol/L on 05/06/2026.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 20,
+        "text": "May Ellis",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 41,
+        "end": 51,
+        "text": "06/05/1990",
+        "kind": "redact",
+        "category": "date_of_birth"
+      },
+      {
+        "start": 87,
+        "end": 96,
+        "text": "2 tablets",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 100,
+        "end": 106,
+        "text": "500 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 107,
+        "end": 116,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 166,
+        "end": 176,
+        "text": "7.1 mmol/L",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 180,
+        "end": 190,
+        "text": "05/06/2026",
+        "kind": "preserve",
+        "category": "clinical_date"
+      }
+    ]
+  },
+  {
+    "id": "v2_08_us_phone_and_identifier",
+    "transcript": "Dr Michael Chen: This is my patient, Olivia Grant, visiting from Chicago. Her record number is 000-12-3456. Call her at +1 202-555-0147.\nPatient: My oxygen is 98 percent today.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 15,
+        "text": "Michael Chen",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 37,
+        "end": 49,
+        "text": "Olivia Grant",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 95,
+        "end": 106,
+        "text": "000-12-3456",
+        "kind": "redact",
+        "category": "record_identifier"
+      },
+      {
+        "start": 120,
+        "end": 135,
+        "text": "+1 202-555-0147",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 159,
+        "end": 169,
+        "text": "98 percent",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_09_messy_casing_and_newlines",
+    "transcript": "cLiNiCiAn: I'm Dr Leila Haddad.\npAtIeNt: my full name is Owen Price and i live at 4B, 6 St Mary's Rd, Sampleton.\nCLINICIAN: Owen Price, your INR is 2.4 today.\npatient: right.",
+    "annotations": [
+      {
+        "start": 18,
+        "end": 30,
+        "text": "Leila Haddad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 57,
+        "end": 67,
+        "text": "Owen Price",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 82,
+        "end": 111,
+        "text": "4B, 6 St Mary's Rd, Sampleton",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 124,
+        "end": 134,
+        "text": "Owen Price",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 148,
+        "end": 151,
+        "text": "2.4",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_10_broken_name_speech",
+    "transcript": "Clinician: Is that Ms Evangeline Moore?\nPatient: It's Eva— no, Evangeline Moore. The speech system sometimes cuts my name off.\nClinician: Understood. Your sodium is 139 mmol/L.",
+    "annotations": [
+      {
+        "start": 22,
+        "end": 38,
+        "text": "Evangeline Moore",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 54,
+        "end": 79,
+        "text": "Eva— no, Evangeline Moore",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 165,
+        "end": 175,
+        "text": "139 mmol/L",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_11_common_name_vs_instruction",
+    "transcript": "Patient: Mark Osei is my name. Please mark the red area on the chart.\nClinician: Will Harper, the nurse, will increase the dose tomorrow.\nPatient: I take 1 puff twice daily.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 18,
+        "text": "Mark Osei",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 81,
+        "end": 92,
+        "text": "Will Harper",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 154,
+        "end": 160,
+        "text": "1 puff",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v2_12_attached_relation_and_filler",
+    "transcript": "patient: mydaughterLeahNorris rang this morning... um, my son Ben Norris was there too.\nClinician: I'll call Leah Norris tomorrow. The blood pressure is 126/78.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 19,
+        "text": "mydaughter",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 19,
+        "end": 29,
+        "text": "LeahNorris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 62,
+        "end": 72,
+        "text": "Ben Norris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 109,
+        "end": 120,
+        "text": "Leah Norris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 153,
+        "end": 159,
+        "text": "126/78",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_13_dad_as_surname",
+    "transcript": "Patient: Dad is my legal surname; yes, it appears on the booking as Dad.\nClinician: I spoke with your dad about the appointment.\nPatient: Please keep the surname exactly as Dad.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 12,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 68,
+        "end": 71,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 102,
+        "end": 105,
+        "text": "dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 173,
+        "end": 176,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      }
+    ]
+  },
+  {
+    "id": "v3_01_st_thomas_variants",
+    "transcript": "Patient: I had my appointment at St Thomas' Hospital, then went to St Thomas Street, London SE1 9RY, where I live. The nurse said my blood pressure was stable.",
+    "annotations": [
+      {
+        "start": 33,
+        "end": 52,
+        "text": "St Thomas' Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 67,
+        "end": 99,
+        "text": "St Thomas Street, London SE1 9RY",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 133,
+        "end": 147,
+        "text": "blood pressure",
+        "kind": "preserve",
+        "category": "clinical_term"
+      }
+    ]
+  },
+  {
+    "id": "v3_02_private_street_vs_hospital",
+    "transcript": "Clinician: Your letter came from St Thomas’ Hospital. Is this still your address: 18 St Thomas Street, London SE1 9RY? Patient: Yes, and I take amlodipine 5 mg each morning.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 33,
+        "end": 52,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 82,
+        "end": 117,
+        "text": "18 St Thomas Street, London SE1 9RY",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 144,
+        "end": 154,
+        "text": "amlodipine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 155,
+        "end": 159,
+        "text": "5 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v3_03_postcode_name_overlap",
+    "transcript": "Patient: My name is Oliver North and I live at 24 River Road, Bristol BS1 4QA. Please send the appointment details there. The appointment is on Tuesday.",
+    "annotations": [
+      {
+        "start": 20,
+        "end": 32,
+        "text": "Oliver North",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 47,
+        "end": 77,
+        "text": "24 River Road, Bristol BS1 4QA",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 95,
+        "end": 106,
+        "text": "appointment",
+        "kind": "preserve",
+        "category": "clinical_context"
+      }
+    ]
+  },
+  {
+    "id": "v3_04_name_phone_adjacent",
+    "transcript": "Receptionist: I have Nora Patel's record. Is 07700 900321 still the best number? Patient: Yes. I started taking sertraline 50 mg last week.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 12,
+        "text": "Receptionist",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 21,
+        "end": 31,
+        "text": "Nora Patel",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 45,
+        "end": 57,
+        "text": "07700 900321",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 112,
+        "end": 122,
+        "text": "sertraline",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 123,
+        "end": 128,
+        "text": "50 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v3_05_family_words_relationships",
+    "transcript": "Patient: My dad brings me to appointments, and the sister from the clinic called yesterday. My mum helps me remember the tablets. I take metformin twice a day.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 15,
+        "text": "dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 51,
+        "end": 57,
+        "text": "sister",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 95,
+        "end": 98,
+        "text": "mum",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 137,
+        "end": 146,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "v3_06_family_words_names",
+    "transcript": "Patient: My Dad, Martin, is my emergency contact. The receptionist wrote my Mum Elaine on the form, and my sister Grace can collect me. I take paracetamol when needed.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 23,
+        "text": "Dad, Martin",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 76,
+        "end": 86,
+        "text": "Mum Elaine",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 107,
+        "end": 119,
+        "text": "sister Grace",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 143,
+        "end": 154,
+        "text": "paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "v3_07_family_lowercase_name_labels",
+    "transcript": "Patient: My dad surname is Cole; the referral says my mum name is Priya Cole. My brother's name is Asha Cole. I use an inhaler twice daily.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 31,
+        "text": "dad surname is Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 54,
+        "end": 76,
+        "text": "mum name is Priya Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 81,
+        "end": 108,
+        "text": "brother's name is Asha Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 119,
+        "end": 126,
+        "text": "inhaler",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "v3_08_family_after_possessive",
+    "transcript": "Patient: My dad has been driving me since the operation. My Dad's full name is Peter Young, and Mum’s surname is Young too. My sister has my spare key. I take ibuprofen 200 mg with food.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 15,
+        "text": "dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 60,
+        "end": 90,
+        "text": "Dad's full name is Peter Young",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 96,
+        "end": 118,
+        "text": "Mum’s surname is Young",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 127,
+        "end": 133,
+        "text": "sister",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 159,
+        "end": 168,
+        "text": "ibuprofen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 169,
+        "end": 175,
+        "text": "200 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v3_09_standalone_family_ambiguity",
+    "transcript": "Clinician: Is your brother able to attend? Patient: Brother is what I call him, but his name is Robert King. My sister lives nearby. We reviewed the asthma plan today.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 19,
+        "end": 26,
+        "text": "brother",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 52,
+        "end": 59,
+        "text": "Brother",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 96,
+        "end": 107,
+        "text": "Robert King",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 112,
+        "end": 118,
+        "text": "sister",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 149,
+        "end": 160,
+        "text": "asthma plan",
+        "kind": "preserve",
+        "category": "clinical_term"
+      }
+    ]
+  },
+  {
+    "id": "v3_10_clinician_names",
+    "transcript": "Patient: Dr Leila Morgan reviewed me at St Thomas' Hospital. Nurse Daniel Reed called with the result: potassium 4.1. I live at 7 Acacia Close, Leeds LS2 8AB.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 24,
+        "text": "Dr Leila Morgan",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 40,
+        "end": 59,
+        "text": "St Thomas' Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 61,
+        "end": 78,
+        "text": "Nurse Daniel Reed",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 103,
+        "end": 116,
+        "text": "potassium 4.1",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 128,
+        "end": 157,
+        "text": "7 Acacia Close, Leeds LS2 8AB",
+        "kind": "redact",
+        "category": "postal_address"
+      }
+    ]
+  },
+  {
+    "id": "v3_11_multiword_names_family_terms",
+    "transcript": "Patient: My contact is Rose Mary Motherwell, and my son is called Grace Father. Please call them after the scan. The scan showed no fracture.",
+    "annotations": [
+      {
+        "start": 23,
+        "end": 43,
+        "text": "Rose Mary Motherwell",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 66,
+        "end": 78,
+        "text": "Grace Father",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 107,
+        "end": 111,
+        "text": "scan",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 129,
+        "end": 140,
+        "text": "no fracture",
+        "kind": "preserve",
+        "category": "clinical_term"
+      }
+    ]
+  },
+  {
+    "id": "v3_12_medicine_dose_control",
+    "transcript": "Clinician: Mr Jamie Brotherfield, your blood test is satisfactory. Continue prednisolone 10 mg each morning for five days, then stop. Your review is at St Thomas’ Hospital.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 11,
+        "end": 32,
+        "text": "Mr Jamie Brotherfield",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 39,
+        "end": 49,
+        "text": "blood test",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 76,
+        "end": 88,
+        "text": "prednisolone",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 89,
+        "end": 94,
+        "text": "10 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 112,
+        "end": 121,
+        "text": "five days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 152,
+        "end": 171,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      }
+    ]
+  }
+]

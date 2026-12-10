@@ -33,9 +33,11 @@ from app.services.provider_inspection import ProviderResponseTooLargeError, read
 
 from .redaction_policy import (
     filter_analyzer_results,
+    is_native_false_positive_exemption,
     is_labelled_acknowledgement_person,
-    is_native_non_phi_term,
     normalize_span_bounds,
+    WRITTEN_CALENDAR_DATE_PATTERN,
+    native_private_street_spans,
 )
 
 
@@ -129,12 +131,36 @@ def _redaction_runtime() -> tuple[Any, dict[str, Any]]:
             patterns=[Pattern(name=entity_name, regex=regex, score=score)],
         )
         analyzer.registry.add_recognizer(recognizer)
+    written_date = PatternRecognizer(
+        supported_entity="DATE_TIME",
+        patterns=[Pattern(name="written_calendar_date", regex=WRITTEN_CALENDAR_DATE_PATTERN.pattern, score=0.99)],
+        global_regex_flags=re.IGNORECASE,
+    )
+    analyzer.registry.add_recognizer(written_date)
     return analyzer, config
 
 
-def _filter_results(text: str, raw_results: list[Any]) -> list[Span]:
+def _filter_results(
+    text: str,
+    raw_results: list[Any],
+    *,
+    entities: list[str] | None = None,
+    score_threshold: float = 0.35,
+) -> list[Span]:
     spans: list[Span] = []
-    for result in filter_analyzer_results(text, raw_results):
+    native_written_dates = [
+        result for result in raw_results
+        if str(getattr(result, "entity_type", "")) == "DATE_TIME"
+        and 0 <= result.start < result.end <= len(text)
+        and WRITTEN_CALENDAR_DATE_PATTERN.fullmatch(text[result.start:result.end])
+    ]
+    kept_results = list(filter_analyzer_results(text, raw_results))
+    known_bounds = {(result.start, result.end, str(result.entity_type)) for result in kept_results}
+    kept_results.extend(
+        result for result in native_written_dates
+        if (result.start, result.end, str(result.entity_type)) not in known_bounds
+    )
+    for result in kept_results:
         normalized_bounds = normalize_span_bounds(
             text,
             result.start,
@@ -144,11 +170,16 @@ def _filter_results(text: str, raw_results: list[Any]) -> list[Span]:
         if normalized_bounds is None:
             continue
         start, end = normalized_bounds
-        if is_native_non_phi_term(text, start, end):
+        if is_native_false_positive_exemption(text, start, end, result):
             continue
         if is_labelled_acknowledgement_person(text, start, end, str(result.entity_type)):
             continue
         spans.append(Span(start=start, end=end, entity_type=str(result.entity_type), score=float(result.score)))
+    if score_threshold <= 0.72 and (entities is None or "UK_PRIVATE_STREET" in entities):
+        spans.extend(
+            Span(start, end, "UK_PRIVATE_STREET", 0.72)
+            for start, end in native_private_street_spans(text, spans)
+        )
     return spans
 
 
@@ -300,17 +331,32 @@ def _provider_spans_from_payload(
 
 def _detect_with_presidio(text: str, *, language: str, score_threshold: float, entities: list[str] | None) -> DeidentificationDetectionResult:
     analyzer, config = _redaction_runtime()
+    analyzer_entities = entities
+    if entities is not None and "UK_PRIVATE_STREET" in entities:
+        analyzer_entities = [entity for entity in entities if entity != "UK_PRIVATE_STREET"]
+        if "UK_POSTCODE" not in analyzer_entities:
+            # Postcodes are useful evidence for a nearby private street, but are
+            # removed from the returned spans when the caller did not request them.
+            analyzer_entities.append("UK_POSTCODE")
     try:
         raw_results = analyzer.analyze(
             text=text,
             language=language,
-            entities=entities,
+            entities=analyzer_entities,
             score_threshold=score_threshold,
         )
     except Exception as exc:  # pragma: no cover
         raise AppError(502, "redaction_failed", "PHI redaction failed") from exc
+    filtered_spans = _filter_results(text, raw_results, entities=entities, score_threshold=score_threshold)
+    # Presidio treats an explicit empty list as its all-entities mode; preserve
+    # that established behavior instead of applying the selection filter here.
+    if entities:
+        allowed_entities = set(entities)
+        filtered_spans = [span for span in filtered_spans if span.entity_type in allowed_entities]
     return DeidentificationDetectionResult(
-        spans=_resolve_overlaps(_filter_results(text, raw_results)),
+        spans=_resolve_native_written_date_overlaps(
+            text, filtered_spans,
+        ),
         api_provider="native_presidio",
         api_model_or_version=config.get("nlp", {}).get("model_name", "en_core_web_sm"),
     )
@@ -413,6 +459,72 @@ def _resolve_overlaps(spans: list[Span]) -> list[Span]:
         if not kept or span.start >= kept[-1].end:
             kept.append(span)
     return kept
+
+
+def _resolve_native_written_date_overlaps(text: str, spans: list[Span]) -> list[Span]:
+    """Add written-date coverage around spans the native resolver already keeps."""
+    written_dates = [
+        span for span in spans
+        if span.entity_type == "DATE_TIME"
+        and WRITTEN_CALENDAR_DATE_PATTERN.fullmatch(text[span.start:span.end])
+    ]
+    if not written_dates:
+        return _resolve_overlaps(_resolve_native_address_overlaps(spans))
+
+    # Resolve original non-date hits first. Address resolution can split spans
+    # into new objects, so identify the protected dates before transforming them.
+    established = _resolve_overlaps(
+        _resolve_native_address_overlaps([span for span in spans if span not in written_dates])
+    )
+    added: list[Span] = []
+    for date_span in written_dates:
+        uncovered = [(date_span.start, date_span.end)]
+        for existing in established + added:
+            next_uncovered = []
+            for start, end in uncovered:
+                if existing.end <= start or existing.start >= end:
+                    next_uncovered.append((start, end))
+                    continue
+                if start < existing.start:
+                    next_uncovered.append((start, existing.start))
+                if existing.end < end:
+                    next_uncovered.append((existing.end, end))
+            uncovered = next_uncovered
+        added.extend(
+            Span(start=start, end=end, entity_type=date_span.entity_type, score=date_span.score)
+            for start, end in uncovered if start < end
+        )
+    return sorted(established + added, key=lambda span: (span.start, span.end, span.entity_type))
+
+
+def _resolve_native_address_overlaps(spans: list[Span]) -> list[Span]:
+    """Keep legacy-selected spans and add only uncovered native address coverage."""
+    address_types = {"UK_POSTCODE", "STREET_ADDRESS_PHRASE", "UK_PRIVATE_STREET"}
+    established = _resolve_overlaps(
+        [span for span in spans if span.entity_type != "UK_PRIVATE_STREET"]
+    )
+    additions: list[Span] = []
+    for address_span in sorted(
+        (span for span in spans if span.entity_type in address_types),
+        key=lambda item: (item.start, item.end, item.entity_type),
+    ):
+        uncovered = [(address_span.start, address_span.end)]
+        for existing in established + additions:
+            remaining: list[tuple[int, int]] = []
+            for start, end in uncovered:
+                if existing.end <= start or existing.start >= end:
+                    remaining.append((start, end))
+                    continue
+                if start < existing.start:
+                    remaining.append((start, existing.start))
+                if existing.end < end:
+                    remaining.append((existing.end, end))
+            uncovered = remaining
+        additions.extend(
+            Span(start, end, address_span.entity_type, address_span.score)
+            for start, end in uncovered if start < end
+        )
+    return sorted(established + additions, key=lambda item: (item.start, item.end, item.entity_type))
 
 
 def _normalized_value_hash(value: str) -> str:

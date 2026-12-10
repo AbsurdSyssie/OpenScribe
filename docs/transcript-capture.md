@@ -249,7 +249,11 @@ At 1,200 transcript characters, an owner who has not explicitly disabled templat
 
 A transcript version can have a redaction run containing encrypted redacted text and encrypted detected values. The owner workspace exposes a minimized PII table. Original values require a separate owner-only POST+CSRF reveal path and sensitive responses are `no-store`.
 
-When the built-in detector scans text, it ignores standalone detections of ibuprofen, paracetamol, oxygen, and common family relationship terms such as grandad, mum, and sister, regardless of case. Longer detections such as “Grandad John Smith” remain eligible for redaction. Manual PII protections still apply, and external redaction providers use their own detections. Existing successful runs are reused for the same saved transcript version.
+The built-in detector preserves the `Clinician:` speaker label and uses a compact list of medicine names derived from English community dispensing data and dm+d. It compares complete name detections with the list without regard to capitalisation. It also preserves exact native detections of `oxygen`. `Senna` requires nearby medicine or bowel symptom wording, such as “laxative” or “constipation”, because it can also be a person’s name. Other exact medicine matches can remain visible in any context. Fragments and longer detections stay eligible for masking. The detector also preserves dad, mum, grandad, and granddad in a labelled answer to a family-history question when the term describes a relationship. Explicit calendar dates and manual PII protections still apply. A successful redaction result is reused for the same saved transcript version.
+
+The built-in detector also masks calendar dates written as a day followed by a month, such as “six July” or “seventh of June”, including recognised numeric years. A bare month or a duration such as “six weeks” does not qualify under this rule.
+
+The built-in detector uses address structure and address-confirmation phrases to recognise UK street names, including short suffixes such as St and Rd. A house or flat number can help identify the street and may remain visible. When detections overlap, the native resolver masks any remaining portion of a detected street or postcode.
 
 Owners can add/delete manual PII values. Values are encrypted and duplicate detection uses an owner-scoped keyed digest rather than a plain hash. Manual values participate in pre-LLM redaction and post-generation reidentification.
 

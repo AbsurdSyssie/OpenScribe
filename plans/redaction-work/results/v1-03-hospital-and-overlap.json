@@ -1,0 +1,1392 @@
+{
+  "baseline": {
+    "by_category": {
+      "clinical_duration": {
+        "preserve_checked": 6
+      },
+      "clinical_finding": {
+        "preserve_checked": 6
+      },
+      "clinical_term": {
+        "preserve_checked": 8
+      },
+      "clinical_value": {
+        "preserve_checked": 9
+      },
+      "diagnosis": {
+        "preserve_checked": 8
+      },
+      "generic_relation": {
+        "false_positive": 3,
+        "preserve_checked": 10
+      },
+      "medication": {
+        "false_positive": 5,
+        "preserve_checked": 22
+      },
+      "medication_dose": {
+        "preserve_checked": 6
+      },
+      "speaker_role": {
+        "false_positive": 28,
+        "preserve_checked": 99
+      },
+      "symptom": {
+        "preserve_checked": 12
+      },
+      "treatment": {
+        "preserve_checked": 1
+      }
+    },
+    "cases": [
+      {
+        "detections": [],
+        "false_positive": 0,
+        "id": "dn01_toothache",
+        "preserved": {
+          "clinical_term": 1,
+          "speaker_role": 4,
+          "treatment": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [],
+        "false_positive": 0,
+        "id": "dn02_extraction_aftercare",
+        "preserved": {
+          "clinical_duration": 1,
+          "clinical_term": 1,
+          "medication": 1,
+          "speaker_role": 4
+        },
+        "required": {}
+      },
+      {
+        "detections": [],
+        "false_positive": 0,
+        "id": "ds01_dose_change_old_new",
+        "preserved": {
+          "clinical_term": 1,
+          "clinical_value": 1,
+          "medication": 1,
+          "medication_dose": 2,
+          "speaker_role": 3
+        },
+        "required": {}
+      },
+      {
+        "detections": [],
+        "false_positive": 0,
+        "id": "dx01_no_diagnosis_given",
+        "preserved": {
+          "clinical_duration": 1,
+          "clinical_value": 1,
+          "speaker_role": 4,
+          "symptom": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 82,
+            "entity_type": "PERSON",
+            "start": 79
+          },
+          {
+            "end": 437,
+            "entity_type": "NRP",
+            "start": 428
+          }
+        ],
+        "false_positive": 2,
+        "id": "ma01_confusion_daughter_reports",
+        "preserved": {
+          "clinical_term": 1,
+          "generic_relation": 3,
+          "speaker_role": 6,
+          "symptom": 2
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 249,
+            "entity_type": "NRP",
+            "start": 240
+          }
+        ],
+        "false_positive": 1,
+        "id": "ma02_partner_reports_snoring",
+        "preserved": {
+          "clinical_term": 1,
+          "generic_relation": 1,
+          "speaker_role": 4,
+          "symptom": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 150,
+            "entity_type": "NRP",
+            "start": 141
+          },
+          {
+            "end": 323,
+            "entity_type": "ORGANIZATION",
+            "start": 314
+          },
+          {
+            "end": 394,
+            "entity_type": "NRP",
+            "start": 385
+          },
+          {
+            "end": 484,
+            "entity_type": "NRP",
+            "start": 475
+          }
+        ],
+        "false_positive": 4,
+        "id": "ng01_headache_negations_dose",
+        "preserved": {
+          "clinical_duration": 1,
+          "clinical_value": 1,
+          "diagnosis": 1,
+          "medication": 2,
+          "medication_dose": 1,
+          "speaker_role": 9,
+          "symptom": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 143,
+            "entity_type": "NRP",
+            "start": 134
+          },
+          {
+            "end": 348,
+            "entity_type": "NRP",
+            "start": 339
+          }
+        ],
+        "false_positive": 2,
+        "id": "ng02_chest_pain_negations",
+        "preserved": {
+          "clinical_finding": 1,
+          "diagnosis": 1,
+          "medication": 1,
+          "speaker_role": 7,
+          "symptom": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 123,
+            "entity_type": "NRP",
+            "start": 114
+          }
+        ],
+        "false_positive": 1,
+        "id": "ng03_no_allergies_one_intolerance",
+        "preserved": {
+          "medication": 4,
+          "speaker_role": 3,
+          "symptom": 2
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 118,
+            "entity_type": "NRP",
+            "start": 109
+          },
+          {
+            "end": 188,
+            "entity_type": "NRP",
+            "start": 179
+          }
+        ],
+        "false_positive": 2,
+        "id": "rd01_ramipril_utterance_start",
+        "preserved": {
+          "clinical_term": 1,
+          "clinical_value": 1,
+          "medication": 1,
+          "speaker_role": 5
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 116,
+            "entity_type": "NRP",
+            "start": 107
+          },
+          {
+            "end": 173,
+            "entity_type": "PERSON",
+            "start": 163
+          },
+          {
+            "end": 208,
+            "entity_type": "NRP",
+            "start": 199
+          },
+          {
+            "end": 285,
+            "entity_type": "NRP",
+            "start": 276
+          }
+        ],
+        "false_positive": 4,
+        "id": "rd02_sertraline_utterance_start",
+        "preserved": {
+          "medication": 1,
+          "medication_dose": 2,
+          "speaker_role": 7,
+          "symptom": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 227,
+            "entity_type": "NRP",
+            "start": 218
+          },
+          {
+            "end": 398,
+            "entity_type": "ORGANIZATION",
+            "start": 384
+          }
+        ],
+        "false_positive": 2,
+        "id": "rd03_amoxicillin_and_allergy",
+        "preserved": {
+          "clinical_finding": 1,
+          "diagnosis": 1,
+          "generic_relation": 1,
+          "medication": 5,
+          "medication_dose": 1,
+          "speaker_role": 5,
+          "symptom": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 125,
+            "entity_type": "NRP",
+            "start": 116
+          },
+          {
+            "end": 195,
+            "entity_type": "NRP",
+            "start": 186
+          }
+        ],
+        "false_positive": 2,
+        "id": "rd04_drug_lowercase_control",
+        "preserved": {
+          "medication": 1,
+          "speaker_role": 5
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 70,
+            "entity_type": "PERSON",
+            "start": 67
+          },
+          {
+            "end": 116,
+            "entity_type": "PERSON",
+            "start": 109
+          },
+          {
+            "end": 157,
+            "entity_type": "NRP",
+            "start": 148
+          },
+          {
+            "end": 217,
+            "entity_type": "NRP",
+            "start": 208
+          }
+        ],
+        "false_positive": 4,
+        "id": "rd05_family_words",
+        "preserved": {
+          "clinical_value": 1,
+          "diagnosis": 2,
+          "generic_relation": 3,
+          "speaker_role": 5
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 118,
+            "entity_type": "NRP",
+            "start": 109
+          }
+        ],
+        "false_positive": 1,
+        "id": "rt01_patient_corrects_side",
+        "preserved": {
+          "clinical_duration": 1,
+          "clinical_finding": 1,
+          "clinical_term": 1,
+          "speaker_role": 5
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 100,
+            "entity_type": "NRP",
+            "start": 91
+          },
+          {
+            "end": 371,
+            "entity_type": "NRP",
+            "start": 362
+          }
+        ],
+        "false_positive": 2,
+        "id": "sn01_sore_throat_no_safety_net",
+        "preserved": {
+          "clinical_duration": 1,
+          "clinical_finding": 1,
+          "diagnosis": 1,
+          "medication": 1,
+          "speaker_role": 7,
+          "symptom": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 132,
+            "entity_type": "NRP",
+            "start": 123
+          },
+          {
+            "end": 207,
+            "entity_type": "PERSON",
+            "start": 201
+          },
+          {
+            "end": 232,
+            "entity_type": "NRP",
+            "start": 223
+          }
+        ],
+        "false_positive": 2,
+        "id": "sn02_chest_infection_no_safety_net",
+        "preserved": {
+          "clinical_duration": 1,
+          "clinical_finding": 1,
+          "clinical_value": 2,
+          "diagnosis": 1,
+          "medication": 1,
+          "speaker_role": 4
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 144,
+            "entity_type": "NRP",
+            "start": 135
+          }
+        ],
+        "false_positive": 1,
+        "id": "sn03_safety_net_given",
+        "preserved": {
+          "generic_relation": 2,
+          "medication": 1,
+          "speaker_role": 2,
+          "symptom": 1
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 153,
+            "entity_type": "ORGANIZATION",
+            "start": 144
+          },
+          {
+            "end": 177,
+            "entity_type": "NRP",
+            "start": 168
+          }
+        ],
+        "false_positive": 2,
+        "id": "sn04_partial_safety_net",
+        "preserved": {
+          "diagnosis": 1,
+          "medication": 1,
+          "speaker_role": 3
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 69,
+            "entity_type": "NRP",
+            "start": 60
+          },
+          {
+            "end": 213,
+            "entity_type": "NRP",
+            "start": 204
+          }
+        ],
+        "false_positive": 2,
+        "id": "tn01_plan_not_done",
+        "preserved": {
+          "clinical_finding": 1,
+          "clinical_term": 1,
+          "clinical_value": 1,
+          "speaker_role": 4
+        },
+        "required": {}
+      },
+      {
+        "detections": [
+          {
+            "end": 63,
+            "entity_type": "NRP",
+            "start": 54
+          },
+          {
+            "end": 73,
+            "entity_type": "NRP",
+            "start": 67
+          }
+        ],
+        "false_positive": 2,
+        "id": "tn02_statin_to_consider",
+        "preserved": {
+          "clinical_value": 1,
+          "medication": 1,
+          "speaker_role": 3
+        },
+        "required": {}
+      }
+    ],
+    "failures": [
+      {
+        "category": "generic_relation",
+        "detections": [
+          {
+            "end": 82,
+            "start": 79
+          }
+        ],
+        "id": "ma01_confusion_daughter_reports",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 82,
+          "start": 79
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 437,
+            "start": 428
+          }
+        ],
+        "id": "ma01_confusion_daughter_reports",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 437,
+          "start": 428
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 249,
+            "start": 240
+          }
+        ],
+        "id": "ma02_partner_reports_snoring",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 249,
+          "start": 240
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 150,
+            "start": 141
+          }
+        ],
+        "id": "ng01_headache_negations_dose",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 150,
+          "start": 141
+        }
+      },
+      {
+        "category": "medication",
+        "detections": [
+          {
+            "end": 323,
+            "start": 314
+          }
+        ],
+        "id": "ng01_headache_negations_dose",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 323,
+          "start": 314
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 394,
+            "start": 385
+          }
+        ],
+        "id": "ng01_headache_negations_dose",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 394,
+          "start": 385
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 484,
+            "start": 475
+          }
+        ],
+        "id": "ng01_headache_negations_dose",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 484,
+          "start": 475
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 143,
+            "start": 134
+          }
+        ],
+        "id": "ng02_chest_pain_negations",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 143,
+          "start": 134
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 348,
+            "start": 339
+          }
+        ],
+        "id": "ng02_chest_pain_negations",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 348,
+          "start": 339
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 123,
+            "start": 114
+          }
+        ],
+        "id": "ng03_no_allergies_one_intolerance",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 123,
+          "start": 114
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 118,
+            "start": 109
+          }
+        ],
+        "id": "rd01_ramipril_utterance_start",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 118,
+          "start": 109
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 188,
+            "start": 179
+          }
+        ],
+        "id": "rd01_ramipril_utterance_start",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 188,
+          "start": 179
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 116,
+            "start": 107
+          }
+        ],
+        "id": "rd02_sertraline_utterance_start",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 116,
+          "start": 107
+        }
+      },
+      {
+        "category": "medication",
+        "detections": [
+          {
+            "end": 173,
+            "start": 163
+          }
+        ],
+        "id": "rd02_sertraline_utterance_start",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 173,
+          "start": 163
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 208,
+            "start": 199
+          }
+        ],
+        "id": "rd02_sertraline_utterance_start",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 208,
+          "start": 199
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 285,
+            "start": 276
+          }
+        ],
+        "id": "rd02_sertraline_utterance_start",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 285,
+          "start": 276
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 227,
+            "start": 218
+          }
+        ],
+        "id": "rd03_amoxicillin_and_allergy",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 227,
+          "start": 218
+        }
+      },
+      {
+        "category": "medication",
+        "detections": [
+          {
+            "end": 398,
+            "start": 384
+          }
+        ],
+        "id": "rd03_amoxicillin_and_allergy",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 398,
+          "start": 384
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 125,
+            "start": 116
+          }
+        ],
+        "id": "rd04_drug_lowercase_control",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 125,
+          "start": 116
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 195,
+            "start": 186
+          }
+        ],
+        "id": "rd04_drug_lowercase_control",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 195,
+          "start": 186
+        }
+      },
+      {
+        "category": "generic_relation",
+        "detections": [
+          {
+            "end": 70,
+            "start": 67
+          }
+        ],
+        "id": "rd05_family_words",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 70,
+          "start": 67
+        }
+      },
+      {
+        "category": "generic_relation",
+        "detections": [
+          {
+            "end": 116,
+            "start": 109
+          }
+        ],
+        "id": "rd05_family_words",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 116,
+          "start": 109
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 157,
+            "start": 148
+          }
+        ],
+        "id": "rd05_family_words",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 157,
+          "start": 148
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 217,
+            "start": 208
+          }
+        ],
+        "id": "rd05_family_words",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 217,
+          "start": 208
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 118,
+            "start": 109
+          }
+        ],
+        "id": "rt01_patient_corrects_side",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 118,
+          "start": 109
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 100,
+            "start": 91
+          }
+        ],
+        "id": "sn01_sore_throat_no_safety_net",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 100,
+          "start": 91
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 371,
+            "start": 362
+          }
+        ],
+        "id": "sn01_sore_throat_no_safety_net",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 371,
+          "start": 362
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 132,
+            "start": 123
+          }
+        ],
+        "id": "sn02_chest_infection_no_safety_net",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 132,
+          "start": 123
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 232,
+            "start": 223
+          }
+        ],
+        "id": "sn02_chest_infection_no_safety_net",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 232,
+          "start": 223
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 144,
+            "start": 135
+          }
+        ],
+        "id": "sn03_safety_net_given",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 144,
+          "start": 135
+        }
+      },
+      {
+        "category": "medication",
+        "detections": [
+          {
+            "end": 153,
+            "start": 144
+          }
+        ],
+        "id": "sn04_partial_safety_net",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 153,
+          "start": 144
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 177,
+            "start": 168
+          }
+        ],
+        "id": "sn04_partial_safety_net",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 177,
+          "start": 168
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 69,
+            "start": 60
+          }
+        ],
+        "id": "tn01_plan_not_done",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 69,
+          "start": 60
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 213,
+            "start": 204
+          }
+        ],
+        "id": "tn01_plan_not_done",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 213,
+          "start": 204
+        }
+      },
+      {
+        "category": "speaker_role",
+        "detections": [
+          {
+            "end": 63,
+            "start": 54
+          }
+        ],
+        "id": "tn02_statin_to_consider",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 63,
+          "start": 54
+        }
+      },
+      {
+        "category": "medication",
+        "detections": [
+          {
+            "end": 73,
+            "start": 67
+          }
+        ],
+        "id": "tn02_statin_to_consider",
+        "kind": "preserve_false_positive",
+        "offsets": {
+          "end": 73,
+          "start": 67
+        }
+      }
+    ],
+    "totals": {
+      "false_positive": 36,
+      "preserve_checked": 187
+    }
+  },
+  "candidate": {
+    "overlap_policy_note": "union uses filtered analyzer output; Presidio may already deduplicate contained spans upstream",
+    "overlay": {
+      "allowlist": [
+        "Clarithromycin",
+        "Clinician",
+        "Dad",
+        "Grandad",
+        "Ibuprofen",
+        "Mum",
+        "Oxygen",
+        "Paracetamol",
+        "Sertraline",
+        "St Thomas Hospital",
+        "St Thomas' Hospital",
+        "St Thomas\u2019 Hospital",
+        "Statin"
+      ],
+      "overlap_policy": "union",
+      "schema_version": 1,
+      "threshold": 0.35
+    },
+    "scores": {
+      "by_category": {
+        "clinical_duration": {
+          "preserve_checked": 6
+        },
+        "clinical_finding": {
+          "preserve_checked": 6
+        },
+        "clinical_term": {
+          "preserve_checked": 8
+        },
+        "clinical_value": {
+          "preserve_checked": 9
+        },
+        "diagnosis": {
+          "preserve_checked": 8
+        },
+        "generic_relation": {
+          "preserve_checked": 10
+        },
+        "medication": {
+          "preserve_checked": 22
+        },
+        "medication_dose": {
+          "preserve_checked": 6
+        },
+        "speaker_role": {
+          "preserve_checked": 99
+        },
+        "symptom": {
+          "preserve_checked": 12
+        },
+        "treatment": {
+          "preserve_checked": 1
+        }
+      },
+      "cases": [
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "dn01_toothache",
+          "preserved": {
+            "clinical_term": 1,
+            "speaker_role": 4,
+            "treatment": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "dn02_extraction_aftercare",
+          "preserved": {
+            "clinical_duration": 1,
+            "clinical_term": 1,
+            "medication": 1,
+            "speaker_role": 4
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "ds01_dose_change_old_new",
+          "preserved": {
+            "clinical_term": 1,
+            "clinical_value": 1,
+            "medication": 1,
+            "medication_dose": 2,
+            "speaker_role": 3
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "dx01_no_diagnosis_given",
+          "preserved": {
+            "clinical_duration": 1,
+            "clinical_value": 1,
+            "speaker_role": 4,
+            "symptom": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "ma01_confusion_daughter_reports",
+          "preserved": {
+            "clinical_term": 1,
+            "generic_relation": 3,
+            "speaker_role": 6,
+            "symptom": 2
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "ma02_partner_reports_snoring",
+          "preserved": {
+            "clinical_term": 1,
+            "generic_relation": 1,
+            "speaker_role": 4,
+            "symptom": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "ng01_headache_negations_dose",
+          "preserved": {
+            "clinical_duration": 1,
+            "clinical_value": 1,
+            "diagnosis": 1,
+            "medication": 2,
+            "medication_dose": 1,
+            "speaker_role": 9,
+            "symptom": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "ng02_chest_pain_negations",
+          "preserved": {
+            "clinical_finding": 1,
+            "diagnosis": 1,
+            "medication": 1,
+            "speaker_role": 7,
+            "symptom": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "ng03_no_allergies_one_intolerance",
+          "preserved": {
+            "medication": 4,
+            "speaker_role": 3,
+            "symptom": 2
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "rd01_ramipril_utterance_start",
+          "preserved": {
+            "clinical_term": 1,
+            "clinical_value": 1,
+            "medication": 1,
+            "speaker_role": 5
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "rd02_sertraline_utterance_start",
+          "preserved": {
+            "medication": 1,
+            "medication_dose": 2,
+            "speaker_role": 7,
+            "symptom": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "rd03_amoxicillin_and_allergy",
+          "preserved": {
+            "clinical_finding": 1,
+            "diagnosis": 1,
+            "generic_relation": 1,
+            "medication": 5,
+            "medication_dose": 1,
+            "speaker_role": 5,
+            "symptom": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "rd04_drug_lowercase_control",
+          "preserved": {
+            "medication": 1,
+            "speaker_role": 5
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "rd05_family_words",
+          "preserved": {
+            "clinical_value": 1,
+            "diagnosis": 2,
+            "generic_relation": 3,
+            "speaker_role": 5
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "rt01_patient_corrects_side",
+          "preserved": {
+            "clinical_duration": 1,
+            "clinical_finding": 1,
+            "clinical_term": 1,
+            "speaker_role": 5
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "sn01_sore_throat_no_safety_net",
+          "preserved": {
+            "clinical_duration": 1,
+            "clinical_finding": 1,
+            "diagnosis": 1,
+            "medication": 1,
+            "speaker_role": 7,
+            "symptom": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "sn02_chest_infection_no_safety_net",
+          "preserved": {
+            "clinical_duration": 1,
+            "clinical_finding": 1,
+            "clinical_value": 2,
+            "diagnosis": 1,
+            "medication": 1,
+            "speaker_role": 4
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "sn03_safety_net_given",
+          "preserved": {
+            "generic_relation": 2,
+            "medication": 1,
+            "speaker_role": 2,
+            "symptom": 1
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "sn04_partial_safety_net",
+          "preserved": {
+            "diagnosis": 1,
+            "medication": 1,
+            "speaker_role": 3
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "tn01_plan_not_done",
+          "preserved": {
+            "clinical_finding": 1,
+            "clinical_term": 1,
+            "clinical_value": 1,
+            "speaker_role": 4
+          },
+          "required": {}
+        },
+        {
+          "detections": [],
+          "false_positive": 0,
+          "id": "tn02_statin_to_consider",
+          "preserved": {
+            "clinical_value": 1,
+            "medication": 1,
+            "speaker_role": 3
+          },
+          "required": {}
+        }
+      ],
+      "failures": [],
+      "totals": {
+        "preserve_checked": 187
+      }
+    }
+  },
+  "provenance": {
+    "baseline_overlap_policy": "existing_presidio_app_filter_and_overlap",
+    "baseline_threshold": 0.35,
+    "benchmark_harness_sha256": "49e35842d8debd82bf70bc35116061762ef0337e3c4e00c66e49b63aea14953e",
+    "candidate_overlay_sha256": "31f0831deba2a422e81e3da6de5d2357dbea74f7bc0ac0ea02812683410abdd1",
+    "corpus_sha256": "b1b4b2d93c9a768b44cd5022137837d2fe36ccdf2da9af45b0a912cd5bed723e",
+    "native_config_sha256": "f3f6af217ed53ead96914913f438e07e9e37138a8cf29733f7c47e4e09952f93",
+    "native_model": "en_core_web_sm",
+    "redaction_policy_sha256": "5d5ee33205ec00d1f1fbcf752e9b3bbf8f8cacdf42475f409105b567a71d809e",
+    "redaction_service_sha256": "980895a6819f6ec1e9c8bd2716ce0e3d8b747c1f91764d4d6627909b6c5d0cea",
+    "versions": {
+      "PyYAML": "6.0.3",
+      "en-core-web-sm": "3.8.0",
+      "presidio-analyzer": "2.2.360",
+      "spacy": "3.8.11"
+    }
+  },
+  "schema_version": 1
+}

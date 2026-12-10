@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "threshold": 0.35,
+  "allowlist": [
+    "Clarithromycin",
+    "Clinician",
+    "Dad",
+    "Grandad",
+    "Ibuprofen",
+    "Mum",
+    "Oxygen",
+    "Paracetamol",
+    "Sertraline",
+    "Statin"
+  ],
+  "overlap_policy": "existing"
+}

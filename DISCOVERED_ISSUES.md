@@ -919,3 +919,65 @@ Reconciled on 19 October 2026 against `97da191926db1da74fdf741e01f4f8490d60f6c8`
 - Impact: overlapping findings can leave part of a detected identifier visible in the redacted text.
 - Scope: detector tuning investigation. The resolver is shared with the REST adapter and needs separate regression coverage.
 - Follow-up: test that crossing overlaps protect the full detected range and preserve reidentification behavior in both adapters.
+
+### DOCUMENT-SELECTION-ASYNC-ASSERTION-DRIFT — 2026-12-07
+
+- Discovery commit: `9642bea`.
+- Location: `tests/test_admin_ui.py::test_transcribe_frontend_uses_global_template_selector_for_generation_controls` and `app/static/js/transcribe/documents.js::selectDocumentFromUi`.
+- Observed problem: the static test expects `const selectDocumentFromUi = async (kind, documentId) => {`. The baseline implementation uses a synchronous wrapper that returns and reuses the promise from `selectDocumentWithIntent`.
+- Impact: the assertion fails before the test reaches later generation-control checks.
+- Scope: document selection is outside the empty-workspace startup change.
+- Follow-up: check that duplicate selections reuse the pending promise and that a newer selection takes precedence, then align the assertion with that behavior.
+
+### NATIVE-REDACTION-LEGACY-MEDICATION-NAME-COLLISION — 2026-12-09
+
+- Discovery commit: `c14a306` with the existing four-term native policy in the working tree.
+- Location: `app/services/redaction_policy.py::is_native_false_positive_exemption`.
+- Observed problem: when `Statin` was used as a synthetic surname in `Statin was seen today.`, the pinned recognizer returned `NRP`. The existing four-term check suppressed that finding without medicine context. When the detector classified the term as `PERSON` in `Mr Statin attended.`, it remained masked.
+- Impact: an existing medication exemption can leave a name visible when spaCy assigns it another entity type.
+- Scope: the 500-medicine update adds context checks to new terms and retains the four legacy rules for baseline comparison.
+- Follow-up: trial and verify context checks for legacy terms using name collisions and the existing medication cases.
+
+### NATIVE-EMAIL-PUBLIC-SUFFIX-FETCH — 2026-12-09
+
+- Discovery commit: `c14a306` with the native redaction benchmark in the working tree.
+- Location: Presidio's `EmailRecognizer.validate_result`, which calls `tldextract.extract(pattern_text)`.
+- Observed problem: the first email check in the synthetic corpus attempted to download the public suffix list when the cache was unavailable. The sandbox denied the requests and the library fell back to its bundled list. The requests were for the reference list URLs and did not include the addresses extracted from the transcripts.
+- Impact: a cold email scan can cause outbound reference requests and add startup latency. An offline scan uses the bundled snapshot.
+- Scope: the synthetic transcript update leaves the runtime recognizer unchanged.
+- Follow-up: pin the suffix data used by the native recognizer and test that cold-start email detection works with outbound networking disabled.
+
+### NATIVE-REDACTION-SPOKEN-CALENDAR-DATES — 2026-12-09
+
+- Discovery commit: `c14a306` with the native redaction benchmark in the working tree.
+- Location: `app/services/redaction_policy.py::_is_non_identifying_datetime` and `_is_concrete_datetime`.
+- Observed problem: on synthetic text, Presidio detected `six July` and `the third of April` as dates, but the filter discarded them. It treated `six July` as a spelled-number time phrase. For `seventh of June`, Presidio detected only `June` and the filter discarded that span as well.
+- Impact: explicit calendar dates written out by speech recognition can remain visible.
+- Scope: the current task explains the detections and corrects the benchmark's clinician-title labels.
+- Follow-up: detect a complete spoken day and month together and keep that span through filtering. Verify that relative expressions and clinical quantities still remain visible.
+- Resolution: a native day-first calendar recognizer now covers the three spoken dates in the v7 corpus. The same-corpus comparison found no additional false positives or loss of existing identifier coverage. Relative timing and clinical quantities are covered by focused regression tests.
+
+### NATIVE-REDACTION-PARTIAL-STREET-ADDRESSES — 2026-12-09
+
+- Discovery commit: `c14a306` with the native redaction benchmark in the working tree.
+- Location: `app/redaction/presidio_config.yaml::STREET_ADDRESS_PHRASE` and `app/services/redaction_policy.py::_has_address_evidence`.
+- Observed problem: the native street pattern omits the leading house number and lacks `Walk` and `Rise` in its suffix list. Three synthetic addresses leaked some of the house number, street, or town despite their postcodes being masked.
+- Impact: postcode detection alone can leave identifying address components visible.
+- Scope: no native recognizer change in the clinician-title benchmark update.
+- Follow-up: test a bounded UK address recognizer for house or flat number, street, and optional town and postcode, with private-address cues and coverage tests for nearby medical text.
+- Resolution: the native street recognizer uses bounded address evidence, and the native overlap resolver adds missing coverage from recognised address spans. The combined v10 synthetic trial fully masks all 21 labelled postal addresses and both standalone postcodes, with the same labelled false positives as the baseline. House and flat numbers are optional in address scoring.
+
+### NATIVE-REDACTION-PUBLIC-HOSPITAL-MASK — 2026-12-09
+
+- Observed at `c14a306` with corpus v10 in the working tree.
+- The native Presidio path in `app/services/redaction.py::_detect_with_presidio` masks the synthetic public location `St Cuthbert’s Hospital` with the same offsets in all four v10 trials, including the baseline with both address changes disabled.
+- A public care location can be lost from the redacted transcript.
+- The address round protects private street and postcode coverage and excludes hospital and clinic names from the new street rule.
+- Evaluate public hospital preservation separately against private addresses and nearby personal names.
+
+### SCRIBE-SIDEBAR-FIRST-SAVE-ORDER — 2026-12-07
+
+- Discovery commit: `9642bea`.
+- Location: `tests/test_csrf_browser.py::test_first_save_moves_open_consultation_in_sidebar` and the Scribe consultation rail in `app/static/js/transcribe/app.js`.
+- Observed problem: after the synthetic first Working note save returns HTTP 200, the open Recent consultations rail keeps `Already saved` above `First save pending`. The test expects the newly saved consultation to move to the top. The same failure reproduced in a clean archive of the committed branch.
+- Resolution: the timestamp is persisted before the save returns, and the open rail reorders on the next workspace refresh. The direct API save bypasses the editor's immediate refresh. The test's default five-second assertion could expire before the idle stream's five-second refresh completed. The test now checks the saved timestamp and allows time for the refresh, then verifies the order and selection.

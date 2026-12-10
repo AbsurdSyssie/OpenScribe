@@ -57,6 +57,10 @@ The suite contains ordinary pytest tests plus markers for behavior that needs sp
 
 Do not add tests that call public provider endpoints or the public internet during the normal suite.
 
+## Synthetic native redaction benchmark
+
+Use the [synthetic redaction benchmark](../plans/redaction-work/README.md) to compare the built-in detector with experimental configurations. The benchmark runs the local Presidio model, scores hand-labelled character spans, and reports missed identifiers and preserved terms that were masked. Run it only on synthetic transcripts. The benchmark needs the installed runtime dependencies and makes no database or provider requests.
+
 ## On-demand synthetic performance comparison
 
 `scripts/perf/bench.py` compares two Git refs on one host with the same synthetic

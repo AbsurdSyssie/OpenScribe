@@ -1,0 +1,102 @@
+name: MDT branch verification
+
+on:
+  push:
+    branches:
+      - codex/mdt-mode
+  pull_request:
+    paths:
+      - app/**
+      - tests/**
+      - alembic/**
+      - alembic.ini
+      - requirements*.txt
+      - scripts/audit_api_auth.py
+      - docs/**
+      - plans/mdt-mode.md
+      - .github/scripts/check-operational-docs.py
+      - .github/workflows/mdt-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mdt-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mdt-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ambient
+          POSTGRES_PASSWORD: ambient
+          POSTGRES_DB: ambient_scribe
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ambient -d ambient_scribe"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      APP_ENV: test
+      COOKIE_SECURE_MODE: auto
+      HSTS_SOURCE: app
+      DATABASE_URL: postgresql+psycopg://ambient:ambient@localhost:5432/ambient_scribe
+      TEST_DATABASE_URL: postgresql+psycopg://ambient:ambient@localhost:5432/ambient_scribe_test
+      RATE_LIMIT_STORAGE_URL: redis://localhost:6379/0
+      TEST_RATE_LIMIT_STORAGE_URL: redis://localhost:6379/15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Install project test dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+
+      - name: Validate maintained documentation
+        run: .venv/bin/python .github/scripts/check-operational-docs.py
+
+      - name: Run MDT and adjacent transcription tests
+        run: |
+          .venv/bin/pytest -q tests/test_mdt_*.py \
+            tests/test_stt_diarization.py \
+            tests/test_diarisation_content_preservation.py \
+            tests/test_provider_response_bounds.py
+
+      - name: Verify migration history
+        run: .venv/bin/pytest -q tests/test_migrations.py
+
+      - name: Audit API authorization
+        # This must stay sequential with pytest: both hold the infrastructure lock.
+        run: .venv/bin/python scripts/audit_api_auth.py

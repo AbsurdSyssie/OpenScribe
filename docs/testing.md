@@ -57,6 +57,20 @@ The suite contains ordinary pytest tests plus markers for behavior that needs sp
 
 Do not add tests that call public provider endpoints or the public internet during the normal suite.
 
+## MDT branch verification
+
+The [MDT branch workflow](../.github/workflows/mdt-tests.yml) runs on pushes to
+`codex/mdt-mode`, relevant pull requests, and manual dispatch. It uses disposable
+PostgreSQL and Redis service containers with separate application and test
+databases. It installs `requirements-dev.txt` into a project virtual environment
+and runs the MDT tests, adjacent transcription checks, migration tests, and API
+authorization audit. The audit and pytest commands run sequentially and retain
+the normal infrastructure lock and database isolation guards.
+
+A successful workflow verifies the automated checks at its commit. It does not
+replace the two-browser, real-device, Teams, transcription-latency, and patient
+boundary checks in the [MDT release plan](../plans/mdt-mode.md).
+
 ## On-demand synthetic performance comparison
 
 `scripts/perf/bench.py` compares two Git refs on one host with the same synthetic

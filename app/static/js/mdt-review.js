@@ -127,8 +127,27 @@
       whole: $("[data-review-whole]"), assignment: $("[data-review-assignment]"), patient: $("[data-review-patient]"),
       assign: $("[data-review-assign]"), needs: $("[data-review-needs]"), exclude: $("[data-review-exclude]"),
       ranges: $("[data-review-ranges]"),
+      deleteContext: $("[data-review-delete-context]"),
+      deleteContextTitle: $("[data-review-delete-context-title]"),
+      deleteContextCopy: $("[data-review-delete-context-copy]"),
+      deleteSelectionCount: $("[data-review-delete-selection-count]"),
+      deleteAdd: $("[data-review-delete-add]"),
+      deleteRemove: $("[data-review-delete-remove]"),
+      deleteCancel: $("[data-review-delete-cancel]"),
+      deleteAssertExclusive: $("[data-review-delete-assert-exclusive]"),
+      deleteReviewShared: $("[data-review-delete-review-shared]"),
+      deleteSelected: $("[data-review-delete-selected]"),
+      deleteConfirm: $("[data-review-delete-confirm]"),
+      deleteConfirmTitle: $("[data-review-delete-confirm-title]"),
+      deleteConfirmCopy: $("[data-review-delete-confirm-copy]"),
+      deleteAudioParts: $("[data-review-delete-audio-parts]"),
+      deleteAudioWarning: $("[data-review-delete-audio-warning]"),
+      deleteConfirmButton: $("[data-review-delete-confirm-button]"),
+      deleteConfirmCancel: $("[data-review-delete-confirm-cancel]"),
     };
-    if (Object.values(nodes).some((node) => !node)) throw new Error("Transcript review markup is incomplete");
+    if (Object.entries(nodes).some(([key, node]) => !node && !key.startsWith("delete"))) {
+      throw new Error("Transcript review markup is incomplete");
+    }
 
     const basePath = `/api/v1/mdt/meetings/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}/transcript-results`;
     let mounted = true;
@@ -140,6 +159,7 @@
     let activeResultId = "";
     let activeText = "";
     let activeTextNode = null;
+    let activePart = null;
     let activeRevision = 0;
     let activeRanges = [];
     let turnRanges = [];
@@ -149,6 +169,18 @@
     let nextCursor = null;
     let resultRequestBusy = false;
     const controllers = new Set();
+    const deletionUi = Boolean(nodes.deleteContext && nodes.deleteContextTitle && nodes.deleteContextCopy
+      && nodes.deleteSelectionCount && nodes.deleteAdd && nodes.deleteRemove && nodes.deleteCancel
+      && nodes.deleteAssertExclusive && nodes.deleteReviewShared
+      && nodes.deleteSelected && nodes.deleteConfirm && nodes.deleteConfirmTitle && nodes.deleteConfirmCopy
+      && nodes.deleteAudioParts && nodes.deleteAudioWarning && nodes.deleteConfirmButton && nodes.deleteConfirmCancel);
+    let sourceFilterId = null;
+    let deletionContext = null;
+    let deletionSelections = new Map();
+    let deletionViewGeneration = 0;
+    let deletionRequiresReload = false;
+    let pendingDeletionConfirmation = null;
+    let participantDeletionPending = false;
 
     function readEpoch() {
       const value = options.getControllerEpoch?.();
@@ -158,6 +190,192 @@
     function setStatus(message, tone = "") {
       nodes.status.textContent = message;
       nodes.status.dataset.tone = tone;
+    }
+
+    function roomGeneration() {
+      try { return options.getRoomGeneration?.() ?? null; } catch { return null; }
+    }
+
+    function clearDeleteConfirmation({ releaseParticipant = false } = {}) {
+      if (!deletionUi) return;
+      nodes.deleteConfirm.hidden = true;
+      nodes.deleteAudioParts.replaceChildren();
+      nodes.deleteAudioParts.hidden = true;
+      nodes.deleteAudioWarning.hidden = true;
+      pendingDeletionConfirmation = null;
+      if (mounted && panelOpen) renderParts();
+      if (releaseParticipant && participantDeletionPending) {
+        participantDeletionPending = false;
+        void options.onParticipantDeletionFinish?.({
+          participantId: deletionContext?.participantId || null, sent: true, completed: false,
+        });
+      }
+    }
+
+    function clearDeletionContext({ clearSelections = true } = {}) {
+      clearDeleteConfirmation({ releaseParticipant: true });
+      deletionContext = null;
+      sourceFilterId = null;
+      deletionViewGeneration += 1;
+      if (clearSelections) deletionSelections = new Map();
+      deletionRequiresReload = false;
+      if (deletionUi) {
+        nodes.deleteContext.hidden = true;
+        nodes.deleteSelected.hidden = true;
+        nodes.deleteRemove.hidden = true;
+        nodes.deleteAdd.disabled = true;
+      }
+    }
+
+    function renderDeletionSelections() {
+      if (!deletionUi || !deletionContext) return;
+      let rangeCount = 0;
+      for (const row of deletionSelections.values()) rangeCount += row.ranges.length;
+      nodes.deleteSelectionCount.textContent = rangeCount
+        ? `${rangeCount} text selection${rangeCount === 1 ? "" : "s"} queued for ${deletionContext.displayName}.`
+        : "No transcript selections queued yet.";
+      nodes.deleteRemove.disabled = !rangeCount || resultRequestBusy || deletionRequiresReload;
+    }
+
+    function renderDeletionContext() {
+      if (!deletionUi) return;
+      const active = Boolean(deletionContext);
+      nodes.deleteContext.hidden = !active;
+      nodes.deleteSelected.hidden = active;
+      if (!active) return;
+      nodes.deleteContextTitle.textContent = deletionContext.exclusive
+        ? `Remove ${deletionContext.displayName} and delete their contribution`
+        : `Select ${deletionContext.displayName}’s speech to delete`;
+      nodes.deleteContextCopy.textContent = deletionContext.exclusive
+        ? "You confirmed this microphone was used only by this participant. Confirm the irreversible removal below. Completed drafts remain available with a warning."
+        : deletionContext.ownershipUncertain
+          ? "The source record does not establish who else may have used this microphone. Choose whether it was used only by this participant, or review speech from this microphone to select ranges. Cancel leaves the participant and contribution unchanged."
+        : "Choose saved transcript ranges from this microphone, then remove room access and delete those selections together. Speaker labels do not identify attendees. Completed drafts remain available with a warning.";
+      nodes.deleteAdd.hidden = deletionContext.exclusive;
+      nodes.deleteRemove.hidden = deletionContext.exclusive;
+      nodes.deleteAssertExclusive.hidden = !deletionContext.ownershipUncertain;
+      nodes.deleteReviewShared.hidden = !deletionContext.ownershipUncertain;
+      nodes.deleteCancel.hidden = false;
+      renderDeletionSelections();
+      if (deletionContext.exclusive && !pendingDeletionConfirmation) {
+        nodes.deleteSelectionCount.textContent = "All saved speech from this microphone will be deleted. A source with other declared attendees cannot be deleted this way.";
+      }
+    }
+
+    function confirmationMessage(snapshot, audioCoverage = null) {
+      if (audioCoverage?.items?.length) {
+        const audioParts = audioCoverage.items;
+        nodes.deleteConfirmTitle.textContent = "Confirm deletion of wider audio parts";
+        const additional = audioCoverage.additionalPartCount;
+        nodes.deleteConfirmCopy.textContent = `The selected speech overlaps ${audioParts.length}${additional ? ` listed plus ${additional} additional` : ""} whole audio part${audioParts.length + additional === 1 ? "" : "s"}. Deleting them may also delete another voice from the retained audio. Other independently attributed transcript text will be preserved. Completed drafts will remain and show a warning.`;
+        nodes.deleteAudioParts.replaceChildren();
+        for (const part of audioParts) {
+          const item = document.createElement("li");
+          const seconds = part.sample_count / part.sample_rate;
+          item.textContent = `Source ${part.source_id.slice(0, 8)} · capture ${part.capture_epoch} · part ${part.sequence_no} · ${seconds.toFixed(1)} seconds`;
+          nodes.deleteAudioParts.append(item);
+        }
+        nodes.deleteAudioParts.hidden = false;
+        nodes.deleteAudioWarning.hidden = false;
+        nodes.deleteConfirmButton.textContent = "Delete speech and whole audio parts";
+        return;
+      }
+      nodes.deleteConfirmTitle.textContent = snapshot.exclusive
+        ? "Confirm exclusive microphone deletion" : "Confirm contribution deletion";
+      nodes.deleteConfirmCopy.textContent = snapshot.exclusive
+        ? `Remove ${snapshot.displayName}’s room access and delete the contribution from this microphone, based on your confirmation that it was used only by this participant? This cannot be undone. Completed drafts remain available with a warning.`
+        : `Permanently delete ${snapshot.rangeCount} selected speech range${snapshot.rangeCount === 1 ? "" : "s"}${snapshot.participantId ? ` and remove ${snapshot.displayName}’s room access` : ""}? Completed drafts remain available with a warning.`;
+      nodes.deleteAudioParts.replaceChildren();
+      nodes.deleteAudioParts.hidden = true;
+      nodes.deleteAudioWarning.hidden = true;
+      nodes.deleteConfirmButton.textContent = snapshot.exclusive
+        ? "Remove and delete contribution" : snapshot.participantId
+          ? "Remove and delete selected speech" : "Delete selected speech";
+    }
+
+    function validDeletionSnapshot(snapshot) {
+      if (!mounted || !snapshot || snapshot.generation !== generation
+          || snapshot.transcriptId !== transcriptId || snapshot.meetingId !== meetingId
+          || snapshot.controllerEpoch !== readEpoch() || snapshot.roomGeneration !== roomGeneration()
+          || (snapshot.participantId && snapshot.sourceId !== sourceFilterId)
+          || snapshot.viewGeneration !== deletionViewGeneration) return false;
+      if (snapshot.participantId && (deletionContext?.participantId !== snapshot.participantId
+          || deletionContext?.sourceId !== snapshot.sourceId)) return false;
+      return snapshot.selections.every((row) => {
+        const part = parts.find((item) => item.result_id === row.result_id);
+        return part && part.source_id === row.source_id && part.capture_epoch === row.capture_epoch;
+      });
+    }
+
+    function currentDeletionOperation(snapshot) {
+      return mounted && snapshot && snapshot.generation === generation
+        && snapshot.transcriptId === transcriptId && snapshot.meetingId === meetingId
+        && snapshot.controllerEpoch === readEpoch() && snapshot.roomGeneration === roomGeneration();
+    }
+
+    function normalizeAffectedAudioParts(details, snapshot) {
+      const items = details?.affected_audio_parts;
+      if (!Array.isArray(items) || !items.length || items.length > 100) return null;
+      const sources = new Set(snapshot.selections.map((item) => item.source_id));
+      if (snapshot.exclusive && snapshot.sourceId) sources.add(snapshot.sourceId);
+      const normalized = [];
+      for (const item of items) {
+        if (!isUuid(item?.receipt_id) || !isUuid(item?.source_id) || !sources.has(item.source_id)
+            || !Number.isSafeInteger(item.capture_epoch) || item.capture_epoch < 1
+            || !Number.isSafeInteger(item.sequence_no) || item.sequence_no < 0
+            || !Number.isSafeInteger(item.sample_count) || item.sample_count < 1 || item.sample_count > 480_000
+            || !Number.isSafeInteger(item.sample_rate) || item.sample_rate !== 16_000) return null;
+        normalized.push({ receipt_id: item.receipt_id, source_id: item.source_id,
+          capture_epoch: item.capture_epoch, sequence_no: item.sequence_no,
+          sample_count: item.sample_count, sample_rate: item.sample_rate });
+      }
+      const additionalPartCount = details.additional_part_count ?? 0;
+      if (!Number.isSafeInteger(additionalPartCount) || additionalPartCount < 0 || additionalPartCount > 1_000) return null;
+      return { items: normalized, additionalPartCount };
+    }
+
+    function deletionSnapshot({ exclusive = false, participantId = null, displayName = "" } = {}) {
+      const selections = exclusive ? [] : deletionContext
+        ? [...deletionSelections.values()].map((row) => ({
+          result_id: row.result_id, expected_revision: row.expected_revision,
+          capture_epoch: row.capture_epoch, source_id: row.source_id,
+          ranges: row.ranges.map((range) => ({ ...range })),
+        }))
+        : activeResultId && selectedRange && activePart ? [{
+          result_id: activeResultId, expected_revision: activeRevision,
+          capture_epoch: activePart.capture_epoch, source_id: activePart.source_id,
+          ranges: [{ ...selectedRange }],
+        }] : [];
+      if (exclusive && (!isUuid(participantId) || !isUuid(sourceFilterId))) return null;
+      if (!exclusive && (!selections.length || selections.some((row) => !isUuid(row.result_id)
+          || !Number.isSafeInteger(row.expected_revision) || !Number.isSafeInteger(row.capture_epoch)
+          || !isUuid(row.source_id) || (deletionContext && row.source_id !== sourceFilterId)
+          || !row.ranges.length || row.ranges.some((range) => !Number.isSafeInteger(range.start)
+            || !Number.isSafeInteger(range.end) || range.start < 0 || range.end <= range.start)))) return null;
+      if (selections.length > 50 || selections.some((row) => row.ranges.length > 100)) return null;
+      const id = window.crypto?.randomUUID?.();
+      if (!isUuid(id)) return null;
+      return {
+        generation, transcriptId, meetingId, controllerEpoch: readEpoch(),
+        roomGeneration: roomGeneration(), sourceId: deletionContext ? sourceFilterId : selections[0]?.source_id || null,
+        viewGeneration: deletionViewGeneration, exclusive,
+        participantId: participantId || deletionContext?.participantId || null,
+        displayName: displayName || deletionContext?.displayName || "", requestId: id, selections,
+        rangeCount: selections.reduce((count, row) => count + row.ranges.length, 0),
+      };
+    }
+
+    function showDeletionConfirmation(snapshot, audioParts = null) {
+      if (!deletionUi || !validDeletionSnapshot(snapshot)) {
+        setStatus("The room or transcript selection changed. Reload it before deleting speech.", "error");
+        return false;
+      }
+      pendingDeletionConfirmation = { snapshot, audioParts };
+      confirmationMessage(snapshot, audioParts);
+      nodes.deleteConfirm.hidden = false;
+      renderParts();
+      nodes.deleteConfirmButton.focus();
+      return true;
     }
 
     function makeRequestController() {
@@ -176,6 +394,7 @@
       activeResultId = "";
       activeText = "";
       activeTextNode = null;
+      activePart = null;
       activeRevision = 0;
       activeRanges = [];
       turnRanges = [];
@@ -199,6 +418,7 @@
       listGeneration += 1;
       resultRequestBusy = false;
       abortRequests();
+      clearDeletionContext();
       clearPart();
       parts = [];
       nextCursor = null;
@@ -270,12 +490,218 @@
       if (!mounted) return;
       updatePatientChoices();
       const state = controlState();
-      nodes.assignment.disabled = !state.editable;
-      nodes.assign.disabled = resultRequestBusy || !assignmentAllowed("assigned", state, nodes.patient.value);
-      nodes.needs.disabled = resultRequestBusy || !assignmentAllowed("needs_assignment", state);
-      nodes.exclude.disabled = resultRequestBusy || !assignmentAllowed("not_patient_related", state);
+      const confirmationOpen = deletionUi && !nodes.deleteConfirm.hidden;
+      nodes.assignment.disabled = !state.editable || Boolean(confirmationOpen);
+      nodes.assign.disabled = resultRequestBusy || Boolean(confirmationOpen) || !assignmentAllowed("assigned", state, nodes.patient.value);
+      nodes.needs.disabled = resultRequestBusy || Boolean(confirmationOpen) || !assignmentAllowed("needs_assignment", state);
+      nodes.exclude.disabled = resultRequestBusy || Boolean(confirmationOpen) || !assignmentAllowed("not_patient_related", state);
+      nodes.whole.disabled = !activeText.length || Boolean(confirmationOpen);
+      if (deletionUi) {
+        const canDelete = state.hasController && Boolean(activeResultId && selectedRange && activePart)
+          && !resultRequestBusy && !deletionRequiresReload && nodes.deleteConfirm.hidden;
+        nodes.deleteSelected.hidden = Boolean(deletionContext);
+        nodes.deleteSelected.disabled = !canDelete;
+        nodes.deleteAdd.hidden = !deletionContext || Boolean(deletionContext.exclusive);
+        nodes.deleteAdd.disabled = !deletionContext || Boolean(deletionContext.exclusive)
+          || !canDelete || activePart?.source_id !== deletionContext?.sourceId;
+        nodes.deleteRemove.hidden = !deletionContext || Boolean(deletionContext.exclusive);
+        nodes.deleteRemove.disabled = !deletionContext || Boolean(deletionContext.exclusive)
+          || deletionSelections.size === 0 || resultRequestBusy || deletionRequiresReload || !nodes.deleteConfirm.hidden;
+        if (deletionContext) nodes.deleteCancel.disabled = resultRequestBusy;
+      }
       if (!state.editable && activeResultId) {
         nodes.selection.textContent = "Assignment changes are unavailable until host control and capture state are known.";
+      }
+    }
+
+    function addSelectedDeletionRange() {
+      if (!deletionContext || deletionContext.exclusive || !selectedRange || !activeResultId || !activePart
+          || activePart.source_id !== deletionContext.sourceId || deletionRequiresReload || resultRequestBusy) return;
+      const existing = deletionSelections.get(activeResultId) || {
+        result_id: activeResultId, expected_revision: activeRevision,
+        capture_epoch: activePart.capture_epoch, source_id: activePart.source_id, ranges: [],
+      };
+      if (existing.expected_revision !== activeRevision || existing.capture_epoch !== activePart.capture_epoch
+          || existing.ranges.some((range) => range.start < selectedRange.end && range.end > selectedRange.start)) {
+        setStatus("This part changed or the selected speech overlaps an earlier selection. Reload the part and review the selections.", "error");
+        return;
+      }
+      existing.ranges.push({ ...selectedRange });
+      existing.ranges.sort((left, right) => left.start - right.start);
+      deletionSelections.set(activeResultId, existing);
+      selectedRange = null;
+      window.getSelection()?.removeAllRanges();
+      nodes.selection.textContent = "Speech added to the removal selection. You can open another part from this microphone.";
+      renderDeletionSelections();
+      updateActionState();
+    }
+
+    function selectedDeletionSnapshot() {
+      const snapshot = deletionSnapshot();
+      if (!snapshot || !snapshot.selections.length) {
+        setStatus("Select speech from this microphone before removing the participant.", "error");
+        return null;
+      }
+      return snapshot;
+    }
+
+    function beginSelectedDeletion() {
+      if (deletionRequiresReload) {
+        setStatus("Reload the transcript part before selecting speech for deletion.", "error");
+        return;
+      }
+      const snapshot = deletionSnapshot();
+      if (!snapshot || !snapshot.selections.length) return;
+      showDeletionConfirmation(snapshot);
+    }
+
+    function beginParticipantDeletion() {
+      if (!deletionContext || resultRequestBusy || deletionRequiresReload) return;
+      const snapshot = deletionContext.exclusive
+        ? deletionSnapshot({ exclusive: true, participantId: deletionContext.participantId,
+          displayName: deletionContext.displayName })
+        : selectedDeletionSnapshot();
+      if (!snapshot) return;
+      showDeletionConfirmation(snapshot);
+    }
+
+    function deletionResponseValid(data) {
+      return data && isUuid(data.operation_id) && typeof data.replayed === "boolean"
+        && Array.isArray(data.result_revisions)
+        && data.result_revisions.every((row) => isUuid(row?.result_id)
+          && Number.isSafeInteger(row.revision) && row.revision >= 1)
+        && Number.isSafeInteger(data.warning_count) && data.warning_count >= 0
+        && typeof data.cleanup_pending === "boolean";
+    }
+
+    async function submitDeletionConfirmation() {
+      const pending = pendingDeletionConfirmation;
+      if (!pending || resultRequestBusy) return;
+      const snapshot = pending.snapshot;
+      if (!validDeletionSnapshot(snapshot)) {
+        clearDeleteConfirmation();
+        setStatus("The room or transcript selection changed. Reload it before deleting speech.", "error");
+        return;
+      }
+      if (snapshot.participantId && !participantDeletionPending) {
+        const accepted = options.onParticipantDeletionStart?.({
+          participantId: snapshot.participantId, sourceId: snapshot.sourceId,
+        });
+        if (accepted === false) {
+          setStatus("Another participant action is in progress. Try again when it finishes.", "error");
+          return;
+        }
+        participantDeletionPending = true;
+      }
+
+      const confirmWiderAudio = Boolean(pending.audioParts?.items?.length);
+      const selections = snapshot.selections.map((row) => ({
+        result_id: row.result_id, expected_revision: row.expected_revision,
+        ranges: row.ranges.map((range) => ({ start: range.start, end: range.end })),
+      }));
+      const body = {
+        request_id: snapshot.requestId,
+        selections,
+        remove_waiting_entry_id: snapshot.participantId,
+        delete_exclusive_source: snapshot.exclusive,
+        confirm_wider_audio: confirmWiderAudio,
+      };
+      const path = `/api/v1/mdt/meetings/${encodeURIComponent(snapshot.transcriptId)}/${encodeURIComponent(snapshot.meetingId)}/contribution-deletions`;
+      const controller = makeRequestController();
+      resultRequestBusy = true;
+      nodes.deleteConfirmButton.disabled = true;
+      nodes.deleteConfirmCancel.disabled = true;
+      renderParts();
+      updateActionState();
+      setStatus("Deleting the selected contribution…");
+      let awaitingAudioConfirmation = false;
+      let completed = false;
+      let refreshAfterDeletion = false;
+      let uncertain = false;
+      try {
+        const { data } = await options.request(path, {
+          method: "POST",
+          headers: { "X-MDT-Controller-Epoch": String(snapshot.controllerEpoch) },
+          body: JSON.stringify(body), signal: controller.signal,
+        });
+        if (!validDeletionSnapshot(snapshot)) return;
+        if (!deletionResponseValid(data)) throw new Error("The deletion response was invalid. Reload the transcript before continuing.");
+        completed = true;
+        refreshAfterDeletion = true;
+        clearDeleteConfirmation();
+        selectedRange = null;
+        window.getSelection()?.removeAllRanges();
+        if (snapshot.participantId) {
+          participantDeletionPending = false;
+          clearDeletionContext({ clearSelections: true });
+          await options.onParticipantDeletionFinish?.({
+            participantId: snapshot.participantId, sent: true, completed: true,
+          });
+          if (!currentDeletionOperation(snapshot)) return;
+        } else {
+          deletionSelections = new Map();
+        }
+        await options.onDeletionComplete?.({ operationId: data.operation_id, resultRevisions: data.result_revisions });
+        if (!currentDeletionOperation(snapshot)) return;
+        const warning = data.warning_count > 0 ? " Affected saved drafts show a contribution-deletion warning." : "";
+        setStatus(`Contribution deleted.${warning}${data.cleanup_pending ? " Audio cleanup is pending." : ""}`, "success");
+      } catch (error) {
+        if (!current(snapshot.generation, snapshot.controllerEpoch) || !validDeletionSnapshot(snapshot)) return;
+        if (error.code === "mdt_deletion_audio_confirmation_required") {
+          const audioParts = normalizeAffectedAudioParts(error.details, snapshot);
+          if (audioParts) {
+            awaitingAudioConfirmation = true;
+            pendingDeletionConfirmation = { snapshot, audioParts };
+            confirmationMessage(snapshot, audioParts);
+            nodes.deleteConfirm.hidden = false;
+            renderParts();
+            nodes.deleteConfirmButton.disabled = false;
+            nodes.deleteConfirmCancel.disabled = false;
+            setStatus("Review the whole audio parts and confirm again to continue.", "error");
+            return;
+          }
+          uncertain = true;
+          setStatus("The server requested wider audio confirmation but did not provide valid part details. Reload the transcript before another selection.", "error");
+        } else if (error.name === "AbortError") {
+          uncertain = true;
+        } else if (!Number.isInteger(error.status) || error.status >= 500
+            || error.code === "mdt_assignment_stale" || error.code === "mdt_deletion_stale") {
+          uncertain = true;
+          setStatus("The deletion result is uncertain or the transcript revision changed. Reload the transcript part before selecting speech again.", "error");
+        } else {
+          setStatus(error.message || "The selected contribution could not be deleted.", "error");
+        }
+        if (uncertain) {
+          deletionRequiresReload = true;
+          selectedRange = null;
+          window.getSelection()?.removeAllRanges();
+        }
+        clearDeleteConfirmation();
+      } finally {
+        controllers.delete(controller);
+        if (currentDeletionOperation(snapshot)) {
+          resultRequestBusy = false;
+          nodes.deleteConfirmButton.disabled = false;
+          nodes.deleteConfirmCancel.disabled = false;
+          renderParts();
+          updateActionState();
+          if (participantDeletionPending && !awaitingAudioConfirmation) {
+            participantDeletionPending = false;
+            await options.onParticipantDeletionFinish?.({
+              participantId: snapshot.participantId, sent: true, completed,
+            });
+          }
+          if (!currentDeletionOperation(snapshot)) return;
+          if (refreshAfterDeletion) {
+            const reopenResultId = activeResultId;
+            clearPart();
+            await loadList();
+            if (!currentDeletionOperation(snapshot)) return;
+            if (reopenResultId && parts.some((row) => row.result_id === reopenResultId)) {
+              await loadDetail(reopenResultId, { allowBusy: true });
+            }
+          }
+        }
       }
     }
 
@@ -320,6 +746,7 @@
         const button = document.createElement("button");
         button.type = "button";
         button.className = "mdt-review-part-button";
+        button.disabled = resultRequestBusy || Boolean(pendingDeletionConfirmation);
         button.setAttribute("aria-current", String(part.result_id === activeResultId));
         const title = document.createElement("span");
         title.className = "mdt-review-part-title";
@@ -349,6 +776,7 @@
     }
 
     function handleSelectionChange() {
+      if (deletionUi && (nodes.deleteConfirm && !nodes.deleteConfirm.hidden || deletionRequiresReload)) return;
       if (!activeResultId || !panelOpen) return;
       const range = selectionOffsets();
       if (!range) {
@@ -369,7 +797,8 @@
     }
 
     function selectCodePointRange(start, end) {
-      if (!activeTextNode || start < 0 || end <= start) return;
+      if (!activeTextNode || deletionRequiresReload || (deletionUi && !nodes.deleteConfirm.hidden)
+          || start < 0 || end <= start) return;
       const utf16Start = codePointOffsetToUtf16(activeText, start);
       const utf16End = codePointOffsetToUtf16(activeText, end);
       if (utf16Start === null || utf16End === null) return;
@@ -392,6 +821,7 @@
 
     function renderDetail(data, part) {
       activeText = data.text;
+      activePart = { ...part };
       activeRevision = data.revision;
       activeRanges = data.ranges;
       turnRanges = validTurnRanges(data.turn_ranges, data.text);
@@ -421,6 +851,7 @@
       const cursor = append ? nextCursor : null;
       const query = new URLSearchParams({ limit: String(RESULT_LIMIT) });
       if (cursor) query.set("after", cursor);
+      if (sourceFilterId) query.set("source_id", sourceFilterId);
       const controller = makeRequestController();
       resultRequestBusy = true;
       nodes.more.disabled = true;
@@ -430,7 +861,8 @@
         if (!current(ticket, expectedEpoch) || view !== listGeneration || !panelOpen) return;
         if (!Array.isArray(data?.items) || data.items.length > RESULT_LIMIT
             || data.items.some((row) => typeof row?.result_id !== "string" || typeof row.source_id !== "string"
-              || !Number.isInteger(row.sequence_no) || typeof row.available_at !== "string")
+              || !Number.isInteger(row.sequence_no) || typeof row.available_at !== "string"
+              || (sourceFilterId && row.source_id !== sourceFilterId))
             || (data.next_cursor !== null && data.next_cursor !== undefined && typeof data.next_cursor !== "string")) {
           throw new Error("Saved transcript parts could not be displayed. Refresh to try again.");
         }
@@ -448,12 +880,16 @@
         if (current(ticket, expectedEpoch) && view === listGeneration) {
           resultRequestBusy = false;
           nodes.more.disabled = false;
+          renderParts();
+          updateActionState();
         }
       }
     }
 
     async function loadDetail(resultId, { allowBusy = false } = {}) {
       if (!mounted || !panelOpen || (resultRequestBusy && !allowBusy) || !parts.some((part) => part.result_id === resultId)) return;
+      if (pendingDeletionConfirmation && !resultRequestBusy) clearDeleteConfirmation({ releaseParticipant: true });
+      if (activeResultId && activeResultId !== resultId) deletionViewGeneration += 1;
       const ticket = generation;
       clearPart();
       const view = detailGeneration;
@@ -468,6 +904,14 @@
         if (!validateDetail(data)) throw new Error("Saved transcript detail was invalid. Reload the part and try again.");
         const part = parts.find((row) => row.result_id === resultId);
         renderDetail(data, part);
+        if (deletionRequiresReload) {
+          deletionRequiresReload = false;
+          deletionSelections = new Map();
+          setStatus("The latest saved transcript was reloaded. Select speech again if you still need to delete a contribution.");
+          renderDeletionSelections();
+          updateActionState();
+          return;
+        }
         setStatus("Saved speech loaded. Assignment changes require host control.");
       } catch (error) {
         if (error.name !== "AbortError" && current(ticket, expectedEpoch) && view === detailGeneration) {
@@ -571,6 +1015,64 @@
       clearReview("Transcript review closed. Saved speech was cleared from this page.");
     }
 
+    function openForDeletion({ sourceId, participantId, displayName, exclusive = false, shared } = {}) {
+      if (!mounted || !deletionUi || !isUuid(sourceId) || !isUuid(participantId)
+          || typeof displayName !== "string" || !displayName.trim()
+          || typeof exclusive !== "boolean" || (shared !== undefined && typeof shared !== "boolean")) {
+        if (mounted) setStatus("Source details are unavailable. Remove access without deleting, or refresh source details.", "error");
+        return false;
+      }
+      syncEpoch();
+      if (readEpoch() === null || !controlState().editable) {
+        setStatus("Reconnect host control before deleting a participant contribution.", "error");
+        return false;
+      }
+      clearDeleteConfirmation({ releaseParticipant: true });
+      const ownershipUncertain = shared !== true;
+      deletionContext = { sourceId, participantId, displayName: displayName.trim(), exclusive: false, ownershipUncertain };
+      sourceFilterId = sourceId;
+      deletionSelections = new Map();
+      deletionRequiresReload = false;
+      deletionViewGeneration += 1;
+      clearPart();
+      renderDeletionContext();
+      panelOpen = true;
+      nodes.open.hidden = true;
+      nodes.panel.hidden = false;
+      nodes.partsEmpty.textContent = "Loading saved transcript parts from this microphone…";
+      nodes.partsEmpty.hidden = false;
+      void loadList();
+      if (shared === true) deletionContext.ownershipUncertain = false;
+      setStatus(ownershipUncertain
+        ? `Choose whether ${displayName} used this microphone alone, or review its speech.`
+        : `Select ${displayName}’s speech from the filtered microphone parts.`);
+      return true;
+    }
+
+    function assertExclusiveMicrophone() {
+      if (!deletionContext?.ownershipUncertain || resultRequestBusy) return;
+      deletionContext.exclusive = true;
+      deletionContext.ownershipUncertain = false;
+      renderDeletionContext();
+      beginParticipantDeletion();
+    }
+
+    function reviewSharedMicrophone() {
+      if (!deletionContext?.ownershipUncertain || resultRequestBusy) return;
+      deletionContext.ownershipUncertain = false;
+      renderDeletionContext();
+      setStatus(`Select ${deletionContext.displayName}’s speech from the filtered microphone parts.`);
+    }
+
+    function cancelParticipantDeletion() {
+      clearDeletionContext();
+      deletionSelections = new Map();
+      clearPart();
+      nodes.parts.replaceChildren();
+      setStatus("Participant removal cancelled. Saved speech remains unchanged.");
+      void loadList();
+    }
+
     function chooseWholePart() {
       if (!activeText || !activeTextNode) return;
       selectCodePointRange(0, codePointCount(activeText));
@@ -612,6 +1114,10 @@
     function onOpen() { openReview(); }
     function onClose() { closeReview(); }
     function onClosePart() {
+      if (deletionUi) {
+        deletionViewGeneration += 1;
+        clearDeleteConfirmation({ releaseParticipant: true });
+      }
       clearPart();
       nodes.placeholder.firstElementChild.textContent = "Open a saved transcript part to read its text and current assignments.";
       setStatus("Transcript part closed. Its text was cleared from this page.");
@@ -623,6 +1129,19 @@
     function onAssign() { void saveAssignment("assigned"); }
     function onNeeds() { void saveAssignment("needs_assignment"); }
     function onExclude() { void saveAssignment("not_patient_related"); }
+    function onDeleteSelected() { beginSelectedDeletion(); }
+    function onDeleteAdd() { addSelectedDeletionRange(); }
+    function onDeleteRemove() { beginParticipantDeletion(); }
+    function onDeleteCancel() { cancelParticipantDeletion(); }
+    function onDeleteAssertExclusive() { assertExclusiveMicrophone(); }
+    function onDeleteReviewShared() { reviewSharedMicrophone(); }
+    function onDeleteConfirm() { void submitDeletionConfirmation(); }
+    function onDeleteConfirmCancel() {
+      const release = Boolean(pendingDeletionConfirmation?.audioParts?.items?.length);
+      clearDeleteConfirmation({ releaseParticipant: release });
+      updateActionState();
+      setStatus("Deletion was not confirmed. The transcript remains unchanged.");
+    }
 
     nodes.open.addEventListener("click", onOpen);
     nodes.close.addEventListener("click", onClose);
@@ -633,6 +1152,17 @@
     nodes.assign.addEventListener("click", onAssign);
     nodes.needs.addEventListener("click", onNeeds);
     nodes.exclude.addEventListener("click", onExclude);
+    if (deletionUi) {
+      nodes.deleteSelected.addEventListener("click", onDeleteSelected);
+      nodes.deleteAdd.addEventListener("click", onDeleteAdd);
+      nodes.deleteRemove.addEventListener("click", onDeleteRemove);
+      nodes.deleteCancel.addEventListener("click", onDeleteCancel);
+      nodes.deleteAssertExclusive.addEventListener("click", onDeleteAssertExclusive);
+      nodes.deleteReviewShared.addEventListener("click", onDeleteReviewShared);
+      nodes.deleteConfirmButton.addEventListener("click", onDeleteConfirm);
+      nodes.deleteConfirmCancel.addEventListener("click", onDeleteConfirmCancel);
+      renderDeletionContext();
+    }
     document.addEventListener("selectionchange", handleSelectionChange);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
@@ -662,13 +1192,23 @@
       nodes.assign.removeEventListener("click", onAssign);
       nodes.needs.removeEventListener("click", onNeeds);
       nodes.exclude.removeEventListener("click", onExclude);
+      if (deletionUi) {
+        nodes.deleteSelected.removeEventListener("click", onDeleteSelected);
+        nodes.deleteAdd.removeEventListener("click", onDeleteAdd);
+        nodes.deleteRemove.removeEventListener("click", onDeleteRemove);
+        nodes.deleteCancel.removeEventListener("click", onDeleteCancel);
+        nodes.deleteAssertExclusive.removeEventListener("click", onDeleteAssertExclusive);
+        nodes.deleteReviewShared.removeEventListener("click", onDeleteReviewShared);
+        nodes.deleteConfirmButton.removeEventListener("click", onDeleteConfirm);
+        nodes.deleteConfirmCancel.removeEventListener("click", onDeleteConfirmCancel);
+      }
       document.removeEventListener("selectionchange", handleSelectionChange);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
     }
 
     refreshControls();
-    return { dispose, refreshControls, clear: closeReview };
+    return { dispose, refreshControls, clear: closeReview, openForDeletion };
   }
 
   window.mountMdtTranscriptReview = mountMdtTranscriptReview;

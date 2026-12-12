@@ -318,6 +318,13 @@ def persist_mdt_transcription_result(
     ):
         raise AppError(409, "mdt_result_binding_invalid", "Transcription result binding is invalid")
 
+    # Publication and replay are fenced by the durable receipt-level erasure
+    # marker. Check only after taking the same source→receipt locks as deletion
+    # so a late provider response cannot recreate erased contribution content.
+    from app.services.mdt_contribution_deletion import receipt_has_contribution_erasure
+    if receipt_has_contribution_erasure(db, receipt.id):
+        raise AppError(409, "mdt_receipt_unavailable", "Accepted audio processing is unavailable")
+
     from app.services.mdt_ingestion import (
         _is_verified_timing_evidence_shape, _verify_timing_evidence_fingerprint,
     )
@@ -472,16 +479,20 @@ def persist_mdt_transcription_result(
     return row, False
 
 
-def read_mdt_transcription_result(
+def _readable_result_binding(
     db: Session,
     *,
     actor_user_id: UUID,
     transcript_id: UUID,
     meeting_id: UUID,
     result_id: UUID,
-    include_assignment_seed: bool = False,
-) -> dict[str, Any]:
-    """Read one result only for its active owner and before root expiry."""
+) -> tuple[User, Transcript, MDTMeeting, MDTTranscriptionResult, MDTSource, MDTAudioReceipt,
+           TranscriptIngestionJob, ProviderAttempt]:
+    """Validate one owner-readable result before decrypting any clinical text.
+
+    Mutation callers hold their canonical source/receipt/job/result locks.
+    This helper owns no commit and grants no access beyond the normal reader.
+    """
     owner, root, meeting = _owner_and_scope(
         db, owner_user_id=actor_user_id, transcript_id=transcript_id,
         meeting_id=meeting_id, lock=True,
@@ -535,6 +546,23 @@ def read_mdt_transcription_result(
         raise AppError(404, "mdt_result_unavailable", "Transcription result is unavailable")
     if not is_encrypted_envelope(row.transcript_text_encrypted) or not is_encrypted_envelope(row.turns_encrypted):
         raise AppError(500, "mdt_content_encryption_invalid", "Encrypted MDT content is unavailable")
+    return owner, root, meeting, row, source, receipt, job, attempt
+
+
+def read_mdt_transcription_result(
+    db: Session,
+    *,
+    actor_user_id: UUID,
+    transcript_id: UUID,
+    meeting_id: UUID,
+    result_id: UUID,
+    include_assignment_seed: bool = False,
+) -> dict[str, Any]:
+    """Read one result only for its active owner and before root expiry."""
+    owner, root, meeting, row, source, receipt, job, attempt = _readable_result_binding(
+        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+        meeting_id=meeting_id, result_id=result_id,
+    )
     text_value = decrypt_text_for_owner(
         db, owner_user_id=actor_user_id, table="mdt_transcription_results",
         field="transcript_text_encrypted", record_id=row.id,

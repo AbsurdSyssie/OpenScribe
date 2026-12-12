@@ -464,6 +464,13 @@ def accept_mdt_audio_chunk(
             MDTAudioReceipt.sequence_no == sequence_no,
         ).with_for_update().execution_options(populate_existing=True))
         if existing is not None:
+            # A receipt remains permanently unavailable for replay once any
+            # contribution audio in it has been erased. The capture gate holds
+            # the source/meeting scope; the receipt row lock serializes with
+            # deletion before this durable marker is checked.
+            from app.services.mdt_contribution_deletion import receipt_has_contribution_erasure
+            if receipt_has_contribution_erasure(db, existing.id):
+                raise AppError(409, "mdt_receipt_unavailable", "Accepted audio processing is unavailable")
             if existing.request_fingerprint != fingerprint:
                 raise AppError(409, "mdt_audio_receipt_conflict", "Audio part conflicts with an accepted source sequence")
             if require_verified_timing:
@@ -631,6 +638,9 @@ def accept_mdt_audio_chunk(
             request_fingerprint=receipt.request_fingerprint, evidence=receipt.timing_evidence_json,
         )
         receipt.created_at = commit_time
+        from app.services.mdt_contribution_deletion import receipt_has_contribution_erasure
+        if receipt_has_contribution_erasure(db, receipt.id):
+            raise AppError(409, "mdt_receipt_unavailable", "Accepted audio processing is unavailable")
         mark_first_content_saved(db, transcript_id=transcript.id, owner_user_id=owner.id)
         db.commit()
         transaction_committed = True

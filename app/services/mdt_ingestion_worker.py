@@ -160,6 +160,9 @@ def _pre_read_scope_gate(
     if (bundle is None or not _valid_binding(bundle) or not _valid_timing_seal(db, bundle)
             or _binding_from_bundle(bundle) != binding):
         raise AppError(409, "mdt_receipt_unavailable", "Accepted audio binding is unavailable")
+    from app.services.mdt_contribution_deletion import receipt_has_contribution_erasure
+    if bundle.receipt is None or receipt_has_contribution_erasure(db, bundle.receipt.id):
+        raise AppError(409, "mdt_receipt_unavailable", "Accepted audio binding is unavailable")
     config = db.scalar(select(TeamSttConfig).where(
         TeamSttConfig.id == bundle.job.stt_config_id,
         TeamSttConfig.team_id == bundle.team.id,
@@ -490,6 +493,9 @@ def _claim_mdt_job(
         return None
     job, receipt, attempt = bundle.job, bundle.receipt, bundle.attempt
     assert receipt is not None and attempt is not None
+    from app.services.mdt_contribution_deletion import receipt_has_contribution_erasure
+    if receipt_has_contribution_erasure(db, receipt.id):
+        raise AppError(409, "mdt_receipt_unavailable", "Accepted audio binding is unavailable")
     if (
         bundle.owner.id != expected_owner_id or bundle.owner.status is not UserStatus.active
         or bundle.owner.is_system_admin or bundle.team.status is not TeamStatus.active
@@ -608,6 +614,11 @@ def process_mdt_ingestion_job(
     job = bundle.job
     if job.status is not TranscriptIngestionJobStatus.queued:
         return _released_job(db, job)
+    from app.services.mdt_contribution_deletion import receipt_has_contribution_erasure
+    if bundle.receipt is not None and receipt_has_contribution_erasure(db, bundle.receipt.id):
+        return _finish_failure(db, job_id=job_id, expected_attempt=job.active_attempt_number,
+                               preclaim_only=True, code="mdt_receipt_unavailable",
+                               outcome=AttemptOutcome.failed, cleanup_audio=True)
     if dispatch_sequence is not None and dispatch_sequence != job.active_attempt_number:
         return _released_job(db, job)
     if not _valid_binding(bundle) or not _valid_timing_seal(db, bundle):

@@ -117,6 +117,8 @@ class SourceCreated(BaseModel):
 class SourceRosterProjection(BaseModel):
     source_id: UUID
     source_kind: Literal["host", "participant"]
+    owner_waiting_entry_id: UUID | None = None
+    shared_microphone: bool = False
     label: Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)]
     participant_name: Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)] | None = None
     host_muted: bool

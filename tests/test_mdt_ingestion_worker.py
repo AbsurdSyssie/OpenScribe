@@ -13,6 +13,7 @@ from app.models import (
 )
 from app.models_mdt_capture import MDTAudioReceipt, MDTSource
 from app.models_mdt_results import MDTTranscriptionResult
+from app.models_mdt_deletion import MDTContributionDeletion, MDTContributionErasedAudioRange
 from app.services.mdt_control import acquire_host_controller, transition_capture
 from app.services.mdt_capture import create_mdt_source
 from app.services.mdt_ingestion import accept_mdt_audio_chunk
@@ -22,6 +23,21 @@ from app.services.transcripts import process_transcript_ingestion_job
 from app.services.stt import SttTranscriptResult
 from app.models import utcnow
 from app.services.vault import transcript_ingestion_source_audio_ref
+
+
+def _mark_receipt_audio_erased(db, room, receipt):
+    operation_id = uuid4()
+    db.add(MDTContributionDeletion(
+        id=operation_id, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        request_id=uuid4(), selection_digest="a" * 64,
+    ))
+    db.flush()
+    db.add(MDTContributionErasedAudioRange(
+        operation_id=operation_id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], receipt_id=receipt.id, source_id=receipt.source_id,
+        start_sample_offset=0, end_sample_offset=1,
+    ))
+    db.commit()
 
 
 def _make_accepted(db, make_user, make_stt_config, make_stt_selection, monkeypatch, suffix):
@@ -151,6 +167,64 @@ def test_missing_receipt_never_reads_audio_or_calls_provider(
         ProviderAttempt.transcript_ingestion_job_id == job.id,
     ))
     assert attempt is not None and attempt.status is AttemptStatus.cancelled
+    assert db_session.get(TranscriptIngestionJob, job.id).source_audio_vault_ref is None
+    assert db_session.scalar(select(TranscriptAudioCleanupJob.id).where(
+        TranscriptAudioCleanupJob.secret_ref.in_(list(written)),
+    )) is not None
+
+
+def test_erased_queued_receipt_fails_before_audio_or_provider_and_cleans_up(
+    db_session, make_user, make_stt_config, make_stt_selection, monkeypatch,
+):
+    _owner, room, receipt, job, written = _make_accepted(
+        db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, "erased-queued",
+    )
+    _mark_receipt_audio_erased(db_session, room, receipt)
+    monkeypatch.setattr(
+        "app.services.transcripts._read_queued_source_audio",
+        lambda *_args, **_kwargs: pytest.fail("erased receipt read Vault audio"),
+    )
+    monkeypatch.setattr(
+        "app.services.stt.transcribe_with_stt_snapshot",
+        lambda *_args, **_kwargs: pytest.fail("erased receipt reached provider"),
+    )
+    result = process_transcript_ingestion_job(db_session, job_id=job.id, dispatch_sequence=1)
+    assert result is not None and result.status is TranscriptIngestionJobStatus.failed
+    attempt = db_session.scalar(select(ProviderAttempt).where(
+        ProviderAttempt.transcript_ingestion_job_id == job.id,
+    ))
+    assert attempt is not None and attempt.status is AttemptStatus.cancelled
+    assert db_session.get(TranscriptIngestionJob, job.id).source_audio_vault_ref is None
+    assert db_session.scalar(select(TranscriptAudioCleanupJob.id).where(
+        TranscriptAudioCleanupJob.secret_ref.in_(list(written)),
+    )) is not None
+
+
+def test_erasure_during_provider_call_rejects_result_and_settles_submitted_attempt(
+    db_session, make_user, make_stt_config, make_stt_selection, monkeypatch,
+):
+    _owner, room, receipt, job, written = _make_accepted(
+        db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, "erased-late-result",
+    )
+    _stub_preparation(monkeypatch, written)
+
+    def provider(_db, **_kwargs):
+        # Model a deletion committed after submission while the provider is in
+        # flight. The durable marker must win over this late response.
+        _mark_receipt_audio_erased(_db, room, receipt)
+        return SttTranscriptResult("Synthetic speech must not be restored")
+
+    monkeypatch.setattr("app.services.stt.transcribe_with_stt_snapshot", provider)
+    result = process_transcript_ingestion_job(db_session, job_id=job.id, dispatch_sequence=1)
+    assert result is not None and result.status is TranscriptIngestionJobStatus.failed
+    assert db_session.scalar(select(MDTTranscriptionResult.id).where(
+        MDTTranscriptionResult.receipt_id == receipt.id,
+    )) is None
+    attempt = db_session.scalar(select(ProviderAttempt).where(
+        ProviderAttempt.transcript_ingestion_job_id == job.id,
+    ))
+    assert attempt is not None and attempt.status is AttemptStatus.settled
+    assert attempt.outcome is AttemptOutcome.unknown
     assert db_session.get(TranscriptIngestionJob, job.id).source_audio_vault_ref is None
     assert db_session.scalar(select(TranscriptAudioCleanupJob.id).where(
         TranscriptAudioCleanupJob.secret_ref.in_(list(written)),

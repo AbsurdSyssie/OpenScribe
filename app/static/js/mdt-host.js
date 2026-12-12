@@ -440,6 +440,9 @@
               : "This action could not be completed. Check the meeting state and try again.");
         error.status = response.status;
         error.code = data?.error?.code;
+        if (data?.error?.details && typeof data.error.details === "object" && !Array.isArray(data.error.details)) {
+          error.details = data.error.details;
+        }
         throw error;
       }
       return { response, data };
@@ -786,6 +789,7 @@
   }
 
   function mountTranscriptReview(transcript, meeting) {
+    const roomTicket = generation;
     clearTranscriptReview();
     const mount = $("mdt-review-mount");
     mount.append($("mdt-review-template").content.cloneNode(true));
@@ -797,7 +801,28 @@
       getCaptureState: () => selectionPending || captureActionPending || controllerSyncPending ? null : captureState,
       getSelection: () => selection,
       getAgendaRows: () => agendaRows,
+      getRoomGeneration: () => generation,
       onControllerLost: () => loseController("Host control was lost. Reconnect to review speech."),
+      onParticipantDeletionStart: () => {
+        if (!controllerEpoch || !detailReady || !isRoomOpen() || participantMutationPending) return false;
+        return beginParticipantMutation();
+      },
+      onParticipantDeletionFinish: async () => {
+        const epoch = controllerEpoch;
+        if (!epoch || !current(roomTicket, transcript, meeting) || !isRoomOpen()) return;
+        if (participantMutationPending) await reconcileParticipantViews(roomTicket, transcript, meeting, epoch);
+        if (current(roomTicket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) {
+          await refreshParticipantMicrophones();
+        }
+      },
+      onDeletionComplete: async () => {
+        const epoch = controllerEpoch;
+        if (!epoch || !current(roomTicket, transcript, meeting) || !isRoomOpen()) return;
+        await hostDrafts?.refresh?.();
+        if (current(roomTicket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) {
+          await refreshParticipantMicrophones();
+        }
+      },
     });
   }
 
@@ -1012,6 +1037,31 @@
     expired: "Access expired",
   };
 
+  function participantDeletionSource(participantId) {
+    if (!Array.isArray(participantMicrophones)) return null;
+    const owned = participantMicrophones.filter((source) => source.owner_waiting_entry_id === participantId);
+    if (owned.length !== 1) return null;
+    const source = owned[0];
+    if (!uuidPattern.test(String(source.source_id)) || typeof source.shared_microphone !== "boolean") return null;
+    return source;
+  }
+
+  function beginParticipantContributionDeletion(attendee, ticket, transcript, meeting) {
+    if (!current(ticket, transcript, meeting) || !controllerEpoch || !isRoomOpen()) return;
+    const source = participantDeletionSource(String(attendee.participant_id));
+    if (!source) {
+      setStatus("Microphone ownership is unavailable or ambiguous. Refresh source details before deleting a contribution.", "error");
+      void refreshParticipantMicrophones();
+      return;
+    }
+    if (!transcriptReview?.openForDeletion?.({
+      sourceId: String(source.source_id), participantId: String(attendee.participant_id),
+      displayName: String(attendee.display_name), exclusive: false, shared: source.shared_microphone,
+    })) {
+      setStatus("Transcript review could not open this microphone contribution. Refresh and try again.", "error");
+    }
+  }
+
   function renderRoster(items, ticket, transcript, meeting) {
     rosterItems = Array.isArray(items) ? items : [];
     nodes.roster.replaceChildren();
@@ -1044,6 +1094,19 @@
         kick.setAttribute("aria-label", `Remove ${attendee.display_name} from the meeting`);
         kick.addEventListener("click", () => void kickParticipant(attendee, ticket, transcript, meeting, kick));
         actions.append(rename, kick);
+      }
+      const hasOwnedSource = participantMicrophones.some((source) => source.owner_waiting_entry_id === String(attendee.participant_id));
+      if (["waiting", "approved", "admitted"].includes(attendee.state) || hasOwnedSource) {
+        const deleteContribution = document.createElement("button");
+        deleteContribution.type = "button";
+        deleteContribution.className = "text-button danger-link";
+        deleteContribution.textContent = "Remove and delete contribution";
+        deleteContribution.setAttribute("aria-label", `Remove ${attendee.display_name} and delete their contribution`);
+        const source = participantDeletionSource(String(attendee.participant_id));
+        deleteContribution.disabled = participantMutationPending || !source || !controllerEpoch || !isRoomOpen();
+        if (!source) deleteContribution.title = "Microphone ownership is missing or ambiguous; refresh source details before deleting.";
+        deleteContribution.addEventListener("click", () => beginParticipantContributionDeletion(attendee, ticket, transcript, meeting));
+        actions.append(deleteContribution);
       }
       item.append(actions);
       nodes.roster.append(item);
@@ -1464,6 +1527,7 @@
     if (JSON.stringify(remote) !== JSON.stringify(participantMicrophones) || firstLoad) {
       participantMicrophones = remote;
       renderParticipantMicrophones();
+      if (Array.isArray(rosterItems) && rosterItems.length) renderRoster(rosterItems, ticket, transcript, meeting);
     }
     updateCaptureControls();
   }

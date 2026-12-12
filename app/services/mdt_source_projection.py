@@ -99,6 +99,12 @@ def list_mdt_source_projection(
         rows.append({
             "source_id": source.id,
             "source_kind": source.source_kind,
+            "owner_waiting_entry_id": source.owner_waiting_entry_id,
+            "shared_microphone": any(
+                source.owner_waiting_entry_id is None
+                or member.waiting_entry_id != source.owner_waiting_entry_id
+                for member in members
+            ),
             "label": label,
             "participant_name": participant_name,
             "host_muted": source.host_muted,

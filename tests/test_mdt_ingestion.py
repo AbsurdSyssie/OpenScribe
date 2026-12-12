@@ -17,6 +17,7 @@ from app.models import (
     TranscriptIngestionJobStatus,
 )
 from app.models_mdt_capture import MDTAudioReceipt
+from app.models_mdt_deletion import MDTContributionDeletion, MDTContributionErasedAudioRange
 from app.models_mdt_control import MDTControlState
 from app.services.mdt_capture import create_mdt_source, set_mdt_source_mute
 from app.services.mdt_capture_anchors import acknowledge_mdt_clock_challenge, issue_mdt_clock_challenge
@@ -140,6 +141,67 @@ def _accept(db_session, owner, room, source_id, started, pcm: bytes, *, sequence
         require_verified_timing=require_verified_timing, now=now,
         source_generation_id=source_generation_id,
     )
+
+
+def test_erased_receipt_cannot_be_replayed_during_acceptance(
+    db_session, make_user, make_stt_config, make_stt_selection, monkeypatch,
+):
+    owner, room, source_id, started, _config, _written, now = _setup(
+        db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, suffix="erased-replay",
+    )
+    receipt, _job, _ = _accept(
+        db_session, owner, room, source_id, started, b"\x31\x00" * 16_000,
+        now=now + timedelta(seconds=2),
+    )
+    operation_id = uuid4()
+    db_session.add(MDTContributionDeletion(
+        id=operation_id, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        request_id=uuid4(), selection_digest="b" * 64,
+    ))
+    db_session.flush()
+    db_session.add(MDTContributionErasedAudioRange(
+        operation_id=operation_id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], receipt_id=receipt.id, source_id=source_id,
+        start_sample_offset=0, end_sample_offset=1,
+    ))
+    db_session.commit()
+
+    with pytest.raises(AppError) as replay:
+        _accept(
+            db_session, owner, room, source_id, started, b"\x31\x00" * 16_000,
+            now=now + timedelta(seconds=3),
+        )
+    assert replay.value.code == "mdt_receipt_unavailable"
+
+
+def test_erased_audio_fence_is_receipt_local_for_later_source_parts(
+    db_session, make_user, make_stt_config, make_stt_selection, monkeypatch,
+):
+    owner, room, source_id, started, _config, _written, now = _setup(
+        db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, suffix="receipt-local-fence",
+    )
+    first, _first_job, _ = _accept(
+        db_session, owner, room, source_id, started, b"\x32\x00" * 16_000,
+        now=now + timedelta(seconds=2),
+    )
+    operation_id = uuid4()
+    db_session.add(MDTContributionDeletion(
+        id=operation_id, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        request_id=uuid4(), selection_digest="c" * 64,
+    ))
+    db_session.flush()
+    db_session.add(MDTContributionErasedAudioRange(
+        operation_id=operation_id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], receipt_id=first.id, source_id=source_id,
+        start_sample_offset=0, end_sample_offset=1,
+    ))
+    db_session.commit()
+    later, later_job, duplicate = _accept(
+        db_session, owner, room, source_id, started, b"\x33\x00" * 16_000,
+        sequence=1, offset=16_000, timeline_start=16_000, now=now + timedelta(seconds=3),
+    )
+    assert duplicate is False
+    assert later.id != first.id and later_job.id != _first_job.id
 
 
 def _seed_clock_anchors(db_session, owner, room, source_id, started, now, *,

@@ -71,6 +71,14 @@ repairs, backups and checks use the same warning boundary. Already admitted
 responses can finish within the existing attempt deadline and root expiry,
 without retaining a private source copy for a replacement worker.
 
+Migration `mdt20261212r` links contribution-deletion operations to pending
+`transcript_audio_cleanup_jobs` using UUIDs only. A repeated deletion request
+therefore reports the actual pending cleanup state after live audio references
+have been cleared, including older reference formats. Successful cleanup
+deletes its link by cascade. Deleting the transcript root removes the operation
+and links but leaves the independent external cleanup job intact. Downgrading
+this migration is blocked while any such cleanup link remains.
+
 ### Configuration is not content
 
 Reusable/configuration domains include:

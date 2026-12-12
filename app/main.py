@@ -1037,6 +1037,7 @@ from .routes import mdt_capture_api as _mdt_capture_api
 from .routes import mdt_transport_api as _mdt_transport_api
 from .routes import mdt_control_api as _mdt_control_api
 from .routes import mdt_review_api as _mdt_review_api
+from .routes import mdt_deletion_api as _mdt_deletion_api
 from .routes import mdt_draft_review_api as _mdt_draft_review_api
 from .routes import mdt_generation_api as _mdt_generation_api
 from .routes import mdt_guest_ui as _mdt_guest_ui
@@ -1057,6 +1058,7 @@ app.include_router(_mdt_capture_api.router)
 app.include_router(_mdt_transport_api.router)
 app.include_router(_mdt_control_api.router)
 app.include_router(_mdt_review_api.router)
+app.include_router(_mdt_deletion_api.router)
 app.include_router(_mdt_draft_review_api.router)
 app.include_router(_mdt_generation_api.router)
 app.include_router(_mdt_guest_ui.router)

@@ -40,6 +40,14 @@ def test_transcript_review_and_exact_unicode_assignment_require_the_owner_and_cu
     assert client.get(results_url, params={"after": str(result.id)}).json()["items"] == []
     assert client.get(results_url, params={"after": str(uuid4())}).status_code == 404
     assert client.get(results_url, params={"limit": 51}).status_code == 422
+    filtered = client.get(results_url, params={"source_id": str(source.id)})
+    assert filtered.status_code == 200
+    assert [item["result_id"] for item in filtered.json()["items"]] == [str(result.id)]
+    other_source = str(uuid4())
+    assert client.get(results_url, params={"source_id": other_source}).json()["items"] == []
+    assert client.get(results_url, params={
+        "source_id": other_source, "after": str(result.id),
+    }).status_code == 404
 
     detail = client.get(result_url)
     assert detail.json()["text"] == speech

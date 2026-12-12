@@ -67,6 +67,17 @@ and runs the MDT tests, adjacent transcription checks, migration tests, and API
 authorization audit. The audit and pytest commands run sequentially and retain
 the normal infrastructure lock and database isolation guards.
 
+The MDT suite includes contribution deletion: exact range erasure and revision
+checks, request replay/conflict behavior, host/controller authorization, wider
+whole-audio confirmation, durable cleanup tracking, snapshot warnings,
+participant removal, and STT/LLM admission and publication fences. Adjacent
+transcription and LLM execution/backup tests check that erased input cannot
+trigger a new provider call and that already submitted responses follow the
+preserved-draft behavior. Migration tests cover additive revision
+`mdt20261212r`, which links deletion operations to pending audio cleanup jobs.
+The workflow also runs the API authorization audit after pytest and migration
+checks.
+
 The local speech activity detector and its capture teardown behavior also have
 a standalone synthetic browser-module check:
 
@@ -80,7 +91,10 @@ reversing clocks, and immediate activity clearing while final audio drains.
 
 A successful workflow verifies the automated checks at its commit. It does not
 replace the two-browser, real-device, Teams, transcription-latency, and patient
-boundary checks in the [MDT release plan](../plans/mdt-mode.md).
+boundary checks in the [MDT release plan](../plans/mdt-mode.md). The
+two-browser, real-device, Teams, transcription-latency, and patient-boundary
+release checks have not yet been performed and remain required before clinical
+use.
 
 ## On-demand synthetic performance comparison
 

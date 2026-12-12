@@ -154,6 +154,12 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
     AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/transcript-results", AccessTier.full),
     AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/transcript-results/{PLACEHOLDER_UUID}", AccessTier.full),
     AuditCase(
+        "POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/contribution-deletions",
+        AccessTier.full, json_body=_json(request_id=PLACEHOLDER_UUID, selections=[{
+            "result_id": PLACEHOLDER_UUID, "expected_revision": 0, "ranges": [{"start": 0, "end": 1}],
+        }]),
+    ),
+    AuditCase(
         "PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/transcript-results/{PLACEHOLDER_UUID}/assignment",
         AccessTier.full, json_body=_json(expected_revision=0, start=0, end=1, status="not_patient_related"),
     ),

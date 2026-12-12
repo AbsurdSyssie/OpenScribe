@@ -3426,6 +3426,7 @@ from .models_mdt_clock import MDTClockChallenge  # noqa: E402,F401
 from .models_mdt_source_connection import MDTSourceConnection  # noqa: E402,F401
 from .models_mdt_generation_preferences import MDTMeetingTemplatePreference, MDTPatientTemplatePreference  # noqa: E402,F401
 from .models_mdt_deletion import (  # noqa: E402,F401
-    MDTContributionDeletion, MDTContributionErasedAudioRange, MDTContributionErasedRange, MDTContributionSnapshotWarning,
+    MDTContributionAudioCleanupLink, MDTContributionDeletion, MDTContributionErasedAudioRange,
+    MDTContributionErasedRange, MDTContributionSnapshotWarning,
 )
 from .models_team_transfer import TeamTransferRequest, ConsultationFormerTeam, CaptureActivityLease  # noqa: E402,F401

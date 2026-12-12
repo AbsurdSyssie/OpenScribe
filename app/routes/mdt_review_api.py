@@ -111,6 +111,7 @@ def list_results(
     meeting_id: UUID,
     response: Response,
     after: UUID | None = None,
+    source_id: UUID | None = None,
     limit: int = Query(default=25, ge=1, le=50),
     context: AuthenticatedContext = Depends(require_full_context),
     db: Session = Depends(get_db),
@@ -121,6 +122,8 @@ def list_results(
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
     result = MDTTranscriptionResult
     scope = (result.transcript_id == root.id, result.meeting_id == meeting.id)
+    if source_id is not None:
+        scope += (result.source_id == source_id,)
     page = select(
         result.id.label("result_id"), result.source_id, result.capture_epoch,
         result.sequence_no, result.created_at.label("available_at"),

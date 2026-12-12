@@ -152,3 +152,23 @@ class MDTContributionSnapshotWarning(Base):
     transcript_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     meeting_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class MDTContributionAudioCleanupLink(Base):
+    """Opaque pending-cleanup identity; no audio or Vault reference is copied."""
+
+    __tablename__ = "mdt_contribution_audio_cleanup_links"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["operation_id"], ["mdt_contribution_deletions.id"],
+            ondelete="CASCADE", name="fk_mdt_contribution_cleanup_operation",
+        ),
+        ForeignKeyConstraint(
+            ["cleanup_job_id"], ["transcript_audio_cleanup_jobs.id"],
+            ondelete="CASCADE", name="fk_mdt_contribution_cleanup_job",
+        ),
+        Index("ix_mdt_contribution_cleanup_job", "cleanup_job_id"),
+    )
+
+    operation_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    cleanup_job_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)

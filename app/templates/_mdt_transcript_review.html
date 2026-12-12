@@ -15,6 +15,18 @@
       <button class="text-button" type="button" data-review-close>Close review</button>
     </div>
     <p class="mdt-review-status" data-review-status role="status" aria-live="polite" aria-atomic="true"></p>
+    <section class="surface-inset" data-review-delete-context hidden aria-labelledby="mdt-review-delete-context-title">
+      <h4 id="mdt-review-delete-context-title" data-review-delete-context-title></h4>
+      <p class="section-copy" data-review-delete-context-copy></p>
+      <p class="section-copy" data-review-delete-selection-count></p>
+      <div class="mdt-review-action-buttons">
+        <button class="button button-primary" type="button" data-review-delete-assert-exclusive hidden>This mic was used only by this participant</button>
+        <button class="button button-secondary" type="button" data-review-delete-review-shared hidden>Shared or unsure: review speech</button>
+        <button class="button button-secondary" type="button" data-review-delete-add disabled>Add selected speech</button>
+        <button class="button button-primary" type="button" data-review-delete-remove hidden disabled>Remove and delete selected speech</button>
+        <button class="text-button" type="button" data-review-delete-cancel>Cancel removal</button>
+      </div>
+    </section>
     <div class="mdt-review-layout">
       <nav class="mdt-review-parts" aria-label="Saved transcript parts">
         <p class="mdt-review-label">Transcript parts</p>
@@ -41,6 +53,7 @@
               <button class="button button-primary" type="button" data-review-assign disabled>Assign to patient</button>
               <button class="button button-secondary" type="button" data-review-needs disabled>Needs assignment</button>
               <button class="button button-secondary" type="button" data-review-exclude disabled>Exclude as not patient related</button>
+              <button class="button button-secondary" type="button" data-review-delete-selected hidden disabled>Delete selected speech</button>
             </div>
           </fieldset>
         </div>
@@ -51,6 +64,18 @@
       </div>
       <div class="mdt-review-placeholder" data-review-placeholder>
         <p>Open a saved transcript part to read its text and current assignments.</p>
+      </div>
+    </div>
+    <div class="mdt-review-delete-confirm" data-review-delete-confirm hidden aria-labelledby="mdt-review-delete-confirm-title" aria-describedby="mdt-review-delete-confirm-copy">
+      <div class="surface-inset">
+        <h4 id="mdt-review-delete-confirm-title" data-review-delete-confirm-title>Confirm contribution deletion</h4>
+        <p id="mdt-review-delete-confirm-copy" data-review-delete-confirm-copy></p>
+        <ul data-review-delete-audio-parts hidden></ul>
+        <p class="duplicate-warning" data-review-delete-audio-warning hidden>The whole audio part may include another voice. The other person's independently attributed transcript text will be preserved.</p>
+        <div class="mdt-review-action-buttons">
+          <button class="button button-primary" type="button" data-review-delete-confirm-button>Delete contribution</button>
+          <button class="button button-secondary" type="button" data-review-delete-confirm-cancel>Cancel</button>
+        </div>
       </div>
     </div>
   </div>

@@ -457,6 +457,7 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "mdt_contribution_erased_ranges",
         "mdt_contribution_erased_audio_ranges",
         "mdt_contribution_snapshot_warnings",
+        "mdt_contribution_audio_cleanup_links",
         "capture_activity_leases",
         "clinical_entities",
         "clinical_entity_runs",

@@ -6,6 +6,7 @@ from fastapi import Request, Response
 from sqlalchemy import select
 
 from app.models_mdt_control import MDTControlState
+from app.models_mdt_capture import MDTSourceRosterEntry
 from app.routes import mdt_capture_api
 from app.routes.mdt_capture_api import GuestSourceMuteRequest
 from app.services.mdt_access import (
@@ -99,7 +100,22 @@ def test_host_source_projection_omits_historical_revoked_sources(db_session, mak
     assert by_source[host["source_id"]]["participant_name"] is None
     assert by_source[active["source_id"]]["participant_name"] == "Synthetic current"
     assert by_source[active["source_id"]]["roster"] == ["Synthetic shared speaker"]
+    assert by_source[active["source_id"]]["owner_waiting_entry_id"] == active_waiting_id
+    assert by_source[active["source_id"]]["shared_microphone"] is False
     assert len(projection) == 2
+
+    # A display name alone does not establish that a declared voice is the
+    # microphone owner, even when there is only one declared roster entry.
+    member = db_session.scalar(select(MDTSourceRosterEntry).where(
+        MDTSourceRosterEntry.source_id == active["source_id"],
+    ))
+    member.waiting_entry_id = None
+    db_session.flush()
+    projection = list_mdt_source_projection(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"],
+    )
+    assert next(row for row in projection if row["source_id"] == active["source_id"])["shared_microphone"] is True
 
 
 def test_guest_resume_and_self_mute_flush_host_disconnect_pause(db_session, make_user, monkeypatch):

@@ -24,6 +24,7 @@ from app.models_mdt_capture import MDTAudioReceipt, MDTSource
 from app.models_mdt import MDTPatientAgendaEntry
 from app.models_mdt_control import MDTControlState
 from app.models_mdt_results import MDTTranscriptionResult
+from app.models_mdt_deletion import MDTContributionDeletion, MDTContributionErasedAudioRange
 from app.models_mdt_timeline import MDTSelectionTimeline, MDTPatientSwitchEvent
 from app.services.content_crypto import (
     decrypt_json_for_owner, encrypt_json_for_existing_owner, encrypt_text_for_owner,
@@ -196,6 +197,41 @@ def test_mdt_result_is_encrypted_receipt_bound_and_idempotent(db_session, make_u
             db_session, **_persist_args(room, source, receipt, job, result="Different synthetic speech."),
         )
     assert conflict.value.code == "mdt_result_conflict"
+
+
+def test_erased_receipt_cannot_replay_existing_result_content(db_session, make_user):
+    owner = make_user(email=f"mdt-result-erased-replay-{uuid4()}@example.com")
+    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)
+    text = "Synthetic legacy result content."
+    row, replayed = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job, result=text),
+    )
+    assert replayed is False
+    settle_provider_attempt_audio(
+        db_session, attempt_id=attempt.id, measured_audio_seconds=attempt.measured_audio_seconds,
+        outcome=AttemptOutcome.succeeded,
+    )
+    db_session.commit()
+
+    operation_id = uuid4()
+    db_session.add(MDTContributionDeletion(
+        id=operation_id, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        request_id=uuid4(), selection_digest="d" * 64,
+    ))
+    db_session.flush()
+    db_session.add(MDTContributionErasedAudioRange(
+        operation_id=operation_id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], receipt_id=receipt.id, source_id=source.id,
+        start_sample_offset=0, end_sample_offset=1,
+    ))
+    db_session.commit()
+
+    with pytest.raises(AppError) as fenced:
+        persist_mdt_transcription_result(
+            db_session, **_persist_args(room, source, receipt, job, result=text),
+        )
+    assert fenced.value.code == "mdt_receipt_unavailable"
+    assert db_session.get(MDTTranscriptionResult, row.id) is not None
 
 
 def test_structured_turns_preserve_boundaries_only_when_reconstruction_is_exact():

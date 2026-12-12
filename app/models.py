@@ -3420,6 +3420,7 @@ from .models_mdt_control import MDTControlState  # noqa: E402,F401
 from .models_mdt_capture import MDTAudioReceipt, MDTSource, MDTSourceRosterEntry  # noqa: E402,F401
 from .models_mdt_timeline import MDTPatientSwitchEvent, MDTSelectionTimeline  # noqa: E402,F401
 from .models_mdt_results import MDTTranscriptionResult  # noqa: E402,F401
+from .models_mdt_speaker_attribution import MDTResultSpeakerAttribution  # noqa: E402,F401
 from .models_mdt_assignments import MDTResultAssignmentRevision  # noqa: E402,F401
 from .models_mdt_snapshots import MDTPatientSourceSnapshot, MDTPatientSnapshotSegment, MDTPatientSnapshotPayload  # noqa: E402,F401
 from .models_mdt_clock import MDTClockChallenge  # noqa: E402,F401

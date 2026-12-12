@@ -220,10 +220,15 @@ def read_mdt_result_assignments(db: Session, *, actor_user_id: UUID, transcript_
         {**bounds, "speaker_id": turn.get("speaker_id")}
         for bounds, turn in zip(turn_ranges, result["turns"], strict=True)
     ]
+    from app.services.mdt_speaker_attributions import project_mdt_speaker_attribution_detail
+    speaker_attribution = project_mdt_speaker_attribution_detail(
+        db, owner_user_id=actor_user_id, result=result,
+        turn_ranges=turn_ranges, speaker_turns=speaker_turns,
+    )
     return {"result_id": result_id, "revision": revision, "text": result["text"],
             "ranges": _public_ranges(rows), "turn_ranges": turn_ranges,
             "speaker_scope": result.get("speaker_scope"),
-            "speaker_turns": speaker_turns}
+            **speaker_attribution}
 
 
 def reassign_mdt_text_range(db: Session, *, actor_user_id: UUID, transcript_id: UUID,

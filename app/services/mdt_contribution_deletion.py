@@ -553,6 +553,8 @@ def delete_mdt_contribution(
             db, meeting_id=meeting_id, patient_ids=affected_patients,
         )
 
+    from app.services.mdt_speaker_attributions import reconcile_mdt_speaker_attribution_after_erasure
+
     result_revisions: list[dict[str, object]] = []
     for item in prepared:
         row = item["row"]
@@ -574,6 +576,14 @@ def delete_mdt_contribution(
                 meeting_id=meeting_id, result_id=row.id, source_id=row.source_id,
                 start_offset=start, end_offset=end, created_at=current,
             ))
+        reconcile_mdt_speaker_attribution_after_erasure(
+            db, owner_user_id=owner.id, result_id=row.id,
+            surviving_speaker_ids={
+                turn["speaker_id"] for turn in projected.turns if turn.get("speaker_id") is not None
+            },
+            erased_original_ranges=projected.projection.erased_original_ranges,
+            has_surviving_text_or_turns=bool(projected.text or projected.turns),
+        )
         old_revision = int(item["assignment_revision"])
         db.execute(delete(MDTResultAssignmentRevision).where(
             MDTResultAssignmentRevision.result_id == row.id,

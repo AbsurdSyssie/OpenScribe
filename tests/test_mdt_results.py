@@ -42,20 +42,30 @@ from app.services.quotas import mark_provider_attempt_submitted, reserve_provide
 from app.services.stt import SttSpeakerTurn, SttTranscriptResult
 
 
-def _accepted_receipt(db_session, owner, *, provider_preset=None, diarization_enabled=False):
-    room = create_mdt_meeting(db_session, owner, name="Synthetic meeting", meeting_date=utcnow().date())
-    source_id, job_id, receipt_id = uuid4(), uuid4(), uuid4()
-    source = MDTSource(
-        id=source_id,
-        meeting_id=room["meeting_id"],
-        source_kind="host",
-        owner_waiting_entry_id=None,
-        diarization_enabled=diarization_enabled,
-        label_encrypted=encrypt_text_for_owner(
-            db_session, owner_user_id=owner.id, table="mdt_sources", field="label_encrypted",
-            record_id=source_id, plaintext="Synthetic host microphone",
-        ),
+def _accepted_receipt(
+    db_session, owner, *, provider_preset=None, diarization_enabled=False,
+    room=None, source=None, sequence_no=0,
+):
+    room = room or create_mdt_meeting(
+        db_session, owner, name="Synthetic meeting", meeting_date=utcnow().date(),
     )
+    if source is None:
+        source_id = uuid4()
+        source = MDTSource(
+            id=source_id,
+            meeting_id=room["meeting_id"],
+            source_kind="host",
+            owner_waiting_entry_id=None,
+            diarization_enabled=diarization_enabled,
+            label_encrypted=encrypt_text_for_owner(
+                db_session, owner_user_id=owner.id, table="mdt_sources", field="label_encrypted",
+                record_id=source_id, plaintext="Synthetic host microphone",
+            ),
+        )
+    else:
+        source_id = source.id
+    job_id, receipt_id = uuid4(), uuid4()
+    sample_offset = sequence_no * 16_000
     job = TranscriptIngestionJob(
         id=job_id,
         transcript_id=room["transcript_id"],
@@ -73,20 +83,22 @@ def _accepted_receipt(db_session, owner, *, provider_preset=None, diarization_en
         source_audio_size_bytes=32044,
         source_audio_duration_seconds=1.0,
     )
-    db_session.add_all([source, job])
+    db_session.add(job)
+    if db_session.get(MDTSource, source_id) is None:
+        db_session.add(source)
     db_session.flush()
     receipt = MDTAudioReceipt(
         id=receipt_id,
         meeting_id=room["meeting_id"],
         source_id=source_id,
         capture_epoch=1,
-        sequence_no=0,
-        first_sample_offset=0,
+        sequence_no=sequence_no,
+        first_sample_offset=sample_offset,
         sample_count=16000,
         timeline_sample_rate=16000,
         timing_spans_json=[{
             "file_start_sample": 0, "file_end_sample": 16000,
-            "timeline_start_frame": 0, "timeline_end_frame": 16000,
+            "timeline_start_frame": sample_offset, "timeline_end_frame": sample_offset + 16000,
         }],
         timing_evidence_json={"version": 1, "status": "unverified_internal"},
         gap_json=None,

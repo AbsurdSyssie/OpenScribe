@@ -311,6 +311,78 @@ def create_mdt_source(
         raise
 
 
+def append_mdt_source_roster_entry(
+    db: Session,
+    *,
+    transcript_id: UUID,
+    meeting_id: UUID,
+    source_id: UUID,
+    actor_user_id: UUID,
+    controller_epoch: int,
+    display_name: str,
+    waiting_entry_id: UUID | None = None,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """Append one named attendee to a source in a host-owned room; caller commits."""
+    name = display_name.strip() if isinstance(display_name, str) else ""
+    if (not name or len(name) > MDT_MAX_LABEL_LENGTH
+            or (waiting_entry_id is not None and not isinstance(waiting_entry_id, UUID))):
+        raise AppError(422, "mdt_source_roster_invalid", "Capture source roster is invalid")
+    owner_id = db.scalar(select(Transcript.owner_user_id).where(Transcript.id == transcript_id))
+    owner = db.get(User, owner_id) if owner_id else None
+    if owner is None:
+        raise AppError(404, "mdt_source_not_found", "Capture source was not found")
+    root, meeting = _meeting_scope(db, owner=owner, transcript_id=transcript_id, lock=True)
+    if meeting.id != meeting_id:
+        raise AppError(404, "mdt_source_not_found", "Capture source was not found")
+    assert_owner_transfer_admission_open(db, owner_user_id=root.owner_user_id)
+    assert_mdt_host_controller(
+        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+        meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+    )
+    source = db.scalar(select(MDTSource).where(
+        MDTSource.id == source_id, MDTSource.meeting_id == meeting.id,
+    ).with_for_update().execution_options(populate_existing=True))
+    if source is None:
+        raise AppError(404, "mdt_source_not_found", "Capture source was not found")
+    current = _now(now)
+    if meeting.status != "open" or root.retention_expires_at <= current:
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    if waiting_entry_id is not None:
+        target = db.scalar(select(MDTWaitingEntry.id).where(
+            MDTWaitingEntry.id == waiting_entry_id,
+            MDTWaitingEntry.meeting_id == meeting.id,
+            MDTWaitingEntry.status == "approved",
+        ))
+        if target is None:
+            raise AppError(422, "mdt_source_roster_invalid", "Capture source roster is invalid")
+    entries = list(db.scalars(select(MDTSourceRosterEntry).where(
+        MDTSourceRosterEntry.source_id == source.id,
+        MDTSourceRosterEntry.meeting_id == meeting.id,
+    ).order_by(MDTSourceRosterEntry.position).with_for_update()))
+    if len(entries) >= MDT_MAX_SOURCE_ROSTER:
+        raise AppError(409, "mdt_source_roster_limit", "Capture source roster is full")
+    position = max((entry.position for entry in entries), default=-1) + 1
+    row_id = uuid4()
+    row = MDTSourceRosterEntry(
+        id=row_id, source_id=source.id, meeting_id=meeting.id,
+        waiting_entry_id=waiting_entry_id,
+        display_name_encrypted=encrypt_text_for_owner(
+            db, owner_user_id=root.owner_user_id, table="mdt_source_roster_entries",
+            field="display_name_encrypted", record_id=row_id, plaintext=name,
+        ),
+        position=position, created_at=current,
+    )
+    db.add(row)
+    db.flush()
+    # Recheck host control at the write boundary before the route commits.
+    assert_mdt_host_controller(
+        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+        meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+    )
+    return {"roster_entry_id": row_id, "display_name": name}
+
+
 def set_mdt_source_mute(
     db: Session, *, transcript_id: UUID, meeting_id: UUID, source_id: UUID,
     host_muted: bool | None = None, participant_muted: bool | None = None,

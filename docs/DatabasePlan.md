@@ -79,6 +79,17 @@ deletes its link by cascade. Deleting the transcript root removes the operation
 and links but leaves the independent external cleanup job intact. Downgrading
 this migration is blocked while any such cleanup link remains.
 
+Migration `mdt20261212s` adds one current speaker-attribution state per MDT
+result. The result binds that state to its receipt and transcript retention
+root. Speaker-label mappings and original-coordinate turn overrides are
+owner-encrypted; roster names remain in their existing encrypted source rows.
+Updates replace the private payload and advance its revision without retaining
+payload history. Clearing the final mapping keeps an empty revision row to
+reject stale edits. Contribution deletion clips overrides, removes mappings
+for labels that no longer survive, and removes the state when its result is
+fully erased. Root deletion cascades through the result. Downgrade is blocked
+while attribution rows remain.
+
 ### Configuration is not content
 
 Reusable/configuration domains include:

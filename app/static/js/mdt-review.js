@@ -109,6 +109,56 @@
     return labels;
   }
 
+  function speakerAttributionForPart(data, part, expectedTurns, originalLabels) {
+    const scope = data?.attribution_scope;
+    const speakerScope = data?.speaker_scope;
+    if (!Number.isSafeInteger(data?.attribution_revision) || data.attribution_revision < 0
+        || !scope || scope.kind !== "receipt" || !isUuid(scope.receipt_id)
+        || !isUuid(scope.source_id) || scope.source_id.toLowerCase() !== String(part?.source_id).toLowerCase()
+        || !Number.isSafeInteger(scope.capture_epoch) || scope.capture_epoch < 1
+        || !Number.isSafeInteger(part?.capture_epoch) || part.capture_epoch < 1
+        || scope.capture_epoch !== part.capture_epoch || !Array.isArray(data.roster_choices)
+        || data.roster_choices.length > 64 || !Array.isArray(data.speaker_mappings)
+        || data.speaker_mappings.length > expectedTurns.length || data.speaker_mappings.length > 100_000
+        || !Array.isArray(data.speaker_turns)
+        || data.speaker_turns.length !== expectedTurns.length) return null;
+    if (speakerScope && (speakerScope.kind !== "receipt" || speakerScope.receipt_id !== scope.receipt_id
+        || speakerScope.source_id !== scope.source_id || speakerScope.capture_epoch !== scope.capture_epoch)) return null;
+    const choices = new Map();
+    for (const choice of data.roster_choices) {
+      if (!isUuid(choice?.roster_entry_id) || typeof choice.display_name !== "string"
+          || !choice.display_name.trim() || codePointCount(choice.display_name) > 240
+          || choice.display_name.trim() !== choice.display_name || choices.has(choice.roster_entry_id)) return null;
+      choices.set(choice.roster_entry_id, choice.display_name);
+    }
+    const mappings = new Map();
+    for (const mapping of data.speaker_mappings) {
+      if (!validSpeakerId(mapping?.speaker_id) || !choices.has(mapping.roster_entry_id)
+          || mappings.has(mapping.speaker_id)) return null;
+      mappings.set(mapping.speaker_id, mapping.roster_entry_id);
+    }
+    const turns = [];
+    for (let index = 0; index < expectedTurns.length; index += 1) {
+      const expected = expectedTurns[index];
+      const turn = data.speaker_turns[index];
+      const original = turn?.speaker_id;
+      if (!Number.isSafeInteger(turn?.start) || !Number.isSafeInteger(turn?.end)
+          || turn.start !== expected.start || turn.end !== expected.end
+          || (original !== null && !validSpeakerId(original))
+          || (originalLabels.length && original !== originalLabels[index])
+          || (!originalLabels.length && original !== null)) return null;
+      const effectiveId = turn.effective_roster_entry_id;
+      const effectiveName = turn.effective_display_name;
+      if (effectiveId === null) {
+        if (effectiveName !== null || turn.attribution_kind !== "unassigned") return null;
+      } else if (!choices.has(effectiveId) || effectiveName !== choices.get(effectiveId)
+          || !["mapping", "override"].includes(turn.attribution_kind)
+          || (turn.attribution_kind === "mapping" && (original === null || mappings.get(original) !== effectiveId))) return null;
+      turns.push({ speakerId: original, effectiveId, effectiveName, kind: turn.attribution_kind });
+    }
+    return { revision: data.attribution_revision, scope: { ...scope }, choices, mappings, turns };
+  }
+
   function mountMdtTranscriptReview(container, options) {
     if (!(container instanceof Element) || !options || typeof options.request !== "function") {
       throw new TypeError("Transcript review needs a container and the authenticated request helper");
@@ -164,6 +214,8 @@
     let activeRanges = [];
     let turnRanges = [];
     let speakerTurnLabels = [];
+    let speakerAttribution = null;
+    let attributionViewGeneration = 0;
     let selectedRange = null;
     let parts = [];
     let nextCursor = null;
@@ -391,10 +443,12 @@
 
     function clearPart() {
       detailGeneration += 1;
+      attributionViewGeneration += 1;
       activeResultId = "";
       activeText = "";
       activeTextNode = null;
       activePart = null;
+      speakerAttribution = null;
       activeRevision = 0;
       activeRanges = [];
       turnRanges = [];
@@ -496,6 +550,13 @@
       nodes.needs.disabled = resultRequestBusy || Boolean(confirmationOpen) || !assignmentAllowed("needs_assignment", state);
       nodes.exclude.disabled = resultRequestBusy || Boolean(confirmationOpen) || !assignmentAllowed("not_patient_related", state);
       nodes.whole.disabled = !activeText.length || Boolean(confirmationOpen);
+      container.querySelectorAll?.("[data-speaker-attribution-control]").forEach((control) => {
+        control.disabled = resultRequestBusy || Boolean(confirmationOpen) || !state.editable || !speakerAttribution;
+      });
+      container.querySelectorAll?.("[data-speaker-roster-add-control]").forEach((control) => {
+        control.disabled = resultRequestBusy || Boolean(confirmationOpen) || !state.editable || !speakerAttribution
+          || speakerAttribution.choices.size >= 64 || deletionRequiresReload;
+      });
       if (deletionUi) {
         const canDelete = state.hasController && Boolean(activeResultId && selectedRange && activePart)
           && !resultRequestBusy && !deletionRequiresReload && nodes.deleteConfirm.hidden;
@@ -820,12 +881,14 @@
     }
 
     function renderDetail(data, part) {
+      attributionViewGeneration += 1;
       activeText = data.text;
       activePart = { ...part };
       activeRevision = data.revision;
       activeRanges = data.ranges;
       turnRanges = validTurnRanges(data.turn_ranges, data.text);
       speakerTurnLabels = speakerLabelsForPart(data, part, turnRanges);
+      speakerAttribution = speakerAttributionForPart(data, part, turnRanges, speakerTurnLabels);
       nodes.partHeading.textContent = `Part ${part.sequence_no}`;
       const when = new Date(part.available_at);
       nodes.partMeta.textContent = `${when.toLocaleString()} · Source ${String(part.source_id).slice(0, 8)}`;
@@ -1078,6 +1141,149 @@
       selectCodePointRange(0, codePointCount(activeText));
     }
 
+    function attributionSnapshot() {
+      if (!speakerAttribution || !activePart) return null;
+      return {
+        generation, resultId: activeResultId, assignmentRevision: activeRevision,
+        attributionRevision: speakerAttribution.revision, detailGeneration,
+        viewGeneration: attributionViewGeneration, controllerEpoch: readEpoch(),
+        roomGeneration: roomGeneration(), sourceId: activePart.source_id,
+        captureEpoch: activePart.capture_epoch, receiptId: speakerAttribution.scope.receipt_id,
+      };
+    }
+
+    function currentAttributionSnapshot(snapshot) {
+      return mounted && snapshot && snapshot.generation === generation
+        && snapshot.resultId === activeResultId && snapshot.detailGeneration === detailGeneration
+        && snapshot.viewGeneration === attributionViewGeneration
+        && snapshot.controllerEpoch === readEpoch() && snapshot.roomGeneration === roomGeneration()
+        && activePart?.source_id === snapshot.sourceId && activePart?.capture_epoch === snapshot.captureEpoch
+        && speakerAttribution?.scope.receipt_id === snapshot.receiptId
+        && speakerAttribution?.revision === snapshot.attributionRevision
+        && activeRevision === snapshot.assignmentRevision;
+    }
+
+    function currentAttributionRoom(snapshot) {
+      return mounted && snapshot && snapshot.generation === generation
+        && snapshot.controllerEpoch === readEpoch() && snapshot.roomGeneration === roomGeneration();
+    }
+
+    async function addSpeakerRosterEntry(nameInput, submitButton) {
+      const snapshot = attributionSnapshot();
+      if (!snapshot || resultRequestBusy || !controlState().editable
+          || (deletionUi && !nodes.deleteConfirm.hidden) || deletionRequiresReload
+          || speakerAttribution.choices.size >= 64) return;
+      const displayName = nameInput.value.trim();
+      const nameLength = codePointCount(displayName);
+      if (nameLength < 1 || nameLength > 120) {
+        setStatus("Enter an attendee name using 1 to 120 characters.", "error");
+        return;
+      }
+      const controller = makeRequestController();
+      resultRequestBusy = true;
+      renderParts();
+      nameInput.disabled = true;
+      submitButton.disabled = true;
+      updateActionState();
+      setStatus("Adding an attendee to this microphone…");
+      let reload = false;
+      try {
+        const { data } = await options.request(
+          `/api/v1/mdt/meetings/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}/sources/${encodeURIComponent(snapshot.sourceId)}/roster`, {
+            method: "POST",
+            headers: { "X-MDT-Controller-Epoch": String(snapshot.controllerEpoch) },
+            body: JSON.stringify({ display_name: displayName }), signal: controller.signal,
+          });
+        if (!currentAttributionSnapshot(snapshot)) return;
+        if (!isUuid(data?.roster_entry_id) || data.display_name !== displayName) {
+          throw new Error("The attendee could not be added. Reload this saved part.");
+        }
+        setStatus("Attendee added to this microphone. Review the new choice before mapping a speaker.", "success");
+        reload = true;
+      } catch (error) {
+        if (!currentAttributionSnapshot(snapshot) || error.name === "AbortError") return;
+        if (error.status === 409 || error.status >= 500 || !Number.isInteger(error.status)) {
+          setStatus("The microphone roster may have changed. Reload this saved part.", "error");
+          reload = true;
+        } else {
+          setStatus(error.message || "The attendee could not be added.", "error");
+        }
+      } finally {
+        controllers.delete(controller);
+        if (currentAttributionRoom(snapshot)) {
+          resultRequestBusy = false;
+          renderParts();
+          updateActionState();
+          if (reload && currentAttributionSnapshot(snapshot)) await loadDetail(snapshot.resultId);
+        }
+      }
+    }
+
+    async function saveSpeakerAttribution(action, { speakerId = null, start = null, end = null, rosterEntryId = null } = {}) {
+      const snapshot = attributionSnapshot();
+      if (!snapshot || resultRequestBusy || !controlState().editable
+          || (deletionUi && !nodes.deleteConfirm.hidden) || deletionRequiresReload) return;
+      if ((speakerId !== null && (!validSpeakerId(speakerId)
+            || !speakerAttribution.turns.some((turn) => turn.speakerId === speakerId)))
+          || (rosterEntryId !== null && !speakerAttribution.choices.has(rosterEntryId))
+          || (action.includes("turn_override") && (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)))) return;
+      const body = {
+        expected_attribution_revision: snapshot.attributionRevision,
+        expected_assignment_revision: snapshot.assignmentRevision,
+        action,
+      };
+      if (speakerId !== null) body.speaker_id = speakerId;
+      if (rosterEntryId !== null) body.roster_entry_id = rosterEntryId;
+      if (action.includes("turn_override")) { body.start = start; body.end = end; }
+      const controller = makeRequestController();
+      resultRequestBusy = true;
+      renderParts();
+      renderTurnButtons();
+      updateActionState();
+      setStatus("Saving speaker attribution for this saved audio part…");
+      let reload = false;
+      try {
+        const { data } = await options.request(
+          `${basePath}/${encodeURIComponent(snapshot.resultId)}/speaker-attribution`, {
+            method: "PATCH",
+            headers: { "X-MDT-Controller-Epoch": String(snapshot.controllerEpoch) },
+            body: JSON.stringify(body), signal: controller.signal,
+          });
+        if (!currentAttributionSnapshot(snapshot)) return;
+        const updatedAttribution = speakerAttributionForPart(data, activePart, turnRanges, speakerTurnLabels);
+        if (!validateDetail(data) || !updatedAttribution
+            || updatedAttribution.scope.receipt_id !== snapshot.receiptId
+            || updatedAttribution.scope.source_id !== snapshot.sourceId
+            || updatedAttribution.scope.capture_epoch !== snapshot.captureEpoch
+            || data.text !== activeText || !Array.isArray(data.turn_ranges)
+            || data.turn_ranges.length !== turnRanges.length
+            || data.turn_ranges.some((row, index) => row.start !== turnRanges[index].start || row.end !== turnRanges[index].end)
+            || updatedAttribution.revision <= snapshot.attributionRevision
+            || data.revision !== snapshot.assignmentRevision) {
+          throw new Error("Speaker attribution response was invalid. Reload this saved part.");
+        }
+        renderDetail(data, activePart);
+        setStatus("Speaker attribution saved for this audio part.", "success");
+      } catch (error) {
+        if (!currentAttributionSnapshot(snapshot) || error.name === "AbortError") return;
+        if (error.status === 409 || error.status >= 500 || !Number.isInteger(error.status)
+            || error.code === "mdt_attribution_stale" || error.code === "mdt_assignment_stale") {
+          setStatus("Speaker attribution changed elsewhere. Reloading this saved part.", "error");
+          reload = true;
+        } else {
+          setStatus(error.message || "Speaker attribution could not be saved.", "error");
+        }
+      } finally {
+        controllers.delete(controller);
+        if (currentAttributionRoom(snapshot)) {
+          resultRequestBusy = false;
+          renderParts();
+          updateActionState();
+          if (reload && currentAttributionSnapshot(snapshot)) await loadDetail(snapshot.resultId, { allowBusy: true });
+        }
+      }
+    }
+
     function renderTurnButtons() {
       // Turn controls are attached below the text while preserving one canonical text node.
       const old = container.querySelector("[data-review-turns]");
@@ -1101,10 +1307,92 @@
         button.type = "button";
         button.className = "text-button";
         const speakerId = speakerTurnLabels[index];
-        button.textContent = `Turn ${index + 1} · characters ${turn.start + 1}–${turn.end}${speakerId === null || speakerId === undefined ? "" : ` · Speaker ${speakerId}`}`;
+        const attributed = speakerAttribution?.turns[index];
+        const original = speakerId === null || speakerId === undefined
+          ? (speakerAttribution ? "Unlabeled turn" : "") : `Speaker ${speakerId}`;
+        const effective = attributed?.effectiveName
+          ? ` · ${attributed.effectiveName} (${attributed.kind === "override" ? "turn override" : "mapped"})` : "";
+        button.textContent = `Turn ${index + 1} · characters ${turn.start + 1}–${turn.end}${original ? ` · ${original}` : ""}${effective}`;
         button.addEventListener("click", () => selectCodePointRange(turn.start, turn.end));
         group.append(button);
       });
+      if (speakerAttribution) {
+        const scopeNote = document.createElement("p");
+        scopeNote.className = "mdt-review-label";
+        scopeNote.textContent = "Attribution applies only to this saved audio part. A new receipt needs a fresh mapping.";
+        group.append(scopeNote);
+        const choices = [...speakerAttribution.choices.entries()];
+        const speakerIds = [...new Set(speakerAttribution.turns.map((turn) => turn.speakerId).filter(Boolean))];
+        for (const speakerId of speakerIds) {
+          const label = document.createElement("label");
+          label.textContent = `Map Speaker ${speakerId} in this part`;
+          const select = document.createElement("select");
+          select.dataset.speakerAttributionControl = "";
+          const empty = document.createElement("option");
+          empty.value = "";
+          empty.textContent = "No roster mapping";
+          select.append(empty);
+          for (const [rosterEntryId, displayName] of choices) {
+            const option = document.createElement("option");
+            option.value = rosterEntryId;
+            option.textContent = displayName;
+            select.append(option);
+          }
+          select.value = speakerAttribution.mappings.get(speakerId) || "";
+          select.addEventListener("change", () => void saveSpeakerAttribution(
+            select.value ? "map_speaker" : "clear_speaker",
+            { speakerId, rosterEntryId: select.value || null },
+          ));
+          label.append(select);
+          group.append(label);
+        }
+        if (choices.length) {
+          turnRanges.forEach((turn, index) => {
+            const label = document.createElement("label");
+            label.textContent = `Override attribution for turn ${index + 1}`;
+            const select = document.createElement("select");
+            select.dataset.speakerAttributionControl = "";
+            const fallback = document.createElement("option");
+            fallback.value = "";
+            fallback.textContent = "Use speaker mapping or leave unlabeled";
+            select.append(fallback);
+            for (const [rosterEntryId, displayName] of choices) {
+              const option = document.createElement("option");
+              option.value = rosterEntryId;
+              option.textContent = displayName;
+              select.append(option);
+            }
+            const attributed = speakerAttribution.turns[index];
+            select.value = attributed.kind === "override" ? attributed.effectiveId : "";
+            select.addEventListener("change", () => void saveSpeakerAttribution(
+              select.value ? "set_turn_override" : "clear_turn_override",
+              { start: turn.start, end: turn.end, rosterEntryId: select.value || null },
+            ));
+            label.append(select);
+            group.append(label);
+          });
+        }
+        if (speakerAttribution.choices.size < 64) {
+          const addLabel = document.createElement("label");
+          addLabel.textContent = "Add attendee to this microphone";
+          const nameInput = document.createElement("input");
+          nameInput.type = "text";
+          nameInput.maxLength = 240;
+          nameInput.autocomplete = "off";
+          nameInput.dataset.speakerRosterAddControl = "";
+          const addButton = document.createElement("button");
+          addButton.type = "button";
+          addButton.textContent = "Add attendee";
+          addButton.dataset.speakerRosterAddControl = "";
+          addButton.addEventListener("click", () => void addSpeakerRosterEntry(nameInput, addButton));
+          addLabel.append(nameInput);
+          group.append(addLabel, addButton);
+          const rosterNote = document.createElement("p");
+          rosterNote.className = "mdt-review-label";
+          rosterNote.textContent = "This name is a microphone roster label only. Map it to a speaker only after review.";
+          group.append(rosterNote);
+        }
+      }
       nodes.detail.insertBefore(group, nodes.text.parentElement.nextSibling);
     }
 

@@ -18,6 +18,7 @@ from app.routes.mdt_control_api import MAX_CONTROLLER_EPOCH, _no_store
 from app.services.mdt_assignment_ranges import InvalidTextSelection, StaleAssignmentRevision
 from app.services.mdt_assignments import read_mdt_result_assignments, reassign_mdt_text_range
 from app.services.mdt_rooms import _meeting_scope
+from app.services.mdt_speaker_attributions import update_mdt_speaker_attribution
 
 
 class MDTResultListItem(BaseModel):
@@ -61,6 +62,26 @@ class MDTSpeakerScope(BaseModel):
 
 class MDTSpeakerTurn(MDTCharacterRange):
     speaker_id: str | None = Field(max_length=64)
+    effective_roster_entry_id: UUID | None = None
+    effective_display_name: str | None = Field(max_length=240)
+    attribution_kind: Literal["unassigned", "mapping", "override"]
+
+
+class MDTAttributionScope(BaseModel):
+    kind: Literal["receipt"]
+    source_id: UUID
+    receipt_id: UUID
+    capture_epoch: int = Field(ge=1)
+
+
+class MDTSpeakerRosterChoice(BaseModel):
+    roster_entry_id: UUID
+    display_name: str = Field(min_length=1, max_length=240)
+
+
+class MDTSpeakerMapping(BaseModel):
+    speaker_id: str = Field(min_length=1, max_length=64)
+    roster_entry_id: UUID
 
 
 class MDTAssignmentDetail(MDTAssignmentRevision):
@@ -68,6 +89,10 @@ class MDTAssignmentDetail(MDTAssignmentRevision):
     turn_ranges: list[MDTCharacterRange]
     speaker_scope: MDTSpeakerScope | None = None
     speaker_turns: list[MDTSpeakerTurn] = Field(default_factory=list)
+    attribution_revision: int = Field(ge=0)
+    attribution_scope: MDTAttributionScope
+    roster_choices: list[MDTSpeakerRosterChoice] = Field(max_length=64)
+    speaker_mappings: list[MDTSpeakerMapping] = Field(max_length=100_000)
 
 
 class MDTAssignmentSaved(MDTAssignmentRevision):
@@ -97,6 +122,32 @@ class MDTAssignmentEdit(BaseModel):
         if self.status == "needs_assignment":
             return None
         return self.status
+
+
+class MDTSpeakerAttributionEdit(BaseModel):
+    expected_attribution_revision: int = Field(ge=0, le=MAX_CONTROLLER_EPOCH, strict=True)
+    expected_assignment_revision: int = Field(ge=0, le=MAX_CONTROLLER_EPOCH, strict=True)
+    action: Literal["map_speaker", "clear_speaker", "set_turn_override", "clear_turn_override"]
+    speaker_id: str | None = Field(default=None, min_length=1, max_length=64, strict=True)
+    roster_entry_id: UUID | None = None
+    start: int | None = Field(default=None, ge=0, le=8_388_608, strict=True)
+    end: int | None = Field(default=None, ge=1, le=8_388_608, strict=True)
+
+    model_config = {"extra": "forbid"}
+
+    @model_validator(mode="after")
+    def exact_action_fields(self) -> MDTSpeakerAttributionEdit:
+        if self.action == "map_speaker":
+            valid = self.speaker_id is not None and self.roster_entry_id is not None and self.start is None and self.end is None
+        elif self.action == "clear_speaker":
+            valid = self.speaker_id is not None and self.roster_entry_id is None and self.start is None and self.end is None
+        elif self.action == "set_turn_override":
+            valid = self.speaker_id is None and self.roster_entry_id is not None and self.start is not None and self.end is not None
+        else:
+            valid = self.speaker_id is None and self.roster_entry_id is None and self.start is not None and self.end is not None
+        if not valid or (self.start is not None and self.end is not None and self.end <= self.start):
+            raise ValueError("Speaker attribution action fields are invalid")
+        return self
 
 
 router = APIRouter(
@@ -181,5 +232,30 @@ def edit_assignment(
     except InvalidTextSelection as exc:
         raise AppError(422, "mdt_assignment_range_invalid", "Select a valid character range") from exc
     response_body = MDTAssignmentSaved(**result)
+    db.commit()
+    return response_body
+
+
+@router.patch("/{result_id}/speaker-attribution", response_model=MDTAssignmentDetail, responses=error_responses)
+def edit_speaker_attribution(
+    transcript_id: UUID,
+    meeting_id: UUID,
+    result_id: UUID,
+    payload: MDTSpeakerAttributionEdit,
+    response: Response,
+    controller_epoch: int = Header(..., alias="X-MDT-Controller-Epoch", ge=1, le=MAX_CONTROLLER_EPOCH),
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    _no_store(response)
+    result = update_mdt_speaker_attribution(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id,
+        meeting_id=meeting_id, result_id=result_id, controller_epoch=controller_epoch,
+        expected_attribution_revision=payload.expected_attribution_revision,
+        expected_assignment_revision=payload.expected_assignment_revision,
+        action=payload.action, speaker_id=payload.speaker_id,
+        roster_entry_id=payload.roster_entry_id, start=payload.start, end=payload.end,
+    )
+    response_body = MDTAssignmentDetail(**result)
     db.commit()
     return response_body

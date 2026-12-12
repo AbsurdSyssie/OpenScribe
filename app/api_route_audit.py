@@ -125,6 +125,10 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
     AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources", AccessTier.full,
               json_body=_json(source_label="Synthetic microphone")),
     AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources", AccessTier.full),
+    AuditCase(
+        "POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/{PLACEHOLDER_UUID}/roster",
+        AccessTier.full, json_body=_json(display_name="Synthetic attendee", waiting_entry_id=None),
+    ),
     AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/self/resume", AccessTier.full),
     AuditCase("PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/{PLACEHOLDER_UUID}/mute",
               AccessTier.full, json_body=_json(host_muted=True)),
@@ -162,6 +166,11 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
     AuditCase(
         "PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/transcript-results/{PLACEHOLDER_UUID}/assignment",
         AccessTier.full, json_body=_json(expected_revision=0, start=0, end=1, status="not_patient_related"),
+    ),
+    AuditCase(
+        "PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/transcript-results/{PLACEHOLDER_UUID}/speaker-attribution",
+        AccessTier.full, json_body=_json(expected_attribution_revision=0, expected_assignment_revision=0,
+                                         action="clear_speaker", speaker_id="speaker-0"),
     ),
     AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/invitations", AccessTier.full, json_body=_json()),
     AuditCase("DELETE", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/invitations/{PLACEHOLDER_UUID_2}", AccessTier.full),

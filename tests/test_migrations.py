@@ -445,6 +445,7 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "mdt_selection_timelines",
         "mdt_patient_switch_events",
         "mdt_transcription_results",
+        "mdt_result_speaker_attributions",
         "mdt_result_assignment_revisions",
         "mdt_patient_source_snapshots",
         "mdt_patient_snapshot_segments",

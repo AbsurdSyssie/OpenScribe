@@ -78,6 +78,13 @@ preserved-draft behavior. Migration tests cover additive revision
 The workflow also runs the API authorization audit after pytest and migration
 checks.
 
+Speaker-attribution checks cover receipt isolation, both optimistic revisions,
+source-local roster choices, mapping and override precedence, clearing and
+unlabeled turns, and attribution surviving partial contribution erasure.
+The mounted interface harness checks enabled controls, Unicode names and
+selection offsets, exact response scope and text, and stale room or result
+responses. Migration `mdt20261212s` adds the current encrypted attribution row.
+
 The local speech activity detector and its capture teardown behavior also have
 a standalone synthetic browser-module check:
 

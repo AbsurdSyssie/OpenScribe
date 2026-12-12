@@ -29,6 +29,7 @@ from app.services.mdt_capture import (
     MDT_MAX_SOURCE_ROSTER,
     MDTRosterInput,
     create_mdt_source,
+    append_mdt_source_roster_entry,
     set_mdt_source_mute,
 )
 from app.services.mdt_control import assert_mdt_host_controller, transition_capture
@@ -56,6 +57,13 @@ class CaptureProjection(BaseModel):
 
 
 class SourceRosterLink(BaseModel):
+    display_name: Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)]
+    waiting_entry_id: UUID | None = None
+
+    model_config = {"extra": "forbid"}
+
+
+class SourceRosterAppendRequest(BaseModel):
     display_name: Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)]
     waiting_entry_id: UUID | None = None
 
@@ -153,6 +161,13 @@ class SourceMuteProjection(BaseModel):
     source_id: UUID
     host_muted: bool
     participant_muted: bool
+
+    model_config = {"extra": "forbid"}
+
+
+class SourceRosterAppendProjection(BaseModel):
+    roster_entry_id: UUID
+    display_name: Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)]
 
     model_config = {"extra": "forbid"}
 
@@ -266,6 +281,33 @@ def host_list_sources(
     )
     db.commit()
     return HostSourceList(items=[SourceRosterProjection(**item) for item in items])
+
+
+@router.post(
+    "/meetings/{transcript_id}/{meeting_id}/sources/{source_id}/roster",
+    response_model=SourceRosterAppendProjection,
+    responses=error_responses,
+)
+def host_append_source_roster_entry(
+    transcript_id: UUID,
+    meeting_id: UUID,
+    source_id: UUID,
+    payload: SourceRosterAppendRequest,
+    response: Response,
+    controller_epoch: int = Header(..., alias="X-MDT-Controller-Epoch", ge=1, le=MAX_CONTROLLER_EPOCH),
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    _no_store(response)
+    result = append_mdt_source_roster_entry(
+        db, transcript_id=transcript_id, meeting_id=meeting_id,
+        source_id=source_id, actor_user_id=context.user.id,
+        controller_epoch=controller_epoch, display_name=payload.display_name,
+        waiting_entry_id=payload.waiting_entry_id,
+    )
+    projection = SourceRosterAppendProjection(**result)
+    db.commit()
+    return projection
 
 
 @router.get(

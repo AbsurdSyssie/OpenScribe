@@ -163,6 +163,7 @@
   function draftVersionKey(version) {
     return [version.id, version.edited_at || "", version.removed_participant_source === true,
       version.source_changed === true, version.patient_assignment_changed === true,
+      version.contribution_deleted === true,
       version.source_status_unknown === true].join("/");
   }
 
@@ -275,6 +276,7 @@
       if (data.removed_participant_source === true) warnings.push("A removed participant’s microphone contributed to this draft.");
       if (data.patient_assignment_changed === true) warnings.push("Patient assignment changed.");
       else if (data.source_changed === true) warnings.push("Source changed since generation.");
+      if (data.contribution_deleted === true) warnings.push("A contribution used by this draft was deleted. The draft text is preserved for review.");
       if (data.source_status_unknown === true) warnings.push("Source change history is unavailable for this version.");
       if (warnings.length) {
         const list = document.createElement("ul");

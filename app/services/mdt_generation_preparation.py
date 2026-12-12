@@ -1,9 +1,10 @@
-"""Prepare redacted patient-only MDT template requests without provider calls."""
+"""Admit transient redaction and prepare patient-only MDT template requests."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -17,6 +18,7 @@ from app.models import (
 from app.models_mdt_snapshots import MDTPatientSourceSnapshot
 from app.services.mdt_rooms import _meeting_scope
 from app.services.mdt_snapshots import read_mdt_patient_source_snapshot
+from app.services.llm_execution import ExecutionBudget, wall_deadline
 from app.services.redaction import redact_transient_text, validate_redacted_output_placeholders
 from app.services.templates import (
     _build_structured_template_generation_messages,
@@ -33,6 +35,8 @@ from app.services.team_transfer import assert_owner_transfer_admission_open
 MAX_MDT_REDACTION_INPUT_BYTES = 8 * 1024 * 1024
 MAX_MDT_REDACTION_OUTPUT_BYTES = 16 * 1024 * 1024
 _FINGERPRINT_KEY = "mdt_patient_source_fingerprint"
+_REDACTION_ADMISSION_KEY = "mdt_redaction_admission"
+MAX_MDT_REDACTION_SECONDS = 20.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +76,7 @@ class _Fence:
     detail_guidance: str
     adapter_kind: str
     binding: tuple[object, ...] = field(repr=False)
+    redaction_deadline: datetime | None = None
 
 
 def _factory(db: Session):
@@ -139,7 +144,7 @@ def lock_mdt_patient_source_for_claim(db: Session, *, snapshot_id: UUID,
 
 
 def _load_fenced_source(session_factory, *, actor_user_id: UUID,
-                        document_id: UUID) -> _Fence:
+                        document_id: UUID, admit_redaction: bool = False) -> _Fence:
     with session_factory() as db:
         hint = db.get(GeneratedDocument, document_id)
         if hint is None or hint.owner_user_id != actor_user_id:
@@ -234,6 +239,33 @@ def _load_fenced_source(session_factory, *, actor_user_id: UUID,
             raise AppError(409, "mdt_generation_source_invalid", "MDT draft source is unavailable") from exc
         if len(source_bytes) > MAX_MDT_REDACTION_INPUT_BYTES:
             raise AppError(413, "mdt_generation_source_too_large", "MDT patient source is too large to prepare")
+        redaction_deadline = None
+        if admit_redaction:
+            # This commit, under the same owner/root locks as deletion, admits
+            # exactly this in-memory preparation. The marker contains no source
+            # text, PHI mapping, provider input or credentials. A replacement
+            # worker must reread the live snapshot and obtain a new admission;
+            # it must never resume redaction from this metadata alone.
+            admitted_at = utcnow()
+            redaction_deadline = min(
+                root.retention_expires_at, attempt.reservation_valid_until,
+                admitted_at + timedelta(seconds=MAX_MDT_REDACTION_SECONDS),
+            )
+            if redaction_deadline <= admitted_at:
+                raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+            document.generation_snapshot_json = {
+                **document.generation_snapshot_json,
+                _REDACTION_ADMISSION_KEY: {
+                    "id": str(uuid4()),
+                    "attempt_id": str(attempt.id),
+                    "snapshot_id": str(snapshot.id),
+                    "admitted_at": admitted_at.isoformat(),
+                    "deadline_at": redaction_deadline.isoformat(),
+                },
+            }
+            db.add(document)
+            db.flush()
+            db.commit()
         return _Fence(
             document_id=document.id, owner_id=owner.id, transcript_id=root.id,
             meeting_id=meeting.id, team_id=root.team_id, snapshot_id=snapshot.id,
@@ -244,6 +276,7 @@ def _load_fenced_source(session_factory, *, actor_user_id: UUID,
             document_mode=document.document_mode, template_config=template_config,
             detail_guidance=detail_guidance, adapter_kind=document.llm_adapter_kind or "",
             binding=(_row_binding(document), _row_binding(attempt)),
+            redaction_deadline=redaction_deadline,
         )
 
 
@@ -283,20 +316,33 @@ def prepare_mdt_generation_messages(
 ) -> MdtGenerationPreparation:
     """Redact only the saved patient source and build bounded template messages.
 
-    Database owner/root locks are held only for each local read/revalidation.
-    The de-identification call runs in a separate session without root row
-    locks; after it returns, the helper revalidates the saved fingerprint,
-    document status, and reserved/submitted generation attempt before returning
-    any prepared request. The caller must still acquire the generation claim
-    fence immediately before submission.
+    A content-free redaction admission is committed under owner/root locks.
+    The one admitted call runs in a separate session, with no root row locks,
+    for at most 20 seconds and never beyond root expiry or its reservation.
+    Deletion can cancel the queued generation while redaction is in flight;
+    the post-call source fence then discards the prepared input. The caller
+    must still acquire a distinct generation claim before LLM submission.
     """
     sessions = _factory(db)
     with provider_scope_guard(db, owner_user_id=actor_user_id):
-        before = _load_fenced_source(sessions, actor_user_id=actor_user_id, document_id=document_id)
-        with sessions() as redaction_db:
-            redacted, phi_index = _validated_redaction(redact_transient_text(
-                redaction_db, before.source_text, team_id=before.team_id, start_index=1,
-            ))
+        before = _load_fenced_source(
+            sessions, actor_user_id=actor_user_id, document_id=document_id,
+            admit_redaction=True,
+        )
+        if before.redaction_deadline is None:
+            raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+        redaction_budget = ExecutionBudget.until(
+            before.redaction_deadline, maximum_seconds=MAX_MDT_REDACTION_SECONDS,
+        )
+        try:
+            with wall_deadline(redaction_budget), sessions() as redaction_db:
+                redacted, phi_index = _validated_redaction(redact_transient_text(
+                    redaction_db, before.source_text, team_id=before.team_id, start_index=1,
+                ))
+        except AppError as exc:
+            if exc.code == "llm_provider_timeout":
+                raise AppError(504, "redaction_provider_timeout", "Patient source redaction timed out") from None
+            raise
         after = _load_fenced_source(sessions, actor_user_id=actor_user_id, document_id=document_id)
         if after.binding != before.binding:
             raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")

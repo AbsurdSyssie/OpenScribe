@@ -29,6 +29,7 @@ class MDTDraftVersion(BaseModel):
     source_changed: bool | None
     source_status_unknown: bool
     patient_assignment_changed: bool
+    contribution_deleted: bool = False
 
 
 class MDTDraftPage(BaseModel):

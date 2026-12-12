@@ -70,7 +70,7 @@ def test_mdt_draft_readers_only_receive_ready_versions_for_the_requested_patient
     assert detail["text"] == "Synthetic version A3"
     assert set(detail) == {
         "id", "version", "completed_at", "edited_at", "removed_participant_source",
-        "source_changed", "patient_assignment_changed", "source_status_unknown", "text", "sections",
+        "source_changed", "patient_assignment_changed", "source_status_unknown", "contribution_deleted", "text", "sections",
     }
     for forbidden in (b1, queued):
         with pytest.raises(AppError) as denied:

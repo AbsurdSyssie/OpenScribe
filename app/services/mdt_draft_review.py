@@ -122,6 +122,7 @@ def _source_change_warnings(
             "source_changed": source_changed,
             "source_status_unknown": unknown,
             "patient_assignment_changed": assignment_changed,
+            "contribution_deleted": removed,
         }
     return result
 
@@ -134,6 +135,7 @@ def _summary(
         "source_changed": None,
         "source_status_unknown": True,
         "patient_assignment_changed": False,
+        "contribution_deleted": False,
     })
     return {
         "id": document.id,

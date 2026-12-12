@@ -60,6 +60,17 @@ segment. Snapshot headers and provenance are separate from encrypted private
 payloads. A contribution-deletion warning makes its exact snapshot unreadable
 before private payload decryption; ready draft content remains independent.
 
+MDT transient redaction commits a content-free admission marker on the queued
+document before its provider call. Only IDs and admission/deadline timestamps
+are saved. The call is bounded by 20 seconds, root expiry and reservation
+validity; its output and restoration map remain in the worker's memory. A
+second source check must succeed before generation can claim its separate
+submitted provider attempt. Later HTTP requests within that attempt record a
+fresh content-free admission after checking deletion warnings. New attempts,
+repairs, backups and checks use the same warning boundary. Already admitted
+responses can finish within the existing attempt deadline and root expiry,
+without retaining a private source copy for a replacement worker.
+
 ### Configuration is not content
 
 Reusable/configuration domains include:

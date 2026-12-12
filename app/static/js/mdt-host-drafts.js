@@ -10,6 +10,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
   const warning = panel.querySelector("[data-draft-warning]");
   const sourceChanged = panel.querySelector("[data-draft-source-changed]");
   const assignmentChanged = panel.querySelector("[data-draft-assignment-changed]");
+  const contributionDeleted = panel.querySelector("[data-draft-contribution-deleted]");
   const sourceUnknown = panel.querySelector("[data-draft-source-unknown]");
   const edit = panel.querySelector("[data-draft-edit]");
   const editor = panel.querySelector("[data-draft-editor]");
@@ -85,6 +86,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     warning.hidden = draft.removed_participant_source !== true;
     sourceChanged.hidden = draft.source_changed !== true || draft.patient_assignment_changed === true;
     assignmentChanged.hidden = draft.patient_assignment_changed !== true;
+    if (contributionDeleted) contributionDeleted.hidden = draft.contribution_deleted !== true;
     sourceUnknown.hidden = draft.source_status_unknown !== true;
   }
 

@@ -1,5 +1,8 @@
 from app.services.provider_transport_telemetry import provider_attempt_execution
 from app.services.llm_execution import ExecutionBudget, require_supported_execution_context
+from app.services.mdt_generation_fences import (
+    admit_mdt_transport_retry, mdt_generation_execution_budget, mdt_generation_submission_allowed,
+)
 
 import json
 import logging
@@ -2693,6 +2696,21 @@ class _SameModelRetryResult:
     terminal: bool = False
 
 
+@contextmanager
+def _generation_provider_execution(db: Session, *, document: GeneratedDocument,
+                                   attempt_id: UUID, maximum_seconds: float,
+                                   budget: ExecutionBudget | None = None):
+    bounded = mdt_generation_execution_budget(
+        db, document=document, maximum_seconds=maximum_seconds, budget=budget,
+    )
+    with provider_attempt_execution(db, attempt_id=attempt_id,
+                                    maximum_seconds=maximum_seconds, budget=bounded,
+                                    retry_admission=(admit_mdt_transport_retry
+                                                     if document.mdt_patient_source_snapshot_id is not None
+                                                     else None)):
+        yield
+
+
 def _repair_backup_generated_note(
     db: Session, *, document: GeneratedDocument, config: TeamLlmConfig,
     adapter_kind: LlmAdapterKind, base_url: str, provider_config: dict[str, object],
@@ -2706,6 +2724,8 @@ def _repair_backup_generated_note(
         or document.consultation_split_batch_topic_id is not None
         or backup_attempt.backup_of_attempt_id is None or backup_attempt.repair_of_attempt_id is not None
         or backup_attempt.status is not AttemptStatus.submitted):
+        return None
+    if not mdt_generation_submission_allowed(db, document=document):
         return None
     _record_generation_trace_outcome(db, attempt_id=backup_attempt.id, validation="invalid", decision="repair", error_code=error.code)
     if not _lock_live_generation_result(db, document=document, submitted_attempt_id=backup_attempt.id):
@@ -2768,7 +2788,7 @@ def _repair_backup_generated_note(
         deadline_at=now + timedelta(seconds=GENERATION_PROVIDER_DEADLINE_SECONDS), now=now)
     db.commit()
     try:
-        with provider_attempt_execution(db, attempt_id=repair.id, maximum_seconds=90):
+        with _generation_provider_execution(db, document=document, attempt_id=repair.id, maximum_seconds=90):
             text, repair_usage = _invoke_frozen_llm(config=config, adapter_kind=adapter_kind,
                 base_url=base_url, provider_config=provider_config, credential=credential, request_body=repair_request)
         _validate_generation_provider_output(db, document=document, text=text)
@@ -2807,6 +2827,8 @@ def _retry_generated_note_after_invalid_json(
         or primary_attempt.attempt_number != 1
         or primary_attempt.status is not AttemptStatus.submitted
     ):
+        return None
+    if not mdt_generation_submission_allowed(db, document=document):
         return None
     # The first call must still own the live result fence. Expired roots and
     # superseded/cancelled work cannot start another provider call.
@@ -2889,7 +2911,7 @@ def _retry_generated_note_after_invalid_json(
     db.add(document)
     db.commit()
     try:
-        with provider_attempt_execution(db, attempt_id=retry_attempt.id, maximum_seconds=90):
+        with _generation_provider_execution(db, document=document, attempt_id=retry_attempt.id, maximum_seconds=90):
             text, usage = _invoke_frozen_llm(
                 config=config, adapter_kind=adapter_kind, base_url=base_url,
                 provider_config=provider_config, credential=credential, request_body=request_body,
@@ -2919,6 +2941,8 @@ def _try_backup_generated_document(
     output_validator: Callable[[str], None] | None = None,
 ) -> tuple[str, GenerationUsage, TeamLlmConfig, dict[str, object], UUID] | None:
     """Perform one frozen backup call after safely settling and reserving quota."""
+    if not mdt_generation_submission_allowed(db, document=document):
+        return None
     tag_provider_failure(primary_exc)
     if not can_failover(primary_exc):
         return None
@@ -3007,7 +3031,7 @@ def _try_backup_generated_document(
     db.commit()
     _record_generation_trace_outcome(db, attempt_id=primary_attempt_id, decision="backup")
     try:
-        with provider_attempt_execution(db, attempt_id=child.id, maximum_seconds=90):
+        with _generation_provider_execution(db, document=document, attempt_id=child.id, maximum_seconds=90):
             text, usage = _invoke_frozen_llm(
                 config=backup_config, adapter_kind=backup_adapter, base_url=backup.base_url,
                 provider_config=dict(backup.provider_config), credential=credential, request_body=backup_request,
@@ -3784,6 +3808,8 @@ def _try_backup_hallucination_check(
     overall_deadline: datetime,
     preclaim: bool = False,
 ) -> tuple[str, GenerationUsage, TeamLlmConfig, str, ProviderAttempt] | None:
+    if not mdt_generation_submission_allowed(db, document=document):
+        return None
     tag_provider_failure(primary_exc)
     if not can_failover(primary_exc):
         return None
@@ -3890,8 +3916,8 @@ def _try_backup_hallucination_check(
         not_dispatched=preclaim, error_code="llm_invalid_credential" if preclaim else None)
     validation_started = False
     try:
-        with provider_attempt_execution(
-            db, attempt_id=child.id, maximum_seconds=30,
+        with _generation_provider_execution(
+            db, document=document, attempt_id=child.id, maximum_seconds=30,
             budget=ExecutionBudget.until(child_deadline, maximum_seconds=30),
         ):
             text, usage = _invoke_frozen_llm(
@@ -3947,6 +3973,15 @@ def _run_hallucination_check(
     sections: list[dict[str, str | int]],
     note_generation_options: NoteGenerationOptions,
 ) -> tuple[str, list[dict[str, str | int]], HallucinationCheckStatus, int | None]:
+    if not mdt_generation_submission_allowed(db, document=document):
+        # The admitted draft remains publishable, but checking its erased
+        # source is no longer applicable. No new provider call is permitted.
+        _checker_usage_event(
+            event="llm_hallucination_check_skipped", context=_checker_log_context(document),
+            status=HallucinationCheckStatus.not_applicable.value,
+            error_code="mdt_snapshot_source_deleted",
+        )
+        return title, sections, HallucinationCheckStatus.not_applicable, None
     log_context = _checker_log_context(document)
     checker_started_at = utcnow()
     frozen_selection = read_hallucination_check_selection(db, source=document)
@@ -4020,6 +4055,13 @@ def _run_hallucination_check(
     checker_deadline = min(checker_started_at + timedelta(seconds=30), main_deadline)
     checker_budget = ExecutionBudget.until(checker_deadline, maximum_seconds=30)
     for attempt in range(2):
+        if not mdt_generation_submission_allowed(db, document=document):
+            _checker_usage_event(
+                event="llm_hallucination_check_skipped", context=log_context,
+                status=HallucinationCheckStatus.not_applicable.value,
+                error_code="mdt_snapshot_source_deleted",
+            )
+            return title, sections, HallucinationCheckStatus.not_applicable, None
         if not _lock_live_generation_result(db, document=document) or checker_deadline <= utcnow():
             db.rollback()
             _checker_usage_event(
@@ -4270,7 +4312,7 @@ def _run_hallucination_check(
             status="processing",
         )
         try:
-            with provider_attempt_execution(db, attempt_id=checker_attempt.id, maximum_seconds=30, budget=checker_budget):
+            with _generation_provider_execution(db, document=document, attempt_id=checker_attempt.id, maximum_seconds=30, budget=checker_budget):
                 response_text, checker_usage = _invoke_frozen_llm(
                     config=config,
                     adapter_kind=config.adapter_kind,
@@ -6962,7 +7004,7 @@ def _process_split_regenerated_document(
         _record_generation_trace_outcome(db, attempt_id=active_attempt.backup_of_attempt_id,
             decision="backup", not_dispatched=True, error_code="llm_invalid_credential")
     try:
-        with provider_attempt_execution(db, attempt_id=active_attempt_id, maximum_seconds=90):
+        with _generation_provider_execution(db, document=document, attempt_id=active_attempt_id, maximum_seconds=90):
             generated_text, usage = _invoke_frozen_llm(
                 config=config,
                 adapter_kind=adapter_kind,
@@ -7551,7 +7593,7 @@ def _process_generated_document_impl(db: Session, *, document_id: UUID) -> Gener
             decision="backup", not_dispatched=True, error_code="llm_invalid_credential")
     try:
         request_body = llm_request_payload
-        with provider_attempt_execution(db, attempt_id=active_attempt_id, maximum_seconds=90):
+        with _generation_provider_execution(db, document=document, attempt_id=active_attempt_id, maximum_seconds=90):
             generated_text, usage = _invoke_frozen_llm(
                 config=config,
                 adapter_kind=adapter_kind,

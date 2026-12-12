@@ -87,12 +87,15 @@ jobs:
       - name: Validate maintained documentation
         run: .venv/bin/python .github/scripts/check-operational-docs.py
 
-      - name: Run MDT and adjacent transcription tests
+      - name: Run MDT and adjacent provider tests
         run: |
           .venv/bin/pytest -q tests/test_mdt_*.py \
             tests/test_stt_diarization.py \
             tests/test_diarisation_content_preservation.py \
-            tests/test_provider_response_bounds.py
+            tests/test_provider_response_bounds.py \
+            tests/test_llm_execution.py \
+            tests/test_llm_backup_generation.py \
+            tests/test_llm_backup_checker.py
 
       - name: Verify migration history
         run: .venv/bin/pytest -q tests/test_migrations.py

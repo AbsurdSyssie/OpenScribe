@@ -10,7 +10,7 @@ Hosts can now request speaker labels per source and change the preference outsid
 
 The capture client now exposes optional transient speech activity for each local connection. Its indicator expires when frames stop and clears before final audio drains. This is the capture primitive; shared room indicators and patient coverage-gap reporting are still pending. The dedicated branch workflow runs the existing MDT, migration and authorization checks with isolated PostgreSQL and Redis services.
 
-The pure contribution-erasure helper now projects exact Unicode selections into surviving text, turn fragments, provisional labels and current assignment ranges while retaining original-coordinate provenance. It clears uncertain partial-turn timing and supports repeated deletions, including separator-only remainders. This helper performs no persistence or authorization. Its explicit turn spans need an erasure-aware encrypted representation and reader before the deletion transaction can use them; the existing version-1 single-space turn join cannot represent every erased separator.
+The contribution-erasure helper projects exact Unicode selections into surviving text, turn fragments, provisional labels and current assignment ranges while retaining original-coordinate provenance. The encrypted version-2 representation and readers now preserve explicit live spans, including repeated deletions and separator-only remainders. Snapshot extraction keeps original offsets, and warned private snapshots fail before decryption. Provider admission checks cover redaction, generation, internal HTTP retries, repairs, backups and checking; a previously admitted valid response can finish within its original bounds. The host and guest draft projections include an exact contribution-deletion warning. The deletion transaction and host action still need integration before exposure.
 
 1. Finish contribution deletion using the schema, original-offset helpers and pure erasure projection already in the branch. Integrate an erasure-aware result representation, authorization, exact range erasure, prior snapshot invalidation, durable cleanup and provider-call fences before exposing **Remove and delete contribution**.
 2. Add host mapping from reviewed anonymous labels to the source's roster and individual-turn overrides. The strict parsing, per-source opt-in and receipt-scoped label review are implemented. Preserve the original source and label, keep mappings within one receipt, and require a fresh mapping for a new scope.
@@ -101,6 +101,43 @@ Run a Sol review after each bounded Luna implementation slice. Keep incomplete s
 - Verify durable dispatch and duplicate delivery, snapshot and template stability, patient isolation at the provider boundary including retries, retention in flight, editable output, versioned review, copy identity, warning scopes and preservation of existing generation behaviors.
 
 ### 6. Contribution deletion
+
+#### Transaction and provider admission contract
+
+Use the existing submitted-attempt commit as the generation admission boundary.
+Deletion takes the canonical owner, root and meeting locks and then the affected
+source, result, snapshot, document and attempt locks. It must not acquire the
+generation-preparation advisory lock, which spans provider I/O. Source erasure
+must be able to commit while an admitted provider call is running.
+
+Keep snapshot headers and original-coordinate segment provenance. Mark exactly
+the snapshots intersecting the selected original ranges, remove their private
+payloads, and preserve completed drafts. Cancel queued, unsubmitted work through
+the existing quota and outbox services. A live submitted call keeps only its
+existing worker-memory request and restoration data. It may publish a validated
+draft with the warning; it cannot start a retry, repair, backup, or new checker
+call after deletion. An already-submitted checker may finish. A newly skipped
+check must remain visibly skipped. Worker replacement cannot reconstruct erased
+input. Do not extend the existing 150-second attempt deadline or 90-second
+execution bound; MDT execution is also bounded by root expiry.
+
+Transient redaction has a separate content-free admission recorded on the
+queued document under the same owner/root locks. The admitted preparation has
+at most 20 seconds, bounded further by root expiry and reservation validity.
+Deletion can cancel generation during that call; the post-redaction source
+check must discard its result. No worker may reconstruct or resume input from
+the admission marker. HTTP retries inside one submitted generation attempt
+also require a fresh warning check and content-free admission commit under the
+root lock. These markers contain only IDs, ordinals and timestamps. They grant
+no extra attempt lifetime and are not source snapshots.
+
+Erased results use an owner-encrypted version-2 turn payload with explicit live
+Unicode spans and the original text length. The durable erased-range rows remain
+the source of truth for original coordinates. Preserve version-1 reads for
+untouched results. New snapshots split at every erased gap and store original
+coordinates. Reading an unaffected snapshot resolves its original interval to
+the surviving live text, so deleting earlier text does not invalidate it.
+Warned snapshots become unreadable before any private payload is decrypted.
 
 - Design this before finalizing the capture and draft schema. Serialize the deletion boundary with audio acceptance, dispatch and result publication. Fence future generation from removed source, including retries that would reconstruct it. Keep completed drafts and allow already-running generation to publish with the agreed warning. Define the dispatch boundary for this exception, the maximum lifetime and scope of private copies needed to complete an in-flight attempt, and behavior after worker failure before coding the flow.
 - Account for retained audio and recovery copies, immutable source and assignment history, patient snapshots, redaction maps, request/debug payloads and opt-in traces. Either make optional trace capture deletion-aware for MDT or exclude it from the initial MDT path. Use durable cleanup for external audio references after the owning database mutation commits. Preserve other speakers' independently attributed text when overlapping retained audio is deleted.

@@ -408,3 +408,141 @@ def test_patient_overlap_is_cutoff_scoped_and_respects_no_patient_intervals():
         timeline_valid=True, snapshot_cutoff_at=cutoff,
     )
     assert after_cutoff.evaluation_complete and not after_cutoff.warnings
+
+
+def test_snapshot_candidates_ignore_later_window_endpoint_but_require_relevant_proof():
+    from dataclasses import replace
+    from app.services.mdt_coverage_evidence import CoverageBoundaryPair, derive_snapshot_capture_coverage
+    fixture = _fixture()
+    transcript, meeting, _, window, first, second, _ = fixture
+    pair = CoverageBoundaryPair(first.receipt_id, second.receipt_id, 0, 0)
+    cutoff = BASE + timedelta(seconds=2, milliseconds=500)
+    # Current terminal/last-receipt state can belong to unrelated later work.
+    future = replace(window, last_receipt_id=uuid4(), last_frame=999_999,
+                     ended_at=BASE - timedelta(seconds=5), clock_regressed=True,
+                     terminal_reason="stopped")
+    def evaluate(receipts):
+        return derive_snapshot_capture_coverage(
+            transcript_id=transcript, meeting_id=meeting, coverage_version=1,
+            windows=(future,), receipts=receipts, boundary_pairs=(pair,),
+            snapshot_cutoff_at=cutoff, input_complete=True, bounds_exceeded=False)
+    result = evaluate((first, second))
+    assert result.evaluation_complete
+    gap = next(row for row in result.findings if row.kind == "recording_gap")
+    assert gap.start_at < cutoff < gap.end_at  # later right endpoint reveals earlier gap
+    assert not evaluate((first,)).evaluation_complete
+    bad = replace(second, timing_seal_valid=False)
+    assert not evaluate((first, bad)).evaluation_complete
+    assert not any(row.kind == "recording_gap" for row in evaluate((first, bad)).findings)
+
+
+def test_snapshot_boundary_selection_does_not_verify_later_spans_in_same_receipt():
+    from dataclasses import replace
+    from app.services.mdt_coverage_evidence import CoverageBoundaryPair, derive_snapshot_capture_coverage
+    transcript, meeting, _, window, first, _, _ = _fixture()
+    spans = (ReceiptSpan(0, 4_000, 16_000, 20_000),
+             ReceiptSpan(4_000, 8_000, 32_000, 36_000),
+             ReceiptSpan(8_000, 12_000, 64_000, 68_000))
+    receipt = _reseal_spans(first, spans)
+    # HMAC-verified saved metadata is well shaped, but the unrelated later
+    # span's clock proof cannot be recomputed consistently. It is outside the
+    # caller's complete candidate-boundary prefix and must not poison it.
+    evidence = dict(receipt.timing_evidence)
+    bounds = [dict(row) for row in evidence["span_bounds"]]
+    bounds[2]["utc_earliest"] = (BASE + timedelta(seconds=5)).isoformat().replace("+00:00", "Z")
+    evidence["span_bounds"] = bounds
+    possible = [dict(row) for row in evidence["possible_utc_envelopes"]]
+    possible[2]["utc_earliest"] = bounds[2]["utc_earliest"]
+    evidence["possible_utc_envelopes"] = possible
+    receipt = replace(receipt, timing_evidence=evidence)
+    args = dict(transcript_id=transcript, meeting_id=meeting, coverage_version=1,
+                windows=(window,), receipts=(receipt,), snapshot_cutoff_at=BASE + timedelta(seconds=1, milliseconds=500),
+                input_complete=True, bounds_exceeded=False)
+    earlier = derive_snapshot_capture_coverage(**args, boundary_pairs=(
+        CoverageBoundaryPair(receipt.receipt_id, receipt.receipt_id, 0, 1),))
+    assert earlier.evaluation_complete
+    assert sum(row.kind == "recording_gap" for row in earlier.findings) == 1
+    relevant_bad = derive_snapshot_capture_coverage(**args, boundary_pairs=(
+        CoverageBoundaryPair(receipt.receipt_id, receipt.receipt_id, 1, 2),))
+    assert not relevant_bad.evaluation_complete
+
+
+def test_snapshot_candidates_omit_known_gaps_starting_after_cutoff():
+    from app.services.mdt_coverage_evidence import CoverageBoundaryPair, derive_snapshot_capture_coverage
+    transcript, meeting, _, window, first, second, _ = _fixture()
+    result = derive_snapshot_capture_coverage(
+        transcript_id=transcript, meeting_id=meeting, coverage_version=1,
+        windows=(window,), receipts=(first, second),
+        boundary_pairs=(CoverageBoundaryPair(first.receipt_id, second.receipt_id, 0, 0),),
+        snapshot_cutoff_at=BASE, input_complete=True, bounds_exceeded=False)
+    assert result.evaluation_complete and not result.findings
+
+
+def test_request_clock_cache_reuses_math_without_reusing_receipt_authorization():
+    from copy import deepcopy
+    from dataclasses import replace
+    from unittest.mock import patch
+    import app.services.mdt_coverage_evidence as evidence
+    transcript, meeting, _, window, first, second, _ = _fixture()
+    cache = evidence.CoverageProofCache()
+    args = dict(transcript_id=transcript, meeting_id=meeting, coverage_version=1,
+                windows=(window,), boundary_pairs=(evidence.CoverageBoundaryPair(
+                    first.receipt_id, second.receipt_id, 0, 0),),
+                snapshot_cutoff_at=BASE + timedelta(seconds=5),
+                input_complete=True, bounds_exceeded=False, proof_cache=cache)
+    with patch.object(evidence, "verify_mdt_turn_clock", wraps=evidence.verify_mdt_turn_clock) as clock:
+        original = evidence.derive_snapshot_capture_coverage(**args, receipts=(first, second))
+        calls = clock.call_count
+        assert calls > 0 and original.evaluation_complete
+        again = evidence.derive_snapshot_capture_coverage(**args, receipts=(first, second))
+        assert again == original and clock.call_count == calls
+        denied = evidence.derive_snapshot_capture_coverage(**args,
+            receipts=(first, replace(second, timing_seal_valid=False)))
+        assert not denied.evaluation_complete
+        assert not any(row.kind == "recording_gap" for row in denied.findings)
+        changed = deepcopy(second.timing_evidence)
+        changed["span_bounds"][0]["utc_latest"] = (BASE + timedelta(seconds=5)).isoformat()
+        changed["possible_utc_envelopes"][0]["utc_latest"] = changed["span_bounds"][0]["utc_latest"]
+        altered = evidence.derive_snapshot_capture_coverage(**args,
+            receipts=(first, replace(second, timing_evidence=changed)))
+        assert not altered.evaluation_complete  # saved canonical bounds rechecked despite cached math
+        rebound = evidence.derive_snapshot_capture_coverage(**args,
+            receipts=(first, replace(second, source_id=uuid4())))
+        assert not rebound.evaluation_complete
+        fresh_args = {**args, "proof_cache": evidence.CoverageProofCache()}
+        evidence.derive_snapshot_capture_coverage(**fresh_args, receipts=(first, second))
+        assert clock.call_count > calls  # no cache crosses public request lifetimes
+
+
+def test_clock_cache_does_not_accept_mapping_subclasses_or_bool_equivalent_inputs():
+    from dataclasses import replace
+    from unittest.mock import patch
+    import app.services.mdt_coverage_evidence as evidence
+    fixture = _fixture()
+    transcript, meeting, source, window, first, second, _ = fixture
+    class HostileCache(evidence.CoverageProofCache):
+        def _clock(self, **kwargs):
+            raise AssertionError("untrusted overriding cache was used")
+    args = dict(transcript_id=transcript, meeting_id=meeting, coverage_version=1,
+                windows=(window,), receipts=(first, second), boundary_pairs=(
+                    evidence.CoverageBoundaryPair(first.receipt_id, second.receipt_id, 0, 0),),
+                snapshot_cutoff_at=BASE + timedelta(seconds=5), input_complete=True, bounds_exceeded=False)
+    assert evidence.derive_snapshot_capture_coverage(**args, proof_cache={}).evaluation_complete
+    assert evidence.derive_snapshot_capture_coverage(**args, proof_cache=HostileCache()).evaluation_complete
+    # Direct boundary users also cannot reuse a valid epoch=1 entry for True.
+    from app.services.mdt_capture_clock import MDTClockAnchor
+    from uuid import UUID
+    anchors = tuple(MDTClockAnchor(source, 1, UUID(row["challenge_id"]),
+        datetime.fromisoformat(row["issued_at"].replace("Z", "+00:00")),
+        datetime.fromisoformat(row["acknowledged_at"].replace("Z", "+00:00")), row["frame"])
+        for row in first.timing_evidence["calibration_anchors"])
+    cache = evidence.CoverageProofCache()
+    boundary = dict(source_id=source, capture_epoch=1, anchors=anchors, frame=16_000,
+                    recording_end_frame=32_000, intake_at=BASE + timedelta(seconds=6), proof_cache=cache)
+    evidence.recompute_capture_boundary_envelope(**boundary)
+    try:
+        evidence.recompute_capture_boundary_envelope(**{**boundary, "capture_epoch": True})
+    except evidence.AppError:
+        pass
+    else:
+        raise AssertionError("malformed boolean epoch reused cached integer proof")

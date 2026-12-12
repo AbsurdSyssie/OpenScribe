@@ -157,6 +157,54 @@ class PatientOverlapEvaluation:
     unknown_reasons: tuple[str, ...]
 
 
+class CoverageProofCache:
+    """A fresh authorized-request cache of deterministic clock calculations.
+
+    This stores no authorization decisions or receipt-validity results. The
+    evaluator still checks seal flags, scope and canonical saved bounds on
+    every call. Do not retain this object across requests or sessions.
+    """
+
+    __slots__ = ("__clock_envelopes",)
+
+    def __init__(self) -> None:
+        self.__clock_envelopes: dict[tuple, MDTUTCEnvelope] = {}
+
+    def _clock(self, **kwargs) -> MDTUTCEnvelope:
+        # Type-tag values so bool/int equality cannot reuse a valid integer
+        # calculation for malformed clock inputs. Anchor objects are frozen;
+        # type-tag their fields as well rather than trusting dataclass equality.
+        key_parts = []
+        try:
+            for name, value in sorted(kwargs.items()):
+                original_type = type(value)
+                if name == "anchors":
+                    value = tuple((type(anchor), tuple((type(field), field) for field in (
+                        anchor.source_id, anchor.capture_epoch, anchor.challenge_id,
+                        anchor.issued_at, anchor.acknowledged_at, anchor.frame,
+                    ))) for anchor in value)
+                key_parts.append((name, original_type, value))
+        except (AttributeError, TypeError):
+            return verify_mdt_turn_clock(**kwargs)
+        key = tuple(key_parts)
+        try:
+            cached = self.__clock_envelopes.get(key)
+        except TypeError:
+            # Malformed unhashable input must go through the real validator.
+            return verify_mdt_turn_clock(**kwargs)
+        if cached is None:
+            cached = verify_mdt_turn_clock(**kwargs)
+            self.__clock_envelopes[key] = cached
+        return cached
+
+
+def _clock_envelope(*, proof_cache: CoverageProofCache | None = None, **kwargs) -> MDTUTCEnvelope:
+    # Never accept a caller-supplied mapping or an overriding subclass as proof.
+    if type(proof_cache) is CoverageProofCache:
+        return proof_cache._clock(**kwargs)
+    return verify_mdt_turn_clock(**kwargs)
+
+
 @dataclass(frozen=True, slots=True)
 class _VerifiedReceipt:
     receipt: ReceiptTiming
@@ -165,7 +213,8 @@ class _VerifiedReceipt:
     recording_started_at: datetime
     source_mute_boundary: datetime
     anchors: tuple[MDTClockAnchor, ...]
-    envelopes: tuple[MDTUTCEnvelope, ...]
+    envelopes: tuple[MDTUTCEnvelope | None, ...]
+    proof_cache: CoverageProofCache | None = None
 
 
 def _aware(value: object) -> datetime | None:
@@ -213,6 +262,8 @@ def _valid_scope_uuid(value: object) -> bool:
 
 def _verified_receipt(
     receipt: ReceiptTiming, window: CaptureWindowEvidence,
+    *, selected_span_indices: frozenset[int] | None = None,
+    proof_cache: CoverageProofCache | None = None,
 ) -> _VerifiedReceipt | None:
     if (not isinstance(receipt, ReceiptTiming) or type(receipt.timing_seal_valid) is not bool
             or receipt.timing_seal_valid is not True):
@@ -264,7 +315,7 @@ def _verified_receipt(
         return None
     latest_frame = max((span.frame_end for span in receipt.spans
                         if isinstance(span, ReceiptSpan) and type(span.frame_end) is int), default=-1)
-    envelopes: list[MDTUTCEnvelope] = []
+    envelopes: list[MDTUTCEnvelope | None] = []
     prior_file_end = prior_frame_end = -1
     for index, (span, bound, possible) in enumerate(zip(receipt.spans, raw_bounds, raw_possible, strict=True)):
         if (not isinstance(span, ReceiptSpan)
@@ -284,8 +335,12 @@ def _verified_receipt(
                 or bound.get("frame_start") != span.frame_start
                 or bound.get("frame_end") != span.frame_end):
             return None
+        if selected_span_indices is not None and index not in selected_span_indices:
+            envelopes.append(None)
+            continue
         try:
-            envelope = verify_mdt_turn_clock(
+            envelope = _clock_envelope(
+                proof_cache=proof_cache,
                 source_id=receipt.source_id, capture_epoch=receipt.capture_epoch,
                 anchors=anchors, turn_start_frame=span.frame_start,
                 turn_end_frame=span.frame_end, recording_start_frame=0,
@@ -311,7 +366,7 @@ def _verified_receipt(
         envelopes.append(envelope)
     return _VerifiedReceipt(receipt, intake_at, source_activated_at,
                             recording_started_at, source_mute_boundary, anchors,
-                            tuple(envelopes))
+                            tuple(envelopes), proof_cache)
 
 
 def _boundary(
@@ -328,20 +383,18 @@ def _boundary_envelope(
 ) -> MDTUTCEnvelope | None:
     span = verified.receipt.spans[span_index]
     frame = span.frame_start if first else span.frame_end - 1
-    frame_end = frame + 1
     try:
-        envelope = verify_mdt_turn_clock(
+        envelope = recompute_capture_boundary_envelope(
             source_id=verified.receipt.source_id,
             capture_epoch=verified.receipt.capture_epoch,
-            anchors=verified.anchors, turn_start_frame=frame,
-            turn_end_frame=frame_end, recording_start_frame=0,
+            anchors=verified.anchors, frame=frame,
             recording_end_frame=max(item.frame_end for item in verified.receipt.spans),
-            intake_at=verified.intake_at, now=verified.intake_at,
+            intake_at=verified.intake_at, proof_cache=verified.proof_cache,
         )
     except (AppError, TypeError, ValueError, OverflowError):
         return None
     whole = verified.envelopes[span_index]
-    if envelope.earliest < whole.earliest or envelope.latest > whole.latest:
+    if whole is None or envelope.earliest < whole.earliest or envelope.latest > whole.latest:
         return None
     return envelope
 
@@ -405,6 +458,7 @@ def derive_capture_coverage(
     windows: tuple[CaptureWindowEvidence, ...], receipts: tuple[ReceiptTiming, ...],
     receipt_pairs: tuple[ReceiptPair, ...], input_complete: bool,
     bounds_exceeded: bool, now: datetime | None = None,
+    proof_cache: CoverageProofCache | None = None,
 ) -> CoverageEvaluation:
     """Derive only explicit gaps supported by sealed source timing evidence.
 
@@ -463,7 +517,7 @@ def derive_capture_coverage(
                                      meeting_id=meeting_id))
             continue
         window = by_window.get(receipt.capture_window_id)
-        verified = _verified_receipt(receipt, window) if window is not None else None
+        verified = _verified_receipt(receipt, window, proof_cache=proof_cache) if window is not None else None
         if verified is None:
             unknown_reasons.add("timing_unverified")
             findings.append(_unknown(
@@ -941,3 +995,180 @@ def intersect_gap_with_patient_timeline(
             source_id=gap.source_id,
         ))
     return PatientOverlapEvaluation(True, tuple(warnings), ())
+
+
+@dataclass(frozen=True, slots=True)
+class CoverageBoundaryPair:
+    """One candidate gap: adjacent spans or canonical receipt neighbors.
+
+    For distinct receipts the loader proves the current receipt's real
+    same-source/epoch predecessor. For one receipt indices must be adjacent.
+    The candidate list, not the supplied receipts, is the completeness scope.
+    """
+
+    previous_receipt_id: UUID
+    current_receipt_id: UUID
+    previous_span_index: int
+    current_span_index: int
+
+
+def derive_snapshot_capture_coverage(
+    *, transcript_id: UUID, meeting_id: UUID, coverage_version: int | None,
+    windows: tuple[CaptureWindowEvidence, ...], receipts: tuple[ReceiptTiming, ...],
+    boundary_pairs: tuple[CoverageBoundaryPair, ...], snapshot_cutoff_at: datetime,
+    input_complete: bool, bounds_exceeded: bool,
+    proof_cache: CoverageProofCache | None = None,
+) -> CoverageEvaluation:
+    """Evaluate a complete *candidate boundary* scope before one cutoff.
+
+    Caller proves root/legacy/null-history scope, canonical cheap window
+    positions, canonical receipt predecessors, and completeness of all
+    potentially relevant candidates and intervening source/epoch windows.
+    Selection hints are indexes only. Referenced receipts require a real HMAC
+    verification flag and referenced spans are recomputed here. Unreferenced
+    receipts and spans do not supply proof and cannot change this evaluation.
+
+    Unlike whole-room evaluation this never asserts complete window contents
+    or emits lifecycle/tail findings. A window's later last receipt, terminal
+    state or completion is not a requirement for its historical prefix.
+    """
+    cutoff = _aware(snapshot_cutoff_at)
+    def unknown(reason: str) -> CoverageEvaluation:
+        return CoverageEvaluation(False, (_unknown(reason=reason,
+            transcript_id=transcript_id, meeting_id=meeting_id),), (reason,))
+    if (cutoff is None or not isinstance(transcript_id, UUID) or not isinstance(meeting_id, UUID)
+            or type(input_complete) is not bool or type(bounds_exceeded) is not bool
+            or not isinstance(windows, tuple) or not isinstance(receipts, tuple)
+            or not isinstance(boundary_pairs, tuple)):
+        return unknown("invalid_input")
+    if coverage_version is None:
+        return unknown("legacy_history")
+    if type(coverage_version) is not int or coverage_version != 1:
+        return unknown("unsupported_coverage_version")
+    if (bounds_exceeded or len(windows) > MAX_WINDOWS or len(receipts) > MAX_RECEIPTS
+            or len(boundary_pairs) > MAX_RECEIPT_PAIRS):
+        return unknown("coverage_bound_exceeded")
+    by_window = {}
+    for window in windows:
+        if (not isinstance(window, CaptureWindowEvidence) or window.transcript_id != transcript_id
+                or window.meeting_id != meeting_id or not isinstance(window.window_id, UUID)
+                or not isinstance(window.source_id, UUID) or type(window.capture_epoch) is not int
+                or window.capture_epoch < 1 or _aware(window.authorized_at) is None
+                or window.window_id in by_window):
+            return unknown("invalid_window_scope")
+        by_window[window.window_id] = window
+    by_receipt = {}
+    for receipt in receipts:
+        if not isinstance(receipt, ReceiptTiming) or receipt.receipt_id in by_receipt:
+            return unknown("invalid_receipt_scope")
+        by_receipt[receipt.receipt_id] = receipt
+    selected: dict[UUID, set[int]] = {}
+    for pair in boundary_pairs:
+        if (not isinstance(pair, CoverageBoundaryPair)
+                or type(pair.previous_span_index) is not int or pair.previous_span_index < 0
+                or type(pair.current_span_index) is not int or pair.current_span_index < 0):
+            return unknown("invalid_receipt_pair")
+        selected.setdefault(pair.previous_receipt_id, set()).add(pair.previous_span_index)
+        selected.setdefault(pair.current_receipt_id, set()).add(pair.current_span_index)
+    verified = {}
+    findings: list[CoverageFinding] = []
+    reasons: set[str] = set()
+    if not input_complete:
+        reasons.add("input_incomplete")
+    for receipt_id, indices in selected.items():
+        row = by_receipt.get(receipt_id)
+        window = by_window.get(row.capture_window_id) if row is not None else None
+        proof = (_verified_receipt(row, window, selected_span_indices=frozenset(indices),
+                                   proof_cache=proof_cache)
+                 if window is not None and indices and max(indices) < len(row.spans) else None)
+        if proof is None:
+            reasons.add("timing_unverified")
+            findings.append(_unknown(reason="timing_unverified", transcript_id=transcript_id,
+                meeting_id=meeting_id, receipt_ids=(receipt_id,)))
+        else:
+            verified[receipt_id] = proof
+    # Build one index for all candidate chains; do not repeatedly sort history.
+    grouped: dict[tuple[UUID, int], list[CaptureWindowEvidence]] = {}
+    for window in by_window.values():
+        grouped.setdefault((window.source_id, window.capture_epoch), []).append(window)
+    positions = {}
+    for key, rows in grouped.items():
+        rows.sort(key=lambda row: (row.authorized_at, row.window_id.int))
+        positions[key] = {row.window_id: index for index, row in enumerate(rows)}
+    for pair in boundary_pairs:
+        previous, current = verified.get(pair.previous_receipt_id), verified.get(pair.current_receipt_id)
+        if previous is None or current is None:
+            continue
+        left, right = previous.receipt, current.receipt
+        same_receipt = left.receipt_id == right.receipt_id
+        if (left.source_id != right.source_id or left.capture_epoch != right.capture_epoch):
+            # Capture epochs are intentional recording boundaries.
+            continue
+        if (same_receipt and pair.current_span_index != pair.previous_span_index + 1
+                or not same_receipt and (pair.previous_span_index != len(left.spans) - 1
+                                        or pair.current_span_index != 0
+                                        or right.sequence_no <= left.sequence_no
+                                        or right.first_sample_offset < left.first_sample_offset + left.sample_count)):
+            reasons.add("invalid_receipt_pair")
+            continue
+        generation_ids = (left.generation_id,)
+        cross = left.generation_id != right.generation_id
+        if cross:
+            key = (left.source_id, left.capture_epoch)
+            rows = grouped[key]
+            a, b = positions[key][left.generation_id], positions[key][right.generation_id]
+            if b <= a or not input_complete:
+                reasons.add("reconnect_window_chain_incomplete")
+                continue
+            chain = rows[a:b + 1]
+            if any(row.terminal_reason in _BARRIER_REASONS or row.terminal_reason == "completed"
+                   for row in chain[:-1]):
+                continue
+            if any(row.terminal_reason != "reconnected" or not _window_clock_valid(row)
+                   for row in chain[:-1]):
+                reasons.add("reconnect_window_chain_incomplete")
+                continue
+            # Canonical cheap positions prove no intermediate accepted audio
+            # was skipped, without loading unrelated complete window bodies.
+            if any(row.first_receipt_id is not None or row.last_receipt_id is not None
+                   for row in chain[1:-1]):
+                reasons.add("reconnect_receipt_chain_incomplete")
+                continue
+            generation_ids = tuple(row.window_id for row in chain)
+        before = len(findings)
+        append = _append_reconnect_boundary_result if cross else _append_boundary_result
+        append(findings, reasons, transcript_id=transcript_id, meeting_id=meeting_id,
+            source_id=left.source_id, capture_epoch=left.capture_epoch, previous=previous,
+            previous_span_index=pair.previous_span_index, current=current,
+            current_span_index=pair.current_span_index, previous_receipt_id=left.receipt_id,
+            current_receipt_id=right.receipt_id, generation_ids=generation_ids)
+        findings[before:] = [finding for finding in findings[before:]
+                            if not (finding.kind == "recording_gap"
+                                    and finding.start_at >= cutoff)]
+    unique = {row.evidence_id: row for row in findings}
+    ordered = tuple(sorted(unique.values(), key=lambda row: row.evidence_id.int))
+    if len(ordered) > MAX_FINDINGS:
+        return unknown("finding_bound_exceeded")
+    return CoverageEvaluation(input_complete and not reasons, ordered, tuple(sorted(reasons)))
+
+
+def recompute_capture_boundary_envelope(
+    *, source_id: UUID, capture_epoch: int, anchors: tuple[MDTClockAnchor, ...],
+    frame: int, recording_end_frame: int, intake_at: datetime,
+    proof_cache: CoverageProofCache | None = None,
+) -> MDTUTCEnvelope:
+    """Shared one-sample clock math for intake hints and coverage verification.
+
+    Use first_span.frame_start for a first boundary and last_span.frame_end-1
+    for a last boundary. This is math, not authorization: callers must verify
+    canonical receipt/window binding and the real timing HMAC before using
+    persisted inputs. Intake may use freshly verified canonical clock inputs.
+    Import locally from ingestion to avoid its module-initialization cycle.
+    """
+    return _clock_envelope(
+        proof_cache=proof_cache,
+        source_id=source_id, capture_epoch=capture_epoch, anchors=anchors,
+        turn_start_frame=frame, turn_end_frame=frame + 1,
+        recording_start_frame=0, recording_end_frame=recording_end_frame,
+        intake_at=intake_at, now=intake_at,
+    )

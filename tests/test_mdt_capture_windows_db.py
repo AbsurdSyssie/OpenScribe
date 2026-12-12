@@ -284,6 +284,7 @@ def test_legacy_reconnect_keeps_unknown_marker(db_session, make_user, make_stt_c
         suffix="window-legacy-reconnect",
     )
     db_session.get(MDTMeeting, room["meeting_id"]).capture_coverage_version = None
+    db_session.flush()
     opened = open_mdt_source_connection(db_session, **_scope(owner, room, source_id, started),
                                        now=now + timedelta(seconds=4))
     assert db_session.get(MDTMeeting, room["meeting_id"]).capture_coverage_version is None
@@ -346,29 +347,22 @@ def test_clock_regression_keeps_real_boundary_and_original_reason(
     db_session.rollback()
 
 
+@pytest.mark.parametrize("deletion_root", ["source", "transcript"])
 def test_source_and_transcript_retention_roots_cascade_windows(
-    db_session, make_user, make_stt_config, make_stt_selection, monkeypatch,
+    db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, deletion_root,
 ):
     owner, room, source_id, started, _config, _written, now = _setup(
         db_session, make_user, make_stt_config, make_stt_selection, monkeypatch,
-        suffix="window-source-cascade",
+        suffix=f"window-{deletion_root}-cascade",
     )
     opened = open_mdt_source_connection(db_session, **_scope(owner, room, source_id, started),
                                        now=now + timedelta(seconds=4))
-    db_session.execute(delete(MDTSource).where(MDTSource.id == source_id))
+    if deletion_root == "source":
+        db_session.execute(delete(MDTSource).where(MDTSource.id == source_id))
+    else:
+        db_session.execute(delete(Transcript).where(Transcript.id == room["transcript_id"]))
     db_session.flush()
     assert db_session.get(MDTCaptureWindow, opened["generation_id"]) is None
-    db_session.rollback()
-
-    owner2, room2, source_id2, started2, _config2, _written2, now2 = _setup(
-        db_session, make_user, make_stt_config, make_stt_selection, monkeypatch,
-        suffix="window-root-cascade",
-    )
-    opened2 = open_mdt_source_connection(db_session, **_scope(owner2, room2, source_id2, started2),
-                                        now=now2 + timedelta(seconds=4))
-    db_session.execute(delete(Transcript).where(Transcript.id == room2["transcript_id"]))
-    db_session.flush()
-    assert db_session.get(MDTCaptureWindow, opened2["generation_id"]) is None
     db_session.rollback()
 
 
@@ -396,6 +390,9 @@ def test_independent_completion_and_intake_sessions_serialize_on_source_window(
         first_sample_offset=receipt.first_sample_offset, sample_count=receipt.sample_count,
         timing_spans_json=receipt.timing_spans_json,
     )
+    # Each worker owns its session; never trigger an expired ORM load through
+    # the setup session concurrently from both threads after commit.
+    actor = SimpleNamespace(id=owner.id)
     db_session.commit()
     factory = session_factory_for_test_session(db_session)
     barrier = Barrier(2)
@@ -404,7 +401,7 @@ def test_independent_completion_and_intake_sessions_serialize_on_source_window(
         session = factory()
         try:
             barrier.wait(timeout=10)
-            result = _complete(session, owner, room, source_id, started, opened["generation_id"], receipt_tail,
+            result = _complete(session, actor, room, source_id, started, opened["generation_id"], receipt_tail,
                                now=now + timedelta(seconds=10))
             session.commit()
             return ("confirmed", result)
@@ -419,7 +416,7 @@ def test_independent_completion_and_intake_sessions_serialize_on_source_window(
         try:
             barrier.wait(timeout=10)
             result, _job, _duplicate = _accept(
-                session, owner, room, source_id, started, b"\x69\x00" * 16_000,
+                session, actor, room, source_id, started, b"\x69\x00" * 16_000,
                 sequence=1, offset=16_000, timeline_start=16_000,
                 require_verified_timing=True, source_generation_id=opened["generation_id"],
                 now=now + timedelta(seconds=10),

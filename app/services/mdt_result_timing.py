@@ -8,6 +8,7 @@ from uuid import UUID
 from app.errors import AppError
 from app.services.mdt_capture_clock import MDTClockAnchor, verify_mdt_turn_clock
 from app.services.mdt_assignment_ranges import AssignmentRange, NoPatientSelected
+from app.services.stt import normalize_speaker_id
 
 _PROVIDER_TIMESTAMP_UNCERTAINTY_SAMPLES = 8  # +/- 0.5 ms at 16 kHz
 
@@ -210,7 +211,10 @@ def map_provider_turns(
                                         if left <= envelope.earliest and envelope.latest < right]
                         if len(matching) == 1:
                             label = matching[0] if matching[0] is not None else NoPatientSelected.value
-        item["speaker_id"] = None
+        # Speaker identifiers are anonymous provider labels, scoped to the
+        # receipt by the result row. Timing uncertainty affects patient
+        # assignment, not a label attached to an otherwise valid segment.
+        item["speaker_id"] = normalize_speaker_id(item.get("speaker_id"))
         if isinstance(label, UUID):
             item["assignment_status"] = "assigned"
         elif label == NoPatientSelected.value:

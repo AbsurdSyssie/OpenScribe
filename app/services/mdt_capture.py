@@ -304,6 +304,7 @@ def create_mdt_source(
             "source_id": source_id, "meeting_id": meeting.id,
             "source_kind": source_kind,
             "host_muted": False, "participant_muted": participant_muted,
+            "diarization_enabled": diarization_enabled,
         }
     except Exception:
         db.rollback()

@@ -52,9 +52,22 @@ class MDTAssignmentRevision(BaseModel):
     ranges: list[MDTAssignmentRange]
 
 
+class MDTSpeakerScope(BaseModel):
+    kind: Literal["receipt"]
+    source_id: UUID
+    receipt_id: UUID
+    capture_epoch: int = Field(ge=1)
+
+
+class MDTSpeakerTurn(MDTCharacterRange):
+    speaker_id: str | None = Field(max_length=64)
+
+
 class MDTAssignmentDetail(MDTAssignmentRevision):
     text: str
     turn_ranges: list[MDTCharacterRange]
+    speaker_scope: MDTSpeakerScope | None = None
+    speaker_turns: list[MDTSpeakerTurn] = Field(default_factory=list)
 
 
 class MDTAssignmentSaved(MDTAssignmentRevision):

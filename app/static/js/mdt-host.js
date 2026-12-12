@@ -17,6 +17,7 @@
     refreshRoster: $("refresh-roster"), rosterMore: $("roster-more"),
     discussionSelection: $("discussion-selection"), noPatient: $("select-no-patient"),
     sourceLabel: $("host-source-label"), sourceState: $("host-source-state"),
+    sourceDiarization: $("host-source-diarization"),
     captureStart: $("capture-start"), captureResume: $("capture-resume"),
     captureConnect: $("capture-connect"), capturePause: $("capture-pause"),
     captureStop: $("capture-stop"), captureMute: $("capture-mute"),
@@ -50,6 +51,7 @@
   let participantMicrophones = [];
   let microphoneListRequest = 0;
   const pendingMicrophoneMutes = new Map();
+  const pendingSourceDiarization = new Map();
   let captureClient = null;
   let captureAbort = null;
   let activeCaptureEpoch = null;
@@ -98,6 +100,52 @@
     captureClient = null;
   }
 
+  async function setSourceDiarization(source, enabled) {
+    const ticket = generation;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const epoch = controllerEpoch;
+    if (!epoch || !detailReady || !isRoomOpen() || captureState === "recording"
+        || captureActionPending || pendingSourceDiarization.has(source.source_id)) return;
+    const operation = {};
+    pendingSourceDiarization.set(source.source_id, operation);
+    microphoneListRequest += 1;
+    updateCaptureControls();
+    const stillCurrent = () => current(ticket, transcript, meeting) && controllerEpoch === epoch
+      && pendingSourceDiarization.get(source.source_id) === operation && isRoomOpen();
+    try {
+      const { data } = await request(apiSource(source.source_id, "/diarization"), {
+        method: "PATCH", headers: { "X-MDT-Controller-Epoch": String(epoch) },
+        body: JSON.stringify({ diarization_enabled: enabled }), allowMissingSource: true,
+      });
+      if (!stillCurrent()) return;
+      if (data?.source_id !== source.source_id || data.diarization_enabled !== enabled) {
+        throw new Error("The microphone preference was not confirmed.");
+      }
+      if (hostSource?.source_id === source.source_id) {
+        hostSource = { ...hostSource, diarization_enabled: enabled };
+      }
+      participantMicrophones = participantMicrophones.map((row) => row.source_id === source.source_id
+        ? { ...row, diarization_enabled: enabled } : row);
+      setStatus(enabled ? "Speaker labels enabled for this microphone." : "Speaker labels disabled for this microphone.", "success");
+    } catch (error) {
+      if (stillCurrent()) {
+        if (error.code === "mdt_host_controller_stale") loseController(error.message);
+        else setStatus(error.message || "The speaker-label preference could not be changed.", "error");
+      }
+    } finally {
+      if (pendingSourceDiarization.get(source.source_id) === operation) pendingSourceDiarization.delete(source.source_id);
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch) {
+        renderParticipantMicrophones();
+        updateCaptureControls();
+      }
+    }
+  }
+
+  nodes.sourceDiarization?.addEventListener("change", () => {
+    if (hostSource) void setSourceDiarization(hostSource, nodes.sourceDiarization.checked);
+  });
+
   function invalidateCaptureOperation() {
     captureOperationGeneration += 1;
     captureActionOwner = null;
@@ -109,6 +157,7 @@
     microphoneListRequest += 1;
     participantMicrophones = [];
     pendingMicrophoneMutes.clear();
+    pendingSourceDiarization.clear();
     nodes.microphones.replaceChildren();
     nodes.microphonesStatus.textContent = "Connect host control to see participant microphones.";
     stopLocalCapture();
@@ -116,6 +165,7 @@
     hostSource = null;
     hostSourceLoaded = false;
     nodes.sourceLabel.value = "";
+    if (nodes.sourceDiarization) nodes.sourceDiarization.checked = false;
     nodes.sourceLabel.disabled = true;
     nodes.sourceState.textContent = "Connect host control to manage the microphone.";
     nodes.captureHelp.textContent = "Recording starts only when you choose Start or Resume.";
@@ -1308,8 +1358,8 @@
     nodes.capturePause.hidden = !recording;
     nodes.captureStop.hidden = !canStop || captureState === "stopped";
     nodes.captureMute.hidden = !hostSource;
-    nodes.captureStart.disabled = !ready || captureActionPending;
-    nodes.captureResume.disabled = !ready || captureActionPending;
+    nodes.captureStart.disabled = !ready || captureActionPending || pendingSourceDiarization.size > 0;
+    nodes.captureResume.disabled = !ready || captureActionPending || pendingSourceDiarization.size > 0;
     nodes.captureConnect.disabled = !ready || captureActionPending || captureConnectPending || !recording || Boolean(hostSource && hostSource.host_muted);
     nodes.capturePause.disabled = !ready || captureActionPending || !recording;
     nodes.captureStop.disabled = !ready || captureActionPending || !canStop;
@@ -1318,6 +1368,13 @@
     nodes.captureMute.textContent = hostSource && hostSource.host_muted ? "Unmute microphone" : "Mute microphone";
     nodes.captureMute.setAttribute("aria-pressed", String(Boolean(hostSource && hostSource.host_muted)));
     nodes.sourceLabel.disabled = !ready || Boolean(hostSource);
+    if (nodes.sourceDiarization) {
+      nodes.sourceDiarization.disabled = !ready || recording || captureActionPending || pendingSourceDiarization.size > 0;
+      if (hostSource) nodes.sourceDiarization.checked = hostSource.diarization_enabled === true;
+    }
+    for (const button of nodes.microphones.querySelectorAll("[data-source-diarization]")) {
+      button.disabled = !ready || recording || captureActionPending || pendingSourceDiarization.has(button.dataset.sourceDiarization);
+    }
     if (!connected || !detailReady) {
       nodes.sourceState.textContent = "Connect host control to manage the microphone.";
     } else if (!hostSourceLoaded || controllerSyncPending) {
@@ -1402,6 +1459,7 @@
     if (hostSource?.host_muted && (captureClient || captureConnectPending)) stopLocalCapture();
     hostSourceLoaded = true;
     if (hostSource || firstLoad) nodes.sourceLabel.value = hostSource ? hostSource.label : "Host microphone";
+    if (firstLoad && !hostSource && nodes.sourceDiarization) nodes.sourceDiarization.checked = false;
     const remote = data.items.filter(({ source_kind }) => source_kind === "participant");
     if (JSON.stringify(remote) !== JSON.stringify(participantMicrophones) || firstLoad) {
       participantMicrophones = remote;
@@ -1415,7 +1473,7 @@
     const transcript = transcriptId;
     const meeting = meetingId;
     const epoch = controllerEpoch;
-    if (!epoch || !detailReady || !isRoomOpen() || pendingMicrophoneMutes.size) return;
+    if (!epoch || !detailReady || !isRoomOpen() || pendingMicrophoneMutes.size || pendingSourceDiarization.size) return;
     try {
       await loadHostSource(ticket, transcript, meeting, epoch);
     } catch (error) {
@@ -1427,6 +1485,7 @@
 
   function renderParticipantMicrophones() {
     const focused = document.activeElement?.dataset?.microphoneMute;
+    const focusedDiarization = document.activeElement?.dataset?.sourceDiarization;
     nodes.microphones.replaceChildren();
     nodes.microphonesStatus.textContent = participantMicrophones.length ? "" : "No participant microphones have been enabled.";
     for (const source of participantMicrophones) {
@@ -1447,8 +1506,19 @@
       button.setAttribute("aria-label", `${button.textContent} for ${source.participant_name}`);
       button.addEventListener("click", () => void toggleParticipantMicrophone(source));
       item.append(person, button);
+      const diarization = document.createElement("button");
+      diarization.type = "button";
+      diarization.className = "text-button";
+      diarization.dataset.sourceDiarization = source.source_id;
+      diarization.textContent = source.diarization_enabled ? "Disable speaker labels" : "Enable speaker labels";
+      diarization.setAttribute("aria-pressed", String(source.diarization_enabled === true));
+      diarization.setAttribute("aria-label", `${diarization.textContent} for ${source.participant_name}'s microphone`);
+      diarization.disabled = captureState === "recording" || captureActionPending || pendingSourceDiarization.has(source.source_id);
+      diarization.addEventListener("click", () => void setSourceDiarization(source, !source.diarization_enabled));
+      item.append(diarization);
       nodes.microphones.append(item);
       if (focused === source.source_id && !button.disabled) button.focus();
+      if (focusedDiarization === source.source_id && !diarization.disabled) diarization.focus();
     }
   }
 
@@ -1499,7 +1569,7 @@
     }
     const { data } = await request(apiSources(), {
       method: "POST", headers: { "X-MDT-Controller-Epoch": String(epoch) },
-      body: JSON.stringify({ source_label: label, roster: [] }),
+      body: JSON.stringify({ source_label: label, roster: [], diarization_enabled: nodes.sourceDiarization?.checked === true }),
     });
     if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) {
       throw new DOMException("Meeting changed before the microphone was registered.", "AbortError");
@@ -1511,6 +1581,7 @@
     hostSource = {
       source_id: data.source_id, source_kind: "host", label,
       host_muted: data.host_muted, participant_muted: data.participant_muted,
+      diarization_enabled: data.diarization_enabled === true,
     };
     updateCaptureControls();
     return hostSource;

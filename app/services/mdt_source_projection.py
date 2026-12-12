@@ -103,6 +103,7 @@ def list_mdt_source_projection(
             "participant_name": participant_name,
             "host_muted": source.host_muted,
             "participant_muted": source.participant_muted,
+            "diarization_enabled": source.diarization_enabled,
             "roster": names,
         })
     return rows

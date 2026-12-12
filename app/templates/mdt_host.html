@@ -62,6 +62,11 @@
                   <label for="host-source-label">Microphone source label</label>
                   <input id="host-source-label" type="text" maxlength="120" value="Host microphone" autocomplete="off" disabled>
                 </div>
+                <label class="section-copy" for="host-source-diarization">
+                  <input id="host-source-diarization" type="checkbox" disabled>
+                  Request speaker labels for this microphone
+                </label>
+                <p class="section-copy">Change speaker labels before recording or while paused. Labels apply to one audio part and do not identify attendees.</p>
                 <p class="capture-source-state" id="host-source-state">Connect host control to manage the microphone.</p>
                 <div class="actions">
                   <button class="button button-primary" id="capture-start" type="button" disabled>Start recording</button>

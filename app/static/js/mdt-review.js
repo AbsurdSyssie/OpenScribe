@@ -72,6 +72,43 @@
     return valid;
   }
 
+  function validSpeakerId(value) {
+    return typeof value === "string" && codePointCount(value) > 0 && codePointCount(value) <= 64
+      && value.trim() === value
+      && !Array.from(value).some((character) => {
+        const codePoint = character.codePointAt(0);
+        return codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f)
+          || (codePoint >= 0xd800 && codePoint <= 0xdfff) || codePoint === 0xfeff
+          || (codePoint >= 0x202a && codePoint <= 0x202e)
+          || (codePoint >= 0x2066 && codePoint <= 0x2069);
+      });
+  }
+
+  function isUuid(value) {
+    return typeof value === "string"
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  }
+
+  function speakerLabelsForPart(data, part, expectedTurns) {
+    const scope = data?.speaker_scope;
+    const sourceId = typeof part?.source_id === "string" ? part.source_id.toLowerCase() : "";
+    if (!scope || scope.kind !== "receipt" || !isUuid(scope.receipt_id)
+        || !isUuid(scope.source_id) || !sourceId || scope.source_id.toLowerCase() !== sourceId
+        || !Number.isSafeInteger(part?.capture_epoch) || scope.capture_epoch !== part.capture_epoch
+        || !Number.isSafeInteger(scope.capture_epoch) || scope.capture_epoch < 1
+        || !Array.isArray(data.speaker_turns) || data.speaker_turns.length !== expectedTurns.length) return [];
+    const labels = [];
+    for (let index = 0; index < expectedTurns.length; index += 1) {
+      const expected = expectedTurns[index];
+      const supplied = data.speaker_turns[index];
+      if (!Number.isSafeInteger(supplied?.start) || !Number.isSafeInteger(supplied?.end)
+          || supplied.start !== expected.start || supplied.end !== expected.end
+          || (supplied.speaker_id !== null && !validSpeakerId(supplied.speaker_id))) return [];
+      labels.push(supplied.speaker_id);
+    }
+    return labels;
+  }
+
   function mountMdtTranscriptReview(container, options) {
     if (!(container instanceof Element) || !options || typeof options.request !== "function") {
       throw new TypeError("Transcript review needs a container and the authenticated request helper");
@@ -106,6 +143,7 @@
     let activeRevision = 0;
     let activeRanges = [];
     let turnRanges = [];
+    let speakerTurnLabels = [];
     let selectedRange = null;
     let parts = [];
     let nextCursor = null;
@@ -141,6 +179,7 @@
       activeRevision = 0;
       activeRanges = [];
       turnRanges = [];
+      speakerTurnLabels = [];
       selectedRange = null;
       nodes.partHeading.textContent = "";
       nodes.partMeta.textContent = "";
@@ -356,6 +395,7 @@
       activeRevision = data.revision;
       activeRanges = data.ranges;
       turnRanges = validTurnRanges(data.turn_ranges, data.text);
+      speakerTurnLabels = speakerLabelsForPart(data, part, turnRanges);
       nodes.partHeading.textContent = `Part ${part.sequence_no}`;
       const when = new Date(part.available_at);
       nodes.partMeta.textContent = `${when.toLocaleString()} · Source ${String(part.source_id).slice(0, 8)}`;
@@ -548,11 +588,18 @@
       label.className = "mdt-review-label";
       label.textContent = "Select a whole transcript turn";
       group.append(label);
+      if (speakerTurnLabels.some((speakerId) => speakerId !== null)) {
+        const scopeNote = document.createElement("p");
+        scopeNote.className = "mdt-review-label";
+        scopeNote.textContent = "Speaker labels are anonymous and limited to this audio part. They do not identify attendees.";
+        group.append(scopeNote);
+      }
       turnRanges.forEach((turn, index) => {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "text-button";
-        button.textContent = `Turn ${index + 1} · characters ${turn.start + 1}–${turn.end}`;
+        const speakerId = speakerTurnLabels[index];
+        button.textContent = `Turn ${index + 1} · characters ${turn.start + 1}–${turn.end}${speakerId === null || speakerId === undefined ? "" : ` · Speaker ${speakerId}`}`;
         button.addEventListener("click", () => selectCodePointRange(turn.start, turn.end));
         group.append(button);
       });

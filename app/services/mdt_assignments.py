@@ -226,8 +226,14 @@ def read_mdt_result_assignments(db: Session, *, actor_user_id: UUID, transcript_
         turn_ranges.append({"start": start, "end": end})
     if end != len(text):
         raise AppError(500, "mdt_result_invalid", "Saved transcript turns are invalid")
+    speaker_turns = [
+        {**bounds, "speaker_id": turn.get("speaker_id")}
+        for bounds, turn in zip(turn_ranges, result["turns"], strict=True)
+    ]
     return {"result_id": result_id, "revision": revision, "text": result["text"],
-            "ranges": _public_ranges(rows), "turn_ranges": turn_ranges}
+            "ranges": _public_ranges(rows), "turn_ranges": turn_ranges,
+            "speaker_scope": result.get("speaker_scope"),
+            "speaker_turns": speaker_turns}
 
 
 def reassign_mdt_text_range(db: Session, *, actor_user_id: UUID, transcript_id: UUID,

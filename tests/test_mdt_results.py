@@ -218,6 +218,80 @@ def test_structured_turns_preserve_boundaries_only_when_reconstruction_is_exact(
     assert [turn["text"] for turn in turns] == ["helloworld"]
 
 
+def test_anonymous_speaker_labels_are_opt_in_and_mismatch_keeps_canonical_text():
+    from app.services.mdt_results import _normalized_result
+
+    provider_result = SttTranscriptResult("hello world", turns=(
+        SttSpeakerTurn("hello", "0", 100, 300),
+        SttSpeakerTurn("world", "speaker-B", 310, 500),
+    ))
+    canonical, disabled = _normalized_result(provider_result, allow_typed_silence=False)
+    assert canonical == "hello world"
+    assert [turn["speaker_id"] for turn in disabled] == [None, None]
+
+    canonical, enabled = _normalized_result(
+        provider_result, allow_typed_silence=False, allow_diarization=True,
+    )
+    assert canonical == "hello world"
+    assert [turn["speaker_id"] for turn in enabled] == ["0", "speaker-B"]
+    assert [turn["text"] for turn in enabled] == ["hello", "world"]
+
+    mismatch = SttTranscriptResult("helloworld", turns=(
+        SttSpeakerTurn("hello", "0"), SttSpeakerTurn("world", "1"),
+    ))
+    canonical, degraded = _normalized_result(
+        mismatch, allow_typed_silence=False, allow_diarization=True,
+    )
+    assert canonical == "helloworld"
+    assert degraded == [{
+        "text": "helloworld", "speaker_id": None, "start_ms": None,
+        "end_ms": None, "assignment_status": "needs_assignment",
+    }]
+
+
+def test_persisted_speaker_labels_are_receipt_scoped_and_require_frozen_opt_in(db_session, make_user):
+    owner = make_user(email=f"mdt-result-diarization-{uuid4()}@example.com")
+    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)
+    job.stt_diarisation_enabled = True
+    provider_result = SttTranscriptResult("Synthetic speech", turns=(
+        SttSpeakerTurn("Synthetic", "0", 20, 300),
+        SttSpeakerTurn("speech", "1", 310, 600),
+    ))
+    row, replayed = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job, result=provider_result),
+    )
+    assert not replayed
+    settle_provider_attempt_audio(
+        db_session, attempt_id=attempt.id, measured_audio_seconds=attempt.measured_audio_seconds,
+        outcome=AttemptOutcome.succeeded,
+    )
+    db_session.commit()
+    readback = read_mdt_transcription_result(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], result_id=row.id,
+    )
+    assert readback["speaker_scope"] == {
+        "kind": "receipt", "source_id": source.id, "receipt_id": receipt.id,
+        "capture_epoch": receipt.capture_epoch,
+    }
+    assert [turn["speaker_id"] for turn in readback["turns"]] == ["0", "1"]
+    assert [turn["text"] for turn in readback["turns"]] == ["Synthetic", "speech"]
+    legacy_projection = [
+        {"text": "Synthetic", "speaker_id": None, "start_ms": 20, "end_ms": 300,
+         "assignment_status": "needs_assignment"},
+        {"text": "speech", "speaker_id": None, "start_ms": 310, "end_ms": 600,
+         "assignment_status": "needs_assignment"},
+    ]
+    row.content_fingerprint = keyed_digest_for_existing_owner(
+        db_session, owner_user_id=owner.id, purpose="mdt_transcription_result_v1",
+        value=_canonical_fingerprint_payload("Synthetic speech", legacy_projection),
+    )
+    replay, was_replayed = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job, result=provider_result),
+    )
+    assert replay.id == row.id and was_replayed
+
+
 def test_legacy_untimed_result_republication_accepts_only_its_authenticated_projection(db_session, make_user):
     owner = make_user(email=f"mdt-result-legacy-replay-{uuid4()}@example.com")
     room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)

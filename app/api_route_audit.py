@@ -128,6 +128,8 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
     AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/self/resume", AccessTier.full),
     AuditCase("PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/{PLACEHOLDER_UUID}/mute",
               AccessTier.full, json_body=_json(host_muted=True)),
+    AuditCase("PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/{PLACEHOLDER_UUID}/diarization",
+              AccessTier.full, json_body=_json(diarization_enabled=True)),
     AuditCase("POST", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources", AccessTier.mdt_guest,
               json_body=_json(source_label="Synthetic microphone"), anonymous_guest_expectation=AuditExpectation(403, "forbidden")),
     AuditCase("GET", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/self/resume",

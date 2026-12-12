@@ -47,6 +47,7 @@ from app.services.stt import (
     SttProviderPreset,
     SttSpeakerTurn,
     SttTranscriptResult,
+    normalize_speaker_id,
 )
 from app.services.transcripts import transcript_is_expired
 
@@ -85,6 +86,7 @@ def _normalized_result(
     provider_result: str | SttTranscriptResult,
     *,
     allow_typed_silence: bool,
+    allow_diarization: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
     if isinstance(provider_result, SttTranscriptResult):
         canonical = provider_result.text
@@ -147,12 +149,19 @@ def _normalized_result(
         if (type(start_ms) is not int or type(end_ms) is not int
                 or start_ms < 0 or end_ms <= start_ms):
             start_ms = end_ms = None
+        speaker_id = source_turn.speaker_id if source_turn is not None else None
+        if not allow_diarization or not _valid_speaker_id(speaker_id):
+            speaker_id = None
         turns.append({
-            "text": value, "speaker_id": None,
+            "text": value, "speaker_id": speaker_id,
             "start_ms": start_ms, "end_ms": end_ms,
             "assignment_status": "needs_assignment",
         })
     return canonical, turns
+
+
+def _valid_speaker_id(value: object) -> bool:
+    return normalize_speaker_id(value) is not None
 
 
 def _canonical_fingerprint_payload(text: str, turns: list[dict[str, Any]]) -> str:
@@ -183,6 +192,21 @@ def _legacy_result_fingerprint(db: Session, *, owner_id: UUID,
     return keyed_digest_for_existing_owner(
         db, owner_user_id=owner_id, purpose=_DIGEST_PURPOSE,
         value=_canonical_fingerprint_payload(text, legacy_turns),
+    )
+
+
+def _pre_diarization_result_fingerprint(
+    db: Session, *, owner_id: UUID, text: str, turns: list[dict[str, Any]],
+) -> str:
+    """Fingerprint the exact prior projection, which discarded speaker IDs.
+
+    This supports idempotent replay of an already-published, opted-in receipt
+    created before MDT started retaining labels. It does not alter that row.
+    """
+    projection = [{**turn, "speaker_id": None} for turn in turns]
+    return keyed_digest_for_existing_owner(
+        db, owner_user_id=owner_id, purpose=_DIGEST_PURPOSE,
+        value=_canonical_fingerprint_payload(text, projection),
     )
 
 
@@ -319,6 +343,7 @@ def persist_mdt_transcription_result(
             job.stt_provider_preset == SttProviderPreset.deepgram.value
             and job.stt_adapter_kind == SttAdapterKind.generic_rest.value
         ),
+        allow_diarization=job.stt_diarisation_enabled is True,
     )
     fingerprint = keyed_digest_for_existing_owner(
         db, owner_user_id=owner.id, purpose=_DIGEST_PURPOSE,
@@ -361,6 +386,17 @@ def persist_mdt_transcription_result(
                 and isinstance(stored_fingerprint, str) and len(stored_fingerprint) == 64
                 and all(char in "0123456789abcdef" for char in stored_fingerprint)
                 and hmac.compare_digest(stored_fingerprint.encode("ascii"), legacy_fingerprint.encode("ascii"))
+            )
+        if not content_matches and job.stt_diarisation_enabled is True:
+            previous_projection_fingerprint = _pre_diarization_result_fingerprint(
+                db, owner_id=owner.id, text=canonical_text, turns=turns,
+            )
+            content_matches = bool(
+                isinstance(stored_fingerprint, str) and len(stored_fingerprint) == 64
+                and all(char in "0123456789abcdef" for char in stored_fingerprint)
+                and hmac.compare_digest(
+                    stored_fingerprint.encode("ascii"), previous_projection_fingerprint.encode("ascii"),
+                )
             )
         if (
             existing.transcript_id != root.id or existing.meeting_id != meeting.id
@@ -513,8 +549,11 @@ def read_mdt_transcription_result(
         raise AppError(500, "mdt_result_invalid", "Encrypted MDT result is invalid")
     # Keep the established read shape stable. Verified internal timing and
     # provisional labels feed the assignment partition, not a new turn API.
+    diarization_enabled = job.stt_diarisation_enabled is True
     public_turns = [{
-        "text": turn["text"], "speaker_id": None, "start_ms": None,
+        "text": turn["text"],
+        "speaker_id": turn.get("speaker_id") if diarization_enabled and _valid_speaker_id(turn.get("speaker_id")) else None,
+        "start_ms": None,
         "end_ms": None, "assignment_status": "needs_assignment",
     } for turn in stored_turns]
     result = {
@@ -524,6 +563,10 @@ def read_mdt_transcription_result(
         "source_id": row.source_id,
         "capture_epoch": row.capture_epoch,
         "sequence_no": row.sequence_no,
+        "speaker_scope": ({
+            "kind": "receipt", "source_id": source.id, "receipt_id": receipt.id,
+            "capture_epoch": receipt.capture_epoch,
+        } if diarization_enabled else None),
         "text": text_value,
         "turns": public_turns,
         "created_at": row.created_at,

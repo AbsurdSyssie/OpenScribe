@@ -116,6 +116,26 @@ class SttTranscriptResult:
     turns: tuple[SttSpeakerTurn, ...] | None = None
 
 
+def normalize_speaker_id(value: object, *, provider_value: bool = False) -> str | None:
+    """Normalize an anonymous speaker label using the shared strict contract.
+
+    Provider segments may supply integer IDs in the bounded range; persisted
+    values must already be strings. Invalid labels are metadata loss only.
+    """
+    if provider_value and type(value) is int and 0 <= value < 10 ** 64:
+        value = str(value)
+    if not isinstance(value, str) or not value or value != value.strip():
+        return None
+    if len(value) > 64 or any(
+        ord(char) <= 0x1F or 0x7F <= ord(char) <= 0x9F
+        or 0xD800 <= ord(char) <= 0xDFFF or ord(char) == 0xFEFF
+        or 0x202A <= ord(char) <= 0x202E or 0x2066 <= ord(char) <= 0x2069
+        for char in value
+    ):
+        return None
+    return value
+
+
 def _speaker_turns_from_segments(
     payload: dict[str, Any],
     *,
@@ -148,13 +168,13 @@ def _speaker_turns_from_segments(
             return None
         text = raw_text.strip()
         raw_speaker = segment.get(segment_speaker_field)
-        speaker_id = None if raw_speaker is None else str(raw_speaker)
+        # Provider contracts use integer speaker numbers or bounded strings.
+        # Booleans, floats, objects, and arbitrary values never become IDs.
+        speaker_id = normalize_speaker_id(raw_speaker, provider_value=True)
         start_ms = _timestamp_milliseconds(segment.get(start_field))
         end_ms = _timestamp_milliseconds(segment.get(end_field))
         if start_ms is not None and end_ms is not None and end_ms < start_ms:
             start_ms = end_ms = None
-        if speaker_id is not None and (not speaker_id or len(speaker_id) > 64):
-            speaker_id = None
         previous = grouped[-1] if grouped else None
         if previous is not None and previous.speaker_id == speaker_id:
             combined = f"{previous.text} {text}"

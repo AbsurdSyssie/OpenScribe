@@ -15,6 +15,7 @@ from app.main import (
     AuthenticatedContext, error_responses, limiter, require_api_csrf,
     require_full_context,
 )
+from app.models import Transcript
 from app.routes.mdt_access_api import (
     GUEST_COOKIE, _browser_binding, _guest_liveness,
     _no_store, _parse_grant, _require_guest_csrf,
@@ -32,6 +33,7 @@ from app.services.mdt_capture import (
 )
 from app.services.mdt_control import assert_mdt_host_controller, transition_capture
 from app.services.mdt_source_projection import list_mdt_source_projection, read_mdt_source_resume
+from app.services.mdt_source_settings import require_mdt_diarization_provider, set_mdt_source_diarization
 
 
 class CaptureTransitionRequest(BaseModel):
@@ -63,6 +65,7 @@ class SourceRosterLink(BaseModel):
 class HostSourceCreate(BaseModel):
     source_label: Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)]
     roster: list[SourceRosterLink] = Field(default_factory=list, max_length=MDT_MAX_SOURCE_ROSTER)
+    diarization_enabled: StrictBool = False
 
     model_config = {"extra": "forbid"}
 
@@ -90,12 +93,23 @@ class GuestSourceMuteRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class SourceDiarizationRequest(BaseModel):
+    diarization_enabled: StrictBool
+
+    model_config = {"extra": "forbid"}
+
+
+class SourceDiarizationProjection(SourceDiarizationRequest):
+    source_id: UUID
+
+
 class SourceCreated(BaseModel):
     source_id: UUID
     meeting_id: UUID
     source_kind: Literal["host", "participant"]
     host_muted: bool
     participant_muted: bool
+    diarization_enabled: bool = False
 
     model_config = {"extra": "forbid"}
 
@@ -107,6 +121,7 @@ class SourceRosterProjection(BaseModel):
     participant_name: Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)] | None = None
     host_muted: bool
     participant_muted: bool
+    diarization_enabled: bool = False
     roster: list[Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)]] = Field(
         max_length=MDT_MAX_SOURCE_ROSTER,
     )
@@ -200,11 +215,28 @@ def host_register_source(
     db: Session = Depends(get_db),
 ):
     _no_store(response)
+    if payload.diarization_enabled:
+        try:
+            # Authorize and lock the canonical owner/room/control scope before
+            # resolving team provider capability. Unsupported opt-in must not
+            # create a source or expose team configuration to an unauthorized caller.
+            assert_mdt_host_controller(
+                db, actor_user_id=context.user.id, transcript_id=transcript_id,
+                meeting_id=meeting_id, controller_epoch=controller_epoch,
+            )
+            root = db.get(Transcript, transcript_id)
+            if root is None:
+                raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+            require_mdt_diarization_provider(db, team_id=root.team_id)
+        except Exception:
+            db.rollback()
+            raise
     result = create_mdt_source(
         db, transcript_id=transcript_id, meeting_id=meeting_id,
         source_label=payload.source_label, source_kind="host",
         actor_user_id=context.user.id, controller_epoch=controller_epoch,
         roster=tuple(MDTRosterInput(item.display_name, item.waiting_entry_id) for item in payload.roster),
+        diarization_enabled=payload.diarization_enabled,
     )
     return SourceCreated(**result)
 
@@ -281,6 +313,29 @@ def host_mute_source(
         controller_epoch=controller_epoch,
     )
     return SourceMuteProjection(**result)
+
+
+@router.patch(
+    "/meetings/{transcript_id}/{meeting_id}/sources/{source_id}/diarization",
+    response_model=SourceDiarizationProjection,
+    responses=error_responses,
+)
+def host_set_source_diarization(
+    transcript_id: UUID,
+    meeting_id: UUID,
+    source_id: UUID,
+    payload: SourceDiarizationRequest,
+    response: Response,
+    controller_epoch: int = Header(..., alias="X-MDT-Controller-Epoch", ge=1, le=MAX_CONTROLLER_EPOCH),
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    _no_store(response)
+    return SourceDiarizationProjection(**set_mdt_source_diarization(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id,
+        meeting_id=meeting_id, source_id=source_id, controller_epoch=controller_epoch,
+        enabled=payload.diarization_enabled,
+    ))
 
 
 @router.post(

@@ -15,7 +15,7 @@ from app.models import (
 from app.services.preferences import diarization_preference_enabled
 from app.services.transcript_streaming import _selection_snapshot
 from types import SimpleNamespace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 
@@ -57,6 +57,82 @@ def test_invalid_batch_metadata_keeps_text_and_drops_only_bad_attribution_or_tim
     assert result[0].text == "Keep this"
     assert result[0].speaker_id is None
     assert result[0].start_ms is None and result[0].end_ms is None
+
+
+@pytest.mark.parametrize("speaker", [
+    True, -1, 1.5, {}, [], "   ", "x\n", " padded ", 10 ** 64,
+    "x\u0085", "x\u009f", "x\u202a", "x\u202e", "x\u2066", "x\u2069",
+    "\ud800", "\ufeff0", "0\ufeff1", "😀" * 65,
+])
+def test_invalid_speaker_values_make_only_turn_metadata_unusable(speaker):
+    result = stt._speaker_turns_from_segments(
+        {"segments": [{"text": "Keep canonical speech", "speaker": speaker}]},
+        segments_path="segments", segment_text_field="text",
+        segment_start_field="start", segment_end_field="end",
+        segment_speaker_field="speaker",
+    )
+    assert result is not None
+    assert result[0].text == "Keep canonical speech"
+    assert result[0].speaker_id is None
+
+
+@pytest.mark.parametrize("speaker,expected", [
+    (0, "0"), (10 ** 64 - 1, str(10 ** 64 - 1)),
+    ("speaker-😀" + "x" * 54, "speaker-😀" + "x" * 54),
+    ("😀" * 64, "😀" * 64),
+])
+def test_speaker_ids_accept_bounded_provider_numbers_and_unicode_codepoints(speaker, expected):
+    result = stt._speaker_turns_from_segments(
+        {"segments": [{"text": "Keep canonical speech", "speaker": speaker}]},
+        segments_path="segments", segment_text_field="text",
+        segment_start_field="start", segment_end_field="end",
+        segment_speaker_field="speaker",
+    )
+    assert result is not None and result[0].speaker_id == expected
+
+
+@pytest.mark.parametrize("speaker", [0, True, False, -1, 1.0, "x\u0085", "x\u202b", "\ud800", "😀" * 65])
+def test_persisted_speaker_id_validation_is_string_only_and_strict(speaker):
+    from app.services.mdt_results import _valid_speaker_id
+
+    assert _valid_speaker_id(speaker) is False
+
+
+def test_persisted_speaker_id_validation_accepts_unicode_by_codepoint_count():
+    from app.services.mdt_results import _valid_speaker_id
+
+    assert _valid_speaker_id("😀" * 64) is True
+
+
+@pytest.mark.parametrize("speaker", [True, 0, "x\u0085", "x\u202e", "\ud800"])
+def test_result_timing_drops_invalid_speaker_metadata_only(speaker):
+    from app.services.mdt_result_timing import map_provider_turns
+
+    turns, _ranges = map_provider_turns(
+        source_id=uuid4(), capture_epoch=1, sample_count=100,
+        timing_spans=[], timing_evidence={"version": 1, "status": "unverified_internal"},
+        turns=[{"text": "Keep canonical speech", "speaker_id": speaker,
+                "start_ms": None, "end_ms": None, "assignment_status": "needs_assignment"}],
+        timeline_events=(), timeline_valid=False, now=datetime.now(timezone.utc),
+    )
+    assert turns[0]["text"] == "Keep canonical speech"
+    assert turns[0]["speaker_id"] is None
+
+
+def test_invalid_segment_label_does_not_change_canonical_transcript():
+    from app.services.mdt_results import _normalized_result
+
+    segments = stt._speaker_turns_from_segments(
+        {"segments": [{"text": "Keep canonical speech", "speaker": True}]},
+        segments_path="segments", segment_text_field="text", segment_start_field="start",
+        segment_end_field="end", segment_speaker_field="speaker",
+    )
+    canonical, turns = _normalized_result(
+        stt.SttTranscriptResult("Keep canonical speech", segments),
+        allow_typed_silence=False, allow_diarization=True,
+    )
+    assert canonical == "Keep canonical speech"
+    assert turns[0]["text"] == canonical and turns[0]["speaker_id"] is None
 
 
 def test_same_speaker_group_with_backwards_merged_interval_keeps_text_and_drops_timing():

@@ -74,7 +74,7 @@ def test_verified_turn_assigns_only_inside_one_no_patient_interval():
         timeline_valid=True, now=now,
     )
     assert turns[0]["assignment_status"] == "no_patient_selected"
-    assert turns[0]["speaker_id"] is None
+    assert turns[0]["speaker_id"] == "ignored"
     assert ranges[0].label == "no_patient_selected"
     delayed, delayed_ranges = map_provider_turns(
         source_id=source_id, capture_epoch=1, sample_count=16_000,
@@ -148,3 +148,17 @@ def test_unverified_cross_gap_and_uncertainty_crossing_switch_stay_unassigned():
     assert gap[0]["assignment_status"] == "needs_assignment"
     assert frozen_prefix[0]["assignment_status"] == "no_patient_selected"
     assert crossing[0]["assignment_status"] == "needs_assignment"
+
+
+def test_unusable_timing_keeps_valid_receipt_local_speaker_label():
+    source_id = uuid4()
+    turns, ranges = map_provider_turns(
+        source_id=source_id, capture_epoch=4, sample_count=1600,
+        timing_spans=[], timing_evidence={"version": 1, "status": "unverified_internal"},
+        turns=[{"text": "synthetic", "speaker_id": "speaker-2", "start_ms": 10, "end_ms": 50}],
+        timeline_events=(), timeline_valid=False, now=datetime.now(timezone.utc),
+    )
+    assert turns[0]["speaker_id"] == "speaker-2"
+    assert turns[0]["start_ms"] is None and turns[0]["end_ms"] is None
+    assert turns[0]["assignment_status"] == "needs_assignment"
+    assert ranges[0].label is None

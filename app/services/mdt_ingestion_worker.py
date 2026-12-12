@@ -780,7 +780,8 @@ def process_mdt_ingestion_job(
         safe_code = _safe_ingestion_diagnostic_error_code(exc.code)
         _log_ingestion_failure(job_id=job_id, stage="mdt_result", error_code=safe_code, action="failure_observed")
         return _finish_failure(db, job_id=job_id, expected_attempt=attempt_number,
-                               preclaim_only=False, code=safe_code, outcome=AttemptOutcome.unknown)
+                               preclaim_only=False, code=safe_code, outcome=AttemptOutcome.unknown,
+                               cleanup_audio=exc.code in {"mdt_receipt_audio_mismatch", "mdt_receipt_unavailable"})
     except Exception:
         db.rollback()
         _log_ingestion_failure(job_id=job_id, stage="mdt_result", error_code="ingestion_failed", action="failure_observed")

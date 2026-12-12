@@ -2,7 +2,7 @@
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
@@ -196,8 +196,13 @@ def test_root_cascade_removes_cleanup_receipt_links_but_preserves_external_clean
     db_session.add(MDTContributionAudioCleanupLink(operation_id=operation.id, cleanup_job_id=cleanup_id))
     operation_id = operation.id
     db_session.commit()
-    db_session.execute(delete(Transcript).where(Transcript.id == room["transcript_id"]))
+    # Match the root lifecycle's ORM cascade for ordinary ingestion jobs and
+    # generated documents before the database cascades its MDT descendants.
+    db_session.delete(db_session.get(Transcript, room["transcript_id"]))
     db_session.commit()
+    assert db_session.scalar(select(MDTContributionDeletion.id).where(
+        MDTContributionDeletion.id == operation_id,
+    )) is None
     assert db_session.scalar(select(MDTContributionAudioCleanupLink.operation_id).where(
         MDTContributionAudioCleanupLink.operation_id == operation_id,
     )) is None

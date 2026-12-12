@@ -210,13 +210,18 @@ def test_erasure_during_provider_call_rejects_result_and_settles_submitted_attem
 
     def provider(_db, **_kwargs):
         # Model a deletion committed after submission while the provider is in
-        # flight. The durable marker must win over this late response.
+        # flight. Install only its durable fence so this test also verifies
+        # that publication rejection independently releases retained audio.
         _mark_receipt_audio_erased(_db, room, receipt)
+        assert _db.get(TranscriptIngestionJob, job.id).source_audio_vault_ref is not None
         return SttTranscriptResult("Synthetic speech must not be restored")
 
     monkeypatch.setattr("app.services.stt.transcribe_with_stt_snapshot", provider)
     result = process_transcript_ingestion_job(db_session, job_id=job.id, dispatch_sequence=1)
     assert result is not None and result.status is TranscriptIngestionJobStatus.failed
+    # Public diagnostics stay allowlisted; cleanup must use the original
+    # rejection reason rather than this deliberately generic safe code.
+    assert result.error_code == "ingestion_failed"
     assert db_session.scalar(select(MDTTranscriptionResult.id).where(
         MDTTranscriptionResult.receipt_id == receipt.id,
     )) is None

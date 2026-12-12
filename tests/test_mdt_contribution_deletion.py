@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.errors import AppError
-from app.models import AttemptOutcome, TranscriptAudioCleanupJob
+from app.models import AttemptOutcome, Team, Transcript, TranscriptAudioCleanupJob, utcnow
 from app.models_mdt_assignments import MDTResultAssignmentRevision
 from app.models_mdt_deletion import (
     MDTContributionDeletion, MDTContributionErasedAudioRange,
@@ -18,6 +18,7 @@ from app.services.mdt_contribution_deletion import delete_mdt_contribution
 from app.services.mdt_results import read_mdt_transcription_result, persist_mdt_transcription_result
 from app.services.mdt_rooms import create_mdt_meeting
 from app.services.quotas import settle_provider_attempt_audio
+from app.services.transcripts import INGESTION_SOURCE_AUDIO_MAX_AGE
 from tests.test_mdt_results import _accepted_receipt, _persist_args
 
 
@@ -32,6 +33,10 @@ def test_confirmation_retry_erases_unicode_and_queues_whole_receipt_cleanup(db_s
         outcome=AttemptOutcome.succeeded,
     )
     job.source_audio_vault_ref = f"synthetic-private-audio/{uuid4()}"
+    job.source_audio_expires_at = min(
+        db_session.get(Transcript, room["transcript_id"]).retention_expires_at,
+        utcnow() + INGESTION_SOURCE_AUDIO_MAX_AGE,
+    )
     db_session.commit()
     scope = {key: room[key] for key in ("transcript_id", "meeting_id")}
     epoch = acquire_host_controller(db_session, actor_user_id=owner.id, **scope)["controller_epoch"]
@@ -130,7 +135,10 @@ def test_multi_result_selection_normalization_is_stable_and_merges_adjacent_rang
 
 def test_wrong_owner_and_stale_controller_cannot_create_deletion_operation(db_session, make_user):
     owner = make_user(email=f"mdt-delete-owner-{uuid4()}@example.com")
-    stranger = make_user(email=f"mdt-delete-stranger-{uuid4()}@example.com")
+    stranger = make_user(
+        email=f"mdt-delete-stranger-{uuid4()}@example.com",
+        team=db_session.get(Team, owner.team_id),
+    )
     room = create_mdt_meeting(db_session, owner, name="Synthetic deletion auth", meeting_date=date.today())
     scope = {key: room[key] for key in ("transcript_id", "meeting_id")}
     epoch = acquire_host_controller(db_session, actor_user_id=owner.id, **scope)["controller_epoch"]

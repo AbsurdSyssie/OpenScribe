@@ -114,6 +114,8 @@ Use the dedicated `CIS2_OIDC_*` settings, not the custom `OIDC_*` provider worka
 | `RATE_LIMIT_STORAGE_URL` | `redis://localhost:6379/0` | Redis store used by SlowAPI. Compose uses service host `redis`. |
 | `WORKSPACE_REVISION_ENABLED` | `true` except `APP_ENV=test` | Check Redis revisions every second for active and idle workspace streams. With revisions disabled or Redis unavailable, refresh from the database every second during active work and every five seconds while idle. |
 | `WORKSPACE_REVISION_REDIS_URL` | `RATE_LIMIT_STORAGE_URL` | Optional process environment override for owner, team and global revision keys. Compose uses the rate-limit Redis endpoint. Revision keys contain scope IDs and integer counters. |
+| `MDT_ACTIVITY_ENABLED` | `false` | Enables shared, transient microphone speech indicators in MDT rooms. Capture and transcription do not depend on this optional channel. |
+| `MDT_ACTIVITY_REDIS_URL` | unset | Explicit URL for a dedicated volatile Redis instance. There is no fallback to the rate-limit, workspace-revision, or Celery Redis URLs. The optional Compose service uses `redis://mdt-activity-redis:6379/0`. |
 | `TEST_RATE_LIMIT_STORAGE_URL` | `redis://localhost:6379/15` | Test rate-limit store. |
 | `RATE_LIMIT_KEY_PREFIX` | empty | Optional SlowAPI key namespace. The test harness sets per-worker prefixes; separate deployments sharing Redis should use distinct values. |
 | `CELERY_BROKER_URL` | `redis://localhost:6379/2` | Celery broker. Compose uses service host `redis`. |
@@ -135,6 +137,8 @@ Maintained launchers validate the mode and all concurrency values before bootstr
 Accepted consultation split Create intents use the existing task outbox to start `openscribe.process_consultation_split_intent`. Its worker retries with bounded backoff while analysis is queued or processing; it has no separate Beat schedule. A later preference or deployment-gate change affects new split actions, while already accepted intent progress remains subject to owner, source-freshness, and transcript-retention checks. Existing gates continue to control workspace visibility and explicit review/confirmation.
 
 Redis append-only persistence protects queued work, result data, and rate-limit state across normal restarts. PostgreSQL remains authoritative and Redis is not a substitute for database backups.
+
+MDT speech activity uses a separate volatile store. Before using it, the application requires explicitly disabled AOF and RDB scheduling, disabled slowlog and latency monitoring, and bounded memory with eviction. Missing or unreadable configuration makes the indicator unavailable. The latest source boolean expires after at most three seconds; reconnecting replaces its publisher nonce, and a delayed publish cannot recreate an expired key. Activity never enters clinical snapshots, PostgreSQL, audit records, or task queues. See [docker.md](docker.md#optional-mdt-speech-indicators) for the optional service.
 
 ## Vault and application cryptography
 

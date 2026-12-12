@@ -25,6 +25,8 @@
   const microphoneButton = document.getElementById("guest-microphone-button");
   const microphoneFeedback = document.getElementById("guest-microphone-feedback");
   const sharedMicrophoneNames = document.getElementById("guest-microphone-shared-names");
+  const roomActivityStatus = document.getElementById("room-activity-status");
+  const roomActivitySources = document.getElementById("room-activity-sources");
   const initialMicrophonePreference = document.getElementById("join-microphone");
   let microphone = null;
   let micProjection = null;
@@ -58,6 +60,10 @@
   let loadedDraft = null;
   let agendaSignature = null;
   let draftNextRefresh = 0;
+  let activityPoller = null;
+  let activityPollKey = null;
+  let activityPollerModule = null;
+  const locallyEndedActivitySources = new Set();
 
   if (window.location.hash) {
     const fragment = new URLSearchParams(window.location.hash.slice(1));
@@ -82,11 +88,13 @@
   }
 
   function clearClinicalContent() {
+    stopActivityPolling("Activity unavailable while the room is disconnected.");
     micProjection = null;
     micCsrfToken = null;
     micCsrfExpiry = 0;
     if (admitted || stopped || networkPaused) initialMicrophonePreference.checked = false;
     microphone?.clear();
+    locallyEndedActivitySources.clear();
     clearDraftReview();
     agendaNode.replaceChildren();
     agendaSignature = null;
@@ -313,6 +321,7 @@
   }
 
   function showEnded(message) {
+    stopActivityPolling("Activity unavailable while the room is closed.");
     stopped = true;
     roomSessionActive = false;
     pollGeneration += 1;
@@ -411,6 +420,12 @@
       microphone = createMdtGuestMicrophone({
         button: microphoneButton, feedback: microphoneFeedback, sharedNames: sharedMicrophoneNames,
         route: (suffix) => base() + suffix, request: captureRequest,
+        onActivityEnded: (sourceId) => {
+          locallyEndedActivitySources.add(sourceId);
+          const item = [...roomActivitySources.children].find((row) => row.dataset.sourceId === sourceId);
+          if (item?.children[1]) item.children[1].textContent = "Activity unavailable";
+        },
+        onActivityStarted: (sourceId) => locallyEndedActivitySources.delete(sourceId),
       });
       microphone.refresh(micProjection);
       microphone.allow();
@@ -476,8 +491,10 @@
     endedPanel.hidden = true;
     roomPanel.hidden = false;
     admitted = true;
-    micProjection = { host_connected: projection.host_connected === true, capture_state: projection.capture_state };
+    micProjection = { host_connected: projection.host_connected === true, capture_state: projection.capture_state,
+      capture_epoch: projection.capture_epoch };
     microphone?.refresh(micProjection);
+    syncActivityPolling();
     if (initialMicrophonePreference.checked) {
       initialMicrophonePreference.checked = false;
       void enableMicrophone();
@@ -508,6 +525,86 @@
       } else clearDraftReview();
     }
     setStatus(projection.host_connected ? "You are admitted to the meeting." : "You remain admitted. The host is disconnected.", projection.host_connected ? "success" : "");
+  }
+
+  function renderActivitySources(rows, projection = {}) {
+    if (!roomActivityStatus || !roomActivitySources) return;
+    roomActivitySources.replaceChildren();
+    const state = projection.capture_state || micProjection?.capture_state || "unknown";
+    if (state !== "recording") {
+      roomActivityStatus.textContent = state === "paused" ? "Recording paused." : state === "stopped"
+        ? "Recording stopped." : "Microphone activity unavailable.";
+      return;
+    }
+    if (!projection.enabled) {
+      roomActivityStatus.textContent = "Microphone activity is unavailable.";
+      return;
+    }
+    roomActivityStatus.textContent = rows.length ? "Microphones in this room:" : "No microphones are currently available.";
+    for (const row of rows) {
+      const item = document.createElement("li");
+      item.className = "room-activity-source";
+      item.dataset.sourceId = row.source_id;
+      const label = document.createElement("strong");
+      label.textContent = row.source_label;
+      const status = document.createElement("span");
+      if (locallyEndedActivitySources.has(row.source_id)) status.textContent = "Activity unavailable";
+      else if (row.host_muted || row.participant_muted) status.textContent = "Microphone muted";
+      else if (row.status !== "fresh" || typeof row.active !== "boolean") status.textContent = "Activity unavailable";
+      else status.textContent = row.active ? "Speech detected" : "Quiet";
+      item.append(label, status);
+      if (row.roster_names.length) {
+        const roster = document.createElement("span");
+        roster.textContent = `Shared with: ${row.roster_names.join(", ")}`;
+        item.append(roster);
+      }
+      roomActivitySources.append(item);
+    }
+  }
+
+  function stopActivityPolling(message = "Microphone activity unavailable.") {
+    activityPollKey = null;
+    const old = activityPoller;
+    activityPoller = null;
+    old?.stop();
+    renderActivitySources([], { capture_state: "unknown", enabled: false });
+    if (roomActivityStatus) roomActivityStatus.textContent = message;
+  }
+
+  async function syncActivityPolling() {
+    const eligible = !stopped && !networkPaused && admitted && !roomPanel.hidden
+      && document.visibilityState === "visible" && micProjection?.host_connected
+      && micProjection.capture_state === "recording";
+    const key = eligible ? `${pollGeneration}:${micProjection.capture_epoch}:${micProjection.capture_state}` : null;
+    if (!eligible) {
+      stopActivityPolling(micProjection?.capture_state === "paused" ? "Recording paused."
+        : micProjection?.capture_state === "stopped" ? "Recording stopped." : "Microphone activity unavailable.");
+      return;
+    }
+    if (key === activityPollKey) return;
+    stopActivityPolling();
+    activityPollKey = key;
+    const ticket = pollGeneration;
+    const sourceEpoch = micProjection.capture_epoch;
+    activityPollerModule ||= import("./mdt-activity-channel.js");
+    try {
+      const { createMdtActivityPoller } = await activityPollerModule;
+      if (activityPollKey !== key || !isCurrent(ticket) || !admitted || !micProjection
+          || micProjection.capture_epoch !== sourceEpoch) return;
+      activityPoller = createMdtActivityPoller({
+        expectedCaptureEpoch: sourceEpoch,
+        path: `${base()}/speech-activity`, request: captureRequest,
+        isCurrent: () => activityPollKey === key && isCurrent(ticket) && admitted && !roomPanel.hidden
+          && document.visibilityState === "visible" && micProjection?.capture_epoch === sourceEpoch
+          && micProjection?.capture_state === "recording",
+        onSources: (rows, projection) => {
+          if (activityPollKey === key) renderActivitySources(rows, projection);
+        },
+      });
+      activityPoller.start();
+    } catch {
+      if (activityPollKey === key) renderActivitySources([], { capture_state: "recording", enabled: false });
+    }
   }
 
   async function showWaiting() {
@@ -804,6 +901,11 @@
     if (pollTimer !== null) window.clearTimeout(pollTimer);
     pollTimer = null;
     clearClinicalContent();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && admitted && micProjection) void syncActivityPolling();
+    else stopActivityPolling("Microphone activity is unavailable while this page is hidden.");
   });
 
   window.addEventListener("pageshow", () => {

@@ -68,6 +68,7 @@
                 </label>
                 <p class="section-copy">Change speaker labels before recording or while paused. Labels apply to one audio part and do not identify attendees.</p>
                 <p class="capture-source-state" id="host-source-state">Connect host control to manage the microphone.</p>
+                <p class="capture-source-state" id="host-source-activity">Microphone activity unavailable.</p>
                 <div class="actions">
                   <button class="button button-primary" id="capture-start" type="button" disabled>Start recording</button>
                   <button class="button button-primary" id="capture-resume" type="button" disabled hidden>Resume recording</button>
@@ -78,7 +79,7 @@
                 </div>
                 <p class="capture-help" id="capture-help">Recording starts only when you choose Start or Resume. A microphone permission request will appear in your browser.</p>
                 <div class="section-heading">
-                  <h4>Participant microphones</h4>
+                  <div><h4>Participant microphones</h4><p class="section-copy">Activity is microphone-level and does not identify who spoke.</p></div>
                   <button class="text-button" id="refresh-microphones" type="button" disabled>Refresh microphones</button>
                 </div>
                 <p class="section-copy" id="participant-microphones-status"></p>

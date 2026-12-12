@@ -37,7 +37,17 @@ Saved drafts show when their patient source changes. **Patient assignment change
 
 **MDT meetings** in the workspace sidebar opens `/mdt` for an eligible signed-in host who has accepted Scribe Terms. It provides meeting creation, manual patient agenda entry and identifiers, host control, invitations and waiting-room admission. Invited participants use a separate guest page. The host can close the room to end participant access and still open the saved meeting until its retention deadline. With host control connected, **Discuss** selects an agenda entry and **No patient selected** clears the discussion selection. The same patient can be selected again later. The roster shows waiting, admitted and former participants. The connected host can rename a participant or remove their room access. A roster name identifies a participant in the room. Shared-microphone speaker identity is independent of the roster.
 
-The host can request anonymous speaker labels for each microphone, including a shared microphone, using the controls beside its source. This is off by default and requires the team's selected speech provider to support batch diarisation. Change the setting before recording or while paused; an explicit resume applies the setting to the next capture epoch. Labels in transcript review are scoped to one received audio part and do not identify attendees. The capture client has a transient per-source speech activity callback, but the room does not yet show shared speech activity or patient-relevant coverage gaps.
+The host can request anonymous speaker labels for each microphone, including a shared microphone, using the controls beside its source. This is off by default and requires the team's selected speech provider to support batch diarisation. Change the setting before recording or while paused; an explicit resume applies the setting to the next capture epoch. Labels in transcript review are scoped to one received audio part and do not identify attendees.
+
+When the deployment enables shared speech indicators, the host and admitted
+guests see one indicator per microphone alongside its roster. **Speech
+detected** and **Quiet** describe only the latest signal from that source.
+Quiet requires continuing microphone frames; a stalled or disconnected source
+shows activity as unavailable. Mute, pause and page exit clear the indicator.
+Several microphones can show speech at once, and a shared microphone does not
+identify which roster member is speaking. The indicator does not confirm that
+audio was saved or transcribed. Patient-relevant coverage-gap reporting remains
+separate work.
 
 In transcript review, the host can map an anonymous speaker label to an attendee listed on that microphone. Add a missing attendee name to the microphone's roster, then explicitly choose it for the label. The mapping applies only to matching labels in the current saved audio part; another part requires its own mapping. An individual-turn override takes precedence, including for a turn without a provider label. Clearing an override restores the label mapping. Original labels remain visible beside the host's attribution. These choices help review speech and do not change its text or patient assignment. Deleting speech removes its attribution while preserving attribution on surviving turn fragments.
 

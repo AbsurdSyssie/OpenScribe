@@ -23,6 +23,15 @@ docker compose -f docker-compose.demo.yml up -d --build --wait
 
 The first start builds the image, starts the services, applies database migrations, initializes local Vault, and seeds the demo. It fails if any required bootstrap step fails. A later start retries work that did not finish.
 
+To include the optional shared MDT speech indicators, set
+`MDT_ACTIVITY_ENABLED=true` and
+`MDT_ACTIVITY_REDIS_URL=redis://mdt-activity-redis:6379/0` in the Compose
+environment, then add `--profile mdt-activity` to the command. The additional
+Redis service uses bounded memory and tmpfs, has no published port or persistent
+volume, and disables persistence and command logging. See
+[the runtime configuration](docker.md#optional-mdt-speech-indicators). Audio
+capture and transcription remain available when this optional service is off.
+
 Open:
 
 - application: `http://127.0.0.1:8080`;

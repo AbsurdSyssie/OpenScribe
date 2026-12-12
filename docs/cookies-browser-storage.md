@@ -27,6 +27,11 @@ Telehealth uses IndexedDB for temporary recovery windows. It stores WAV bytes on
 
 MDT guest credentials and the browser-binding nonce are verified using owner-keyed digests. The guest client keeps the invitation secret in memory during exchange and removes it from the URL fragment. It uses the existing CSRF bootstrap, with no MDT invitation or patient details written to local or session storage.
 
+MDT speech indicators use the existing room credentials and CSRF protection;
+they add no cookies. Publisher nonces, sequences, latest speech booleans and
+room indicator rows remain in page memory only and are cleared on teardown.
+They are never written to local storage, session storage, or IndexedDB.
+
 Published `/privacy`, `/cookies`, `/terms`, and `/accessibility` pages, public metadata routes, and static assets do not issue OpenScribe CSRF cookies. Public account-request and sign-in pages do issue anonymous CSRF cookies because they contain state-changing forms.
 
 ## Application local storage

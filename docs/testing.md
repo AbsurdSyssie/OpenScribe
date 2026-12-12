@@ -96,6 +96,23 @@ It checks independent connections, expiry when audio frames stop, invalid or
 reversing clocks, and immediate activity clearing while final audio drains.
 `tests/test_mdt_speech_activity_js.py` runs the same check in the MDT suite.
 
+Shared room activity adds `tests/mdt-activity-channel-smoke.mjs` for coalesced
+publishing, quiet-frame heartbeats, lost frames, nonce replacement, response
+expiry and stale browser requests. The service/API checks cover fresh room and
+source authorization, mute and generation barriers, guest access, paused or
+expired rooms, and unavailable cache behavior. The cache checks verify that
+unknown persistence settings refuse access, outage cooldowns contain no source
+state, and one bounded room read verifies configuration once.
+
+CI starts a separate disposable, nonpersistent Redis instance on port 6380 and
+provides `TEST_MDT_ACTIVITY_REDIS_URL` for actual Lua execution. Those tests use
+unique synthetic keys to check nonce replacement, sequence ordering, key TTL,
+fixed deadlines and missing-key rejection. They do not flush the database or
+reconfigure the existing application/test Redis instance. The normal pytest
+infrastructure lock and sequential migration/API-audit ordering remain in
+force. Without the dedicated test URL, the real Redis activity check is
+skipped; mocked cache checks and browser harnesses still run.
+
 A successful workflow verifies the automated checks at its commit. It does not
 replace the two-browser, real-device, Teams, transcription-latency, and patient
 boundary checks in the [MDT release plan](../plans/mdt-mode.md). The

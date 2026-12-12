@@ -17,6 +17,7 @@
     refreshRoster: $("refresh-roster"), rosterMore: $("roster-more"),
     discussionSelection: $("discussion-selection"), noPatient: $("select-no-patient"),
     sourceLabel: $("host-source-label"), sourceState: $("host-source-state"),
+    sourceActivity: $("host-source-activity"),
     sourceDiarization: $("host-source-diarization"),
     captureStart: $("capture-start"), captureResume: $("capture-resume"),
     captureConnect: $("capture-connect"), capturePause: $("capture-pause"),
@@ -66,6 +67,12 @@
   let captureProjectionGeneration = 0;
   let heartbeatProjectionRequest = 0;
   let hostSourceLoaded = false;
+  let activityPoller = null;
+  let activityPollKey = null;
+  let activitySources = new Map();
+  const activityStatusNodes = new Map();
+  let activityCaptureState = "unknown";
+  let activityPollerModule = null;
   let captureFailurePausePromise = null;
   const activeRequests = new Set();
   let hostDrafts = null;
@@ -91,6 +98,8 @@
   }
 
   function stopLocalCapture() {
+    const sourceWasConnected = Boolean(captureClient || captureConnectPending);
+    const stoppedSourceId = sourceWasConnected ? hostSource?.source_id : null;
     captureGeneration += 1;
     activeCaptureEpoch = null;
     captureConnectPending = false;
@@ -98,6 +107,80 @@
     captureAbort = null;
     if (captureClient) captureClient.stop();
     captureClient = null;
+    if (stoppedSourceId) {
+      const previous = activitySources.get(stoppedSourceId);
+      if (previous) activitySources.set(stoppedSourceId, { ...previous, active: null, status: "unavailable" });
+      if (hostSource) nodes.sourceActivity.textContent = `${hostSource.label}: ${hostSource.host_muted ? "Microphone muted" : "Activity unavailable"}`;
+      updateActivityStatusNodes();
+    }
+    syncActivityPolling();
+  }
+
+  function activityLabel(row, state = activityCaptureState) {
+    if (row?.host_muted || row?.participant_muted) return "Microphone muted";
+    if (state !== "recording") return state === "paused" ? "Recording paused" : state === "stopped" ? "Recording stopped" : "Activity unavailable";
+    if (!row || row.status !== "fresh" || typeof row.active !== "boolean") return "Activity unavailable";
+    return row.active ? "Speech detected" : "Quiet";
+  }
+
+  function renderSourceActivity(rows = [], state = activityCaptureState) {
+    activitySources = new Map(rows.map((row) => [row.source_id, row]));
+    activityCaptureState = state;
+    if (hostSource) nodes.sourceActivity.textContent = `${hostSource.label}: ${activityLabel(activitySources.get(hostSource.source_id)
+      || { host_muted: hostSource.host_muted }, state)}`;
+    else nodes.sourceActivity.textContent = state === "paused" ? "Recording paused." : "Microphone activity unavailable.";
+    updateActivityStatusNodes();
+  }
+
+  function updateActivityStatusNodes() {
+    for (const [sourceId, node] of activityStatusNodes) node.textContent = activityLabel(activitySources.get(sourceId));
+  }
+
+  function stopActivityPolling(state = activityCaptureState) {
+    activityPollKey = null;
+    const old = activityPoller;
+    activityPoller = null;
+    old?.stop();
+    renderSourceActivity([], state);
+  }
+
+  async function syncActivityPolling() {
+    const eligible = pageActive && document.visibilityState === "visible" && controllerEpoch
+      && detailReady && isRoomOpen() && captureState === "recording"
+      && !captureActionPending && !controllerSyncPending;
+    if (!eligible) {
+      stopActivityPolling(captureState || "unknown");
+      return;
+    }
+    const key = `${generation}:${controllerEpoch}:${captureGeneration}:${captureEpoch}`;
+    if (key === activityPollKey) return;
+    stopActivityPolling(captureState);
+    activityPollKey = key;
+    const ticket = generation, transcript = transcriptId, meeting = meetingId, epoch = controllerEpoch;
+    const localCaptureGeneration = captureGeneration, localCaptureEpoch = captureEpoch;
+    activityPollerModule ||= import("/static/js/mdt-activity-channel.js");
+    try {
+      const { createMdtActivityPoller } = await activityPollerModule;
+      if (activityPollKey !== key || !current(ticket, transcript, meeting) || controllerEpoch !== epoch
+          || captureGeneration !== localCaptureGeneration || captureEpoch !== localCaptureEpoch) return;
+      activityPoller = createMdtActivityPoller({
+        expectedCaptureEpoch: localCaptureEpoch,
+        path: `/api/v1/mdt/meetings/${encodeURIComponent(transcript)}/${encodeURIComponent(meeting)}/speech-activity`,
+        request: (path, options = {}) => request(path, { ...options, headers: {
+          ...(options.headers || {}), "X-MDT-Controller-Epoch": String(epoch),
+        } }),
+        isCurrent: () => activityPollKey === key && current(ticket, transcript, meeting)
+          && controllerEpoch === epoch && captureGeneration === localCaptureGeneration
+          && captureEpoch === localCaptureEpoch && isRoomOpen() && document.visibilityState === "visible"
+          && !captureActionPending && !controllerSyncPending,
+        onSources: (rows, projection) => {
+          if (activityPollKey === key) renderSourceActivity(rows, projection?.capture_state || captureState);
+        },
+      });
+      activityPoller.start();
+    } catch {
+      if (activityPollKey === key) renderSourceActivity([], captureState);
+    }
   }
 
   async function setSourceDiarization(source, enabled) {
@@ -355,6 +438,7 @@
       clearInvitation();
       clearRoster();
     }
+    void syncActivityPolling();
     if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
     heartbeatTimer = null;
     if (connected) heartbeatTimer = window.setInterval(() => void heartbeat(), 15000);
@@ -384,6 +468,7 @@
     nodes.state.textContent = open ? "Open" : "Closed";
     nodes.state.classList.toggle("is-closed", !open);
     updateControllerControls();
+    void syncActivityPolling();
     $("add-patient").disabled = !detailReady || !open;
     if (!open) {
       setController(null);
@@ -1365,6 +1450,7 @@
     captureProjectionGeneration += 1;
     if (previousEpoch !== null) stopLocalCapture();
     updateCaptureControls();
+    void syncActivityPolling();
     transcriptReview?.refreshControls();
     nodes.connect.disabled = true;
     try {
@@ -1404,6 +1490,7 @@
         nodes.connect.disabled = false;
         updateCaptureControls();
         transcriptReview?.refreshControls();
+        void syncActivityPolling();
       }
     }
   }
@@ -1495,6 +1582,7 @@
         && (captureState !== "recording" || activeCaptureEpoch !== null && activeCaptureEpoch !== captureEpoch)) {
       stopLocalCapture();
     }
+    void syncActivityPolling();
     if (stateChanged || !captureClient) updateCaptureControls();
     transcriptReview?.refreshControls();
     return true;
@@ -1530,6 +1618,8 @@
       if (Array.isArray(rosterItems) && rosterItems.length) renderRoster(rosterItems, ticket, transcript, meeting);
     }
     updateCaptureControls();
+    if (hostSource) nodes.sourceActivity.textContent = `${hostSource.label}: ${activityLabel(activitySources.get(hostSource.source_id)
+      || { host_muted: hostSource.host_muted })}`;
   }
 
   async function refreshParticipantMicrophones() {
@@ -1551,6 +1641,7 @@
     const focused = document.activeElement?.dataset?.microphoneMute;
     const focusedDiarization = document.activeElement?.dataset?.sourceDiarization;
     nodes.microphones.replaceChildren();
+    activityStatusNodes.clear();
     nodes.microphonesStatus.textContent = participantMicrophones.length ? "" : "No participant microphones have been enabled.";
     for (const source of participantMicrophones) {
       const item = document.createElement("li");
@@ -1561,6 +1652,8 @@
       const status = [source.host_muted ? "Muted by host" : null, source.participant_muted ? "Self-muted" : null].filter(Boolean);
       addText(person, "span", "roster-state", status.join(" · ") || "Microphone available");
       if (source.roster.length) addText(person, "span", "section-copy", `Sharing a microphone with ${source.roster.join(", ")}`);
+      const activityStatus = addText(person, "span", "roster-state", activityLabel(activitySources.get(source.source_id)));
+      activityStatusNodes.set(source.source_id, activityStatus);
       const button = document.createElement("button");
       button.type = "button";
       button.className = "text-button";
@@ -1683,6 +1776,7 @@
         sourcePath: apiSource(source.source_id),
         sourceId: source.source_id,
         captureEpoch: requestedCaptureEpoch,
+        activityPath: `${apiSource(source.source_id)}`,
         signal: abort.signal,
         onStopped: (message) => captureFailed(message, operation, ticket, transcript, meeting, epoch),
       });
@@ -1733,6 +1827,7 @@
     captureProjectionGeneration += 1;
     captureActionPending = true;
     updateCaptureControls();
+    void syncActivityPolling();
     transcriptReview?.refreshControls();
     if (action === "pause") stopLocalCapture();
     let localTailComplete = true;
@@ -1816,6 +1911,7 @@
         captureActionOwner = null;
         updateCaptureControls();
         transcriptReview?.refreshControls();
+        void syncActivityPolling();
       }
     }
   }
@@ -1833,6 +1929,7 @@
     if (nextMuted) stopLocalCapture();
     captureActionPending = true;
     updateCaptureControls();
+    void syncActivityPolling();
     transcriptReview?.refreshControls();
     try {
       const { data } = await request(apiSource(hostSource.source_id, "/mute"), {
@@ -1846,6 +1943,7 @@
       }
       hostSource = { ...hostSource, host_muted: nextMuted, participant_muted: data.participant_muted };
       updateCaptureControls();
+      void syncActivityPolling();
       setStatus(nextMuted
         ? "Microphone muted. Local capture stopped and audio acceptance is blocked."
         : "Microphone unmuted. Choose Connect microphone to resume local capture.", "success");
@@ -1861,6 +1959,7 @@
         captureActionPending = false;
         captureActionOwner = null;
         updateCaptureControls();
+        void syncActivityPolling();
         transcriptReview?.refreshControls();
       }
     }
@@ -2044,7 +2143,10 @@
   nodes.captureStop.addEventListener("click", () => void sendCaptureTransition("stop", { finishBeforeStop: true }));
   nodes.captureMute.addEventListener("click", () => void toggleHostMute());
   window.addEventListener("pagehide", invalidatePage);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && controllerEpoch) void heartbeat(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && controllerEpoch) { void heartbeat(); void syncActivityPolling(); }
+    else stopActivityPolling(captureState || "unknown");
+  });
 
   async function bootPage() {
     const ticket = generation;

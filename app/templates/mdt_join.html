@@ -14,6 +14,12 @@
     .microphone textarea { display: block; width: 100%; min-height: 4rem; margin-top: .4rem; }
     .microphone-choice { display: flex; align-items: center; gap: .55rem; margin-top: .75rem; }
     .microphone-choice input { width: auto; min-height: auto; }
+    .room-activity { margin: 1rem 0; padding: .85rem 0; border-top: 1px solid var(--border); }
+    .room-activity h3 { margin: 0; font: 600 1rem/1.4 var(--font-body); }
+    .room-activity .room-meta { margin: .25rem 0; }
+    .room-activity-sources { list-style: none; padding: 0; margin: .25rem 0; }
+    .room-activity-source { display: grid; gap: .1rem; padding: .55rem 0; border-top: 1px solid var(--border); }
+    .room-activity-source span { color: var(--slate); font-size: .94rem; }
     button:focus-visible, input:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
     .guest-shell { width: min(100% - 2rem, 48rem); margin: 0 auto; padding: 1.25rem 0 3rem; }
     .guest-header { display: flex; align-items: center; min-height: 3.5rem; border-bottom: 1px solid var(--border); }
@@ -108,6 +114,12 @@
             <textarea id="guest-microphone-shared-names" autocomplete="off" maxlength="7744"></textarea>
           </details>
         </fieldset>
+        <section class="room-activity" aria-labelledby="room-activity-heading">
+          <h3 id="room-activity-heading">Microphone activity</h3>
+          <p class="room-meta">Activity is microphone-level and does not identify who spoke.</p>
+          <p id="room-activity-status" class="room-meta">Activity indicators are unavailable.</p>
+          <ul id="room-activity-sources" class="room-activity-sources" aria-label="Room microphones"></ul>
+        </section>
         <ol class="agenda" id="agenda" aria-label="Patient agenda"></ol>
         <p class="empty" id="agenda-empty" hidden>No patients are on the agenda yet.</p>
         <section class="draft-review" id="draft-review" aria-labelledby="draft-review-heading" hidden>

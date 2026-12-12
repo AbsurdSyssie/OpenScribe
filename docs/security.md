@@ -57,6 +57,16 @@ The first system administrator is a one-time bootstrap path. In production it is
 
 Host-approved guests receive a browser-bound credential limited to one meeting. The server resolves current ownership, team, retention, and room state before returning the guest agenda. It uses separate, room-scoped HttpOnly cookies for waiting, browser binding and admitted access. Only keyed digests are stored for invitation and browser credentials. Leave, kick, closure and team transfer revoke guest access; a transfer revokes access in the same transaction as the root's team change. MDT room admission does not grant access to ordinary transcript, provider-debug or trace endpoints.
 
+Optional room speech indicators expose one transient status per microphone to
+the host and currently admitted guests, alongside that source's label and
+roster. Every read and publish rechecks room authorization; publishing also
+requires the source's current capture generation and microphone ownership.
+The publisher nonce is a concurrency token, not a credential. Muted, paused,
+expired, disconnected, or replaced sources cannot appear active from a stale
+cache entry. Speech booleans stay in a dedicated volatile Redis instance for
+at most three seconds, with persistence and command logging disabled. They are
+not copied into database, audit, task, clinical, or coverage records.
+
 ## CSRF and origin validation
 
 Browser unsafe requests require project-owned HMAC CSRF tokens:

@@ -89,17 +89,25 @@ test("invalid or reversing clocks clear activity and prevent reactivation", () =
   assert.equal(events.length, 2);
 });
 
-async function connectMockCapture({ onActivity, microphoneOverrides = {}, signal } = {}) {
+async function connectMockCapture({ onActivity, microphoneOverrides = {}, signal, activityPath = null } = {}) {
   const sourceId = "11111111-1111-4111-8111-111111111111";
   const generationId = "22222222-2222-4222-8222-222222222222";
   const challengeId = "33333333-3333-4333-8333-333333333333";
   let onFrames = null;
   let onStopped = null;
   const uploaded = [];
+  const sharedActivity = [];
   const request = async (path, options = {}) => {
     if (path.endsWith("/connection")) return { data: { source_id: sourceId, capture_epoch: 1,
       generation_id: generationId, first_timeline_frame: 0, next_sequence_no: 0, next_sample_offset: 0 } };
     if (path.endsWith("/clock")) return { data: { challenge_id: challengeId } };
+    if (path.endsWith("/speech-activity/begin")) return { data: { status: "ready",
+      publisher_nonce: "55555555-5555-4555-8555-555555555555", valid_until_ms: Date.now() + 30_000 } };
+    if (path.endsWith("/speech-activity/publish")) {
+      sharedActivity.push({ path, body: JSON.parse(options.body) });
+      return { data: { status: "stored" } };
+    }
+    if (path.endsWith("/speech-activity/end")) { sharedActivity.push({ path }); return { data: { status: "ended" } }; }
     if (path.endsWith("/audio-parts")) {
       const metadata = JSON.parse(options.body.get("metadata"));
       uploaded.push(metadata);
@@ -113,7 +121,7 @@ async function connectMockCapture({ onActivity, microphoneOverrides = {}, signal
   };
   const client = await connectMdtCapture({
     request, sourcePath: "/source", sourceId, captureEpoch: 1,
-    onActivity, signal,
+    onActivity, signal, activityPath,
     openMicrophone: async ({ onFrames: receive, onStopped: stopped }) => {
       onFrames = receive;
       onStopped = stopped;
@@ -124,7 +132,7 @@ async function connectMockCapture({ onActivity, microphoneOverrides = {}, signal
   return { client, frame: (samples) => {
     onFrames({ firstFrame: nextFrame, samples });
     nextFrame += samples.length;
-  }, fail: (message) => onStopped(message), uploaded };
+  }, fail: (message) => onStopped(message), uploaded, sharedActivity };
 }
 
 test("finish clears activity immediately while final PCM still reaches audio draining", async () => {
@@ -168,4 +176,27 @@ test("abort and microphone failure clear activity and stale frames cannot reacti
   const failureCount = failedEvents.length;
   failedCapture.frame(new Float32Array(128).fill(0.2));
   assert.equal(failedEvents.length, failureCount);
+});
+
+test("shared publisher sends booleans separately from audio and stays disabled by default", async () => {
+  const disabled = await connectMockCapture();
+  disabled.frame(new Float32Array(128).fill(0.2));
+  assert.equal(disabled.sharedActivity.length, 0, "shared activity is opt-in for the capture client");
+  disabled.client.stop();
+
+  const shared = await connectMockCapture({ activityPath: "/source" });
+  shared.frame(new Float32Array(128));
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  shared.frame(new Float32Array(128).fill(0.2));
+  for (let index = 0; index < 10; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    shared.frame(new Float32Array(128).fill(0.2));
+  }
+  const sharedStates = shared.sharedActivity.filter((row) => row.body).map((row) => row.body.active);
+  const uploadedCount = shared.uploaded.length;
+  shared.client.stop();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(sharedStates, [false, true]);
+  assert.equal(uploadedCount, 0, "activity traffic does not enter the audio chunk path");
+  assert(shared.sharedActivity.some((row) => row.path.endsWith("/speech-activity/end")));
 });

@@ -1,6 +1,7 @@
 import { createMdtAudioChunks } from "./mdt-audio-chunks.js";
 import { openMdtMicrophone } from "./mdt-microphone.js";
 import { createMdtSpeechActivity } from "./mdt-speech-activity.js";
+import { createMdtActivityPublisher } from "./mdt-activity-channel.js";
 
 const CLOCK_REFRESH_MS = 8_000;
 const STOP_DEADLINE_MS = 3_000;
@@ -27,7 +28,7 @@ function wait(milliseconds, signal) {
 
 /** Connect a single authorized local source and upload only calibrated audio. */
 export async function connectMdtCapture({
-  request, sourcePath, sourceId, captureEpoch, signal, onStopped, onReceipt, onActivity,
+  request, sourcePath, sourceId, captureEpoch, signal, onStopped, onReceipt, onActivity, activityPath = null,
   openMicrophone = openMdtMicrophone,
 }) {
   if (!Number.isSafeInteger(captureEpoch) || captureEpoch < 1 || !UUID.test(sourceId)) {
@@ -40,7 +41,16 @@ export async function connectMdtCapture({
   let clockTimer;
   let finishPromise;
   const clockLifetime = new AbortController();
-  const activity = typeof onActivity === "function" ? createMdtSpeechActivity({ onActivity }) : null;
+  let activity = null;
+  let activityPublisher = null;
+
+  function stopActivity() {
+    activity?.stop();
+    activity = null;
+    const publisher = activityPublisher;
+    activityPublisher = null;
+    publisher?.stop();
+  }
 
   function stop() {
     if (lifetime.signal.aborted) return;
@@ -48,7 +58,7 @@ export async function connectMdtCapture({
     lifetime.abort();
     clockLifetime.abort();
     clearTimeout(clockTimer);
-    activity?.stop();
+    stopActivity();
     chunks?.stop();
     microphone?.stop();
   }
@@ -73,11 +83,19 @@ export async function connectMdtCapture({
       throw new Error("The server returned an invalid microphone position.");
     }
     const scope = { capture_epoch: captureEpoch, source_generation_id: source.generation_id };
+    activityPublisher = activityPath ? createMdtActivityPublisher({ request, sourcePath: activityPath,
+      captureEpoch, sourceGenerationId: source.generation_id }) : null;
+    activity = typeof onActivity === "function" || activityPublisher
+      ? createMdtSpeechActivity({ onActivity: (event) => {
+        try { onActivity?.(event); } catch { /* Optional local observers cannot block shared publication. */ }
+        activityPublisher?.setActive(event.active);
+      } }) : null;
     microphone = await openMicrophone({
       frameOffset: source.first_timeline_frame, signal: lifetime.signal,
       onFrames: (packet) => {
         if (lifetime.signal.aborted) return;
         activity?.observe(packet?.samples);
+        activityPublisher?.frame();
         chunks?.push(packet);
       }, onStopped: fail,
     });
@@ -142,7 +160,7 @@ export async function connectMdtCapture({
       if (!finishPromise) {
         // Final microphone frames still drain into audio chunks, but cannot
         // reactivate the transient activity indicator.
-        activity?.stop();
+        stopActivity();
         finishPromise = (async () => {
           clearTimeout(clockTimer);
           clockLifetime.abort();

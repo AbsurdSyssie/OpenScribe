@@ -1,6 +1,7 @@
 import { connectMdtCapture } from "./mdt-capture-client.js";
 
-export function createMdtGuestMicrophone({ button, feedback, sharedNames, route, request }) {
+export function createMdtGuestMicrophone({ button, feedback, sharedNames, route, request,
+  onActivityEnded = () => {}, onActivityStarted = () => {} }) {
   let permission = false;
   let unmuteRequested = false;
   let connected = null;
@@ -17,7 +18,11 @@ export function createMdtGuestMicrophone({ button, feedback, sharedNames, route,
     const current = pending;
     pending = null;
     current?.abort();
-    connected?.client.stop();
+    if (connected) {
+      const sourceId = connected.sourceId;
+      connected.client.stop();
+      try { onActivityEnded(sourceId); } catch { /* UI observers cannot block microphone teardown. */ }
+    }
     connected = null;
   }
 
@@ -83,6 +88,7 @@ export function createMdtGuestMicrophone({ button, feedback, sharedNames, route,
       render("Connecting microphone…");
       const client = await connectMdtCapture({
         request, sourcePath: route(`/sources/${encodeURIComponent(state.source_id)}`),
+        activityPath: route(`/sources/${encodeURIComponent(state.source_id)}`),
         sourceId: state.source_id, captureEpoch: state.capture_epoch, signal: controller.signal,
         onStopped() {
           clear();
@@ -91,6 +97,7 @@ export function createMdtGuestMicrophone({ button, feedback, sharedNames, route,
       });
       if (controller.signal.aborted) { client.stop(); return; }
       connected = { client, epoch: state.capture_epoch, sourceId: state.source_id };
+      try { onActivityStarted(state.source_id); } catch { /* UI observers cannot block microphone capture. */ }
       render("Microphone recording.");
     } catch {
       if (!controller.signal.aborted) {

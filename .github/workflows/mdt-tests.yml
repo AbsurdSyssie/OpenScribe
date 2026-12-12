@@ -60,6 +60,7 @@ jobs:
       TEST_DATABASE_URL: postgresql+psycopg://ambient:ambient@localhost:5432/ambient_scribe_test
       RATE_LIMIT_STORAGE_URL: redis://localhost:6379/0
       TEST_RATE_LIMIT_STORAGE_URL: redis://localhost:6379/15
+      TEST_MDT_ACTIVITY_REDIS_URL: redis://localhost:6380/0
 
     steps:
       - name: Check out repository
@@ -84,6 +85,21 @@ jobs:
           python -m venv .venv
           .venv/bin/python -m pip install -r requirements-dev.txt
 
+      - name: Start isolated volatile MDT activity Redis
+        run: |
+          docker rm -f mdt-activity-test >/dev/null 2>&1 || true
+          docker run --rm -d --name mdt-activity-test -p 127.0.0.1:6380:6379 \
+            --tmpfs /data:size=64m,mode=0700,noexec,nosuid,nodev redis:7 redis-server \
+            --appendonly no --save '' \
+            --slowlog-log-slower-than -1 --latency-monitor-threshold 0 \
+            --maxmemory 32mb --maxmemory-policy allkeys-lru
+          for attempt in $(seq 1 30); do
+            if docker exec mdt-activity-test redis-cli ping >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          docker logs mdt-activity-test
+          exit 1
+
       - name: Validate maintained documentation
         run: .venv/bin/python .github/scripts/check-operational-docs.py
 
@@ -103,3 +119,7 @@ jobs:
       - name: Audit API authorization
         # This must stay sequential with pytest: both hold the infrastructure lock.
         run: .venv/bin/python scripts/audit_api_auth.py
+
+      - name: Stop isolated volatile MDT activity Redis
+        if: always()
+        run: docker rm -f mdt-activity-test >/dev/null 2>&1 || true

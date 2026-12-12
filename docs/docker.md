@@ -89,6 +89,34 @@ deployed lineage, or reset it as part of this upgrade.
 
 ## Common operations
 
+### Optional MDT speech indicators
+
+Shared MDT microphone indicators use the separate `mdt-activity-redis` service.
+Set these values in the runtime environment and enable its Compose profile:
+
+```dotenv
+MDT_ACTIVITY_ENABLED=true
+MDT_ACTIVITY_REDIS_URL=redis://mdt-activity-redis:6379/0
+```
+
+```bash
+docker compose --profile runtime --profile mdt-activity up -d --build
+```
+
+The service has no published port or persistent volume. It uses a 64 MiB tmpfs,
+32 MiB Redis memory limit, eviction, and disabled AOF, RDB scheduling, slowlog,
+and latency monitoring. Keep it separate from the persistent queue and
+rate-limit Redis service. Do not include this disposable state in backups or
+enable command tracing. Apply the host swap and memory controls described
+above to this tmpfs as well.
+
+The web process checks the volatile-store configuration before each operation.
+An unavailable or incompatible service removes activity indicators while audio
+capture and transcription continue independently. Restarting this service
+discards every indicator; active microphones establish fresh publishers.
+The same optional profile and environment variables are available in
+`docker-compose.demo.yml`.
+
 ```bash
 # Status
 docker compose --profile runtime ps

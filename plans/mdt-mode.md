@@ -4,17 +4,17 @@ The agreed workflow is in [CONTEXT.md](../CONTEXT.md#mdt-mode-design). See [the 
 
 ## Branch checkpoint
 
-The branch contains host-owned agenda and room access, separate host and guest microphone capture, patient switching and exact text-range assignment, per-patient templates, single-patient and batch generation, draft version review and editing, and patient-bound clipboard text. The latest slice tracks patient source changes across late transcription and assignment edits. It marks older versions that used speech moved to a different patient. Older snapshots with no recorded revision report unknown history.
+The branch contains host-owned agenda and room access, separate host and guest microphone capture, patient switching and exact text-range assignment, per-patient templates, single-patient and batch generation, draft version review and editing, and patient-bound clipboard text. Patient-source tracking covers late transcription and assignment edits. It marks older versions that used speech moved to a different patient. Older snapshots with no recorded revision report unknown history.
 
 Hosts can now request speaker labels per source and change the preference outside recording. Enabling checks the selected batch provider's eligibility; each capture epoch retains the provider contract frozen at its first receipt. Valid anonymous labels survive result persistence and appear on the host's whole-turn review controls within one receipt's scope. Invalid attribution keeps the canonical text, and previous results are not relabelled. The host can add a source roster choice, map a label within one receipt, and override an individual turn while preserving its original label. These choices are encrypted separately from canonical speech and do not change patient assignment or provider input. Contribution deletion preserves attribution only on surviving original intervals.
 
-The capture client now exposes optional transient speech activity for each local connection. Its indicator expires when frames stop and clears before final audio drains. This is the capture primitive; shared room indicators and patient coverage-gap reporting are still pending. The dedicated branch workflow runs the existing MDT, migration and authorization checks with isolated PostgreSQL and Redis services.
+The host and admitted guests can now see optional transient speech activity for each microphone, including one shared-source indicator beside its roster. Publishing remains independent of audio uploads. Quiet requires continuing frames; missing frames, stale responses, mute, pause and disconnect make activity unavailable. The activity cache is disabled by default and requires a separate nonpersistent Redis instance with a three-second key lifetime. It stores no activity history. Patient coverage-gap reporting remains separate work. The dedicated branch workflow runs the MDT, migration and authorization checks with isolated PostgreSQL and Redis services, including actual activity-cache Lua checks on a separate volatile Redis instance.
 
 Contribution deletion now removes exact Unicode selections from encrypted results and superseded assignment payloads, preserves surviving original-coordinate provenance, invalidates the exact private snapshots touched, and queues retained audio cleanup durably. Whole-microphone removal requires the host to affirm that only that participant used it; known additional roster members block that path. Shared or uncertain capture uses host-selected ranges. Whole retained audio parts need a separate scope confirmation. Host and guest drafts show an exact contribution-deletion warning while their saved text remains available.
 
 Provider admission checks cover redaction, generation, internal HTTP retries, repairs, backups and checking; a previously admitted valid response can finish within its original bounds. Receipt fences prevent replay, unsubmitted STT calls and late transcription results from restoring deleted content. Opaque deletion-to-cleanup links keep repeated requests' cleanup status accurate until the existing cleanup worker succeeds. These automated paths still need the deployment and device release checks below.
 
-1. Connect the transient per-source speech activity primitive to shared room indicators and add patient-relevant coverage gaps. Verify overlapping microphones, reconnects, and concurrent source or role changes. Preserve explicit warnings for a missing recording tail.
+1. Add patient-relevant coverage gaps from durable capture evidence. Verify overlapping microphones, reconnects, and concurrent source or role changes. Preserve explicit warnings for unconfirmed capture and a missing recording tail.
 2. Run end-to-end release checks with two independent browser sessions, real target devices and the intended Teams configurations. Measure time to committed text and sample-to-patient boundary accuracy before clinical use.
 
 ## Source-change warnings
@@ -22,6 +22,65 @@ Provider admission checks cover redaction, generation, internal HTTP retries, re
 Each agenda entry has a monotonic source-change counter. Freeze its value on each new snapshot while holding the room lock. Increase it for patients whose assigned text changes in an edit or in the first publication of verified speech. A repeated receipt or an edit that leaves assignments unchanged does not advance it. Preserve the separate version number used by draft review.
 
 When speech moves to a different patient, compare the original half-open range with the saved segments. Mark only the earlier versions that used overlapping speech for another patient. Moving speech to unassigned or confirmed exclusion changes the source counter. Keep the assignment-change mark after a move back so reviewers of the earlier version see the historical correction. Guest lists and detail responses read warning metadata through their existing room authorization and do not decrypt transcript text for this check.
+
+## Recording coverage evidence contract
+
+The remaining coverage work uses durable capture evidence independently of
+transient speech indicators. Add one content-free window for each source
+generation, bound to the same transcript, meeting, source and capture epoch.
+Record authorization activation, accepted receipt positions, an authoritative
+terminal boundary and its observation time, and explicit finalization outcome.
+Activation precedes microphone permission and calibration; it is not evidence
+that recording began. Cap windows at 4,096 per meeting and reject further
+connection admission explicitly instead of deleting history. Existing meetings
+and receipts without this evidence retain an unknown-history marker.
+
+Create and close windows inside the existing canonical lifecycle transactions.
+Reconnect replaces the previous generation. Pause, stop, host replacement,
+lease expiry, mute, source-owner removal and room closure end availability.
+Lease expiry keeps the lease boundary distinct from the later detection time.
+Removing a roster member must not close somebody else's shared microphone.
+Contribution erasure remains deliberate source removal, separate from recording
+loss. All records follow the transcript root's retention and cascades.
+
+After microphone flush and acknowledged chunk drain, the host can confirm the
+exact last receipt, sequence, sample end and final frame within the existing
+three-second finish deadline. A matching completion is idempotent and fences
+later audio; a new receipt makes an older completion stale. Completion cannot
+claim that accepted audio has already been transcribed. No accepted audio means
+capture was not confirmed. A terminal window without successful completion
+retains an unconfirmed-tail warning. The current guest stop path does not
+establish clean completion, and this work does not admit uploads or completion
+after the room's recording gate closes.
+
+Derive known gaps from accepted receipt spans and their sealed timing evidence,
+including discontinuities inside a receipt. A sequence skip alone has no known
+duration. Across reconnects, compare independently verified boundary envelopes
+without joining the device clocks. The certain uncovered interval starts at
+the previous boundary's latest possible time and ends at the next boundary's
+earliest possible time. Intersect only that interval with the patient timeline;
+unplaceable or merely possible gaps remain host source warnings. Do not infer
+a recording gap across an intentional pause, or subtract another microphone's
+audio as proof that the missing source was covered. Report pending or failed
+transcription separately from recording gaps.
+
+Freeze each draft's coverage evaluation at its immutable snapshot creation
+time. Store content-free warning provenance with a stable evidence identity and
+an idempotent snapshot/evidence uniqueness boundary. Later evidence may warn an
+older snapshot only when the revealed interval intersects that patient's
+discussion before its cutoff. Later unrelated discussion must not change an
+earlier draft's coverage. Do not turn a currently recording window's normal
+unsent tail into a sticky warning. Preserve known historical warnings after a
+recap; each regenerated draft receives a new evaluation. Legacy or bounded,
+incomplete evaluation remains explicitly unknown. Generation stays available.
+
+Host and admitted-guest draft responses may expose bounded source labels,
+warning kinds and conservative interval/confidence metadata. Raw transcript,
+audio, private timing payloads and owner diagnostics remain outside guest
+responses. Automated checks cover overlap, reconnects, completion races,
+uncertain clocks, A → B → A, no-patient intervals, lifecycle boundaries,
+targeted late discovery, erasure separation and root cleanup. The device and
+Teams release checks remain separate acceptance gates.
 
 ## 1. Meeting, agenda and room access
 

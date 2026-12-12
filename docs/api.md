@@ -401,7 +401,37 @@ Use `PATCH /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/transcript-results/
 
 The host can add a missing roster choice with `POST /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/sources/{source_id}/roster`, using the current controller epoch and a `display_name` of at most 120 Unicode code points. An optional `waiting_entry_id` must identify an approved participant in the same room. The source can have at most 64 roster entries. Appending preserves existing roster identities and mappings; a name alone never links an attendee to a voice. The response contains the new `roster_entry_id` and `display_name`.
 
-The capture client also exposes an optional, local `onActivity` callback with transient boolean activity and refresh events derived from the current PCM frames. It retains no audio or measured levels and makes no request. This is a capture primitive only; the shared room activity indicator and patient-relevant coverage gap projection are not yet implemented.
+Shared speech activity has a separate optional channel. Each source uses
+`POST /sources/{source_id}/speech-activity/begin`, `/publish`, and `/end` under
+the existing host or guest room prefix. Every body contains `capture_epoch`
+and `source_generation_id`. Begin returns `status`, a nullable
+`publisher_nonce`, and a nullable `valid_until_ms`; the nonce fences concurrent
+publishers and grants no authority. Publish also requires the nonce, a strictly
+increasing positive `sequence`, and a strict boolean `active`. End uses the
+nonce to clear only that publisher. Host writes require the current controller
+epoch; guest writes require the admitted browser credential and guest CSRF.
+The server rechecks capture state, source ownership, both mute controls and the
+current generation before touching the volatile cache.
+
+`GET /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/speech-activity` and the
+equivalent `/api/v1/mdt/access/meetings` path return the current room's bounded
+source list to its owner or admitted guests. The allowlist contains microphone
+labels and roster names, source and generation IDs, mute state, and latest
+activity. `status: fresh` has an `active` boolean and a bounded `valid_for_ms`;
+unavailable or stale state has `active: null` and zero validity. The response
+also carries the deployment enablement flag and capture state/epoch. It exposes
+no transcript, patient identifiers, publisher nonce or controller epoch.
+All activity responses are `no-store`.
+
+The activity store holds one current hash per room and microphone for at most
+three seconds. Missing or evicted state cannot be recreated by a delayed
+publish; a new authorized begin is required. Configuration or cache failures
+make activity unavailable without changing audio acceptance. The browser
+coalesces updates independently of audio uploads, renews quiet only while
+frames arrive, and expires responses using their remaining validity. The local
+`onActivity` callback remains available for transient activity and refresh
+events without retaining audio or measured levels. Activity is never used as
+recording coverage evidence.
 
 The host reads or sets the room default at `GET|PATCH /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/generation-preferences`. Use `PATCH /patients/{patient_id}/generation-preference` under the same room path to set an override or inherit the default. A template that becomes unavailable blocks generation until the host changes the affected choice. `POST /patients/{patient_id}/generate` uses the effective template and the patient's assigned speech at queue time. It returns `202` with the queued draft ID. Preference mutations and generation require the current host controller. During recording with a patient selected, host patient actions are limited to that patient, including agenda edits. To add a different patient or change the meeting default, pause or explicitly select **No patient selected**.
 

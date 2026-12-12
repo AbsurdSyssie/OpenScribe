@@ -1,7 +1,7 @@
 from pathlib import Path
 import inspect
 import runpy
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
@@ -292,7 +292,7 @@ def test_untouched_original_snapshot_offsets_survive_erasure_before_them_and_war
     labels = []
     for item in assignment_read["ranges"]:
         status = item["status"]
-        label = (UUID(item["patient_id"]) if status == "assigned" else
+        label = (item["patient_id"] if status == "assigned" else
                  NoPatientSelected.value if status == "no_patient_selected" else
                  NotPatientRelated.value if status == "not_patient_related" else None)
         labels.append(AssignmentRange(item["start"], item["end"], label))

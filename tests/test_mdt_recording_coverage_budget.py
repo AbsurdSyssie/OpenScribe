@@ -27,7 +27,7 @@ def _request_budget_fixture(db_session, make_user, make_stt_config, make_stt_sel
                         lambda: now + timedelta(seconds=30))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name=f"Synthetic {suffix}")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=1)
     _first, _second = _accept_delayed_gap_receipts(
         db_session, owner, room, source_id, started, now=now,
         generation_id=opened["generation_id"],
@@ -173,7 +173,7 @@ def test_span_budget_accepts_maintained_128_span_receipt_and_fails_closed_at_127
                         lambda: now + timedelta(seconds=30))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic span budget patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=1)
     snapshot = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=10))
     spans = tuple(
         TelehealthSourceSpan(index * 100, (index + 1) * 100,
@@ -256,7 +256,7 @@ def test_changed_future_span_bounds_cannot_hide_a_sealed_candidate(
                         lambda: now + timedelta(seconds=30))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic tamper patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=1)
     snapshot = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=10))
     receipt, _job, duplicate = _accept(
         db_session, owner, room, source_id, started, b"\x64\x00" * 16_000,

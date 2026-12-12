@@ -10,16 +10,27 @@ from app.models_mdt import MDTMeeting
 from app.models_mdt_coverage_warnings import MDTPatientCoverageWarning
 from app.models_mdt_snapshots import MDTPatientSourceSnapshot
 from app.services.mdt_capture import create_mdt_source
+from app.services.mdt_access import authorize_guest
+from app.services.mdt_capture_anchors import acknowledge_mdt_clock_challenge, issue_mdt_clock_challenge
+from app.services.mdt_ingestion import accept_mdt_audio_chunk
 from app.services.mdt_source_connections import open_mdt_source_connection
 from app.services.mdt_recording_coverage import host_recording_coverage, reconcile_snapshot_recording_coverage
 from app.services.mdt_rooms import add_mdt_patient
 from app.services.mdt_timeline import select_mdt_patient
 from app.services.telehealth_audio import TelehealthSourceSpan
+from tests.test_mdt_access import _admit_guest
 from tests.test_mdt_ingestion import _accept, _seed_clock_anchors, _setup
 
 def _setup_window(db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, suffix):
     owner, room, source_id, started, _config, _written, now = _setup(
         db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, suffix=suffix,
+    )
+    # Capture starts without an implicit roster selection. Establish a real
+    # deliberate No patient state before any fixture adds agenda entries.
+    select_mdt_patient(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=started["controller_epoch"],
+        selected_patient_id=None, expected_revision=0, now=now + timedelta(seconds=2),
     )
     scope = {
         "transcript_id": room["transcript_id"], "meeting_id": room["meeting_id"],
@@ -49,6 +60,37 @@ def _select(db, owner, room, started, patient_id, selected_at, *, revision):
         db, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], controller_epoch=started["controller_epoch"],
         selected_patient_id=patient_id, expected_revision=revision, now=selected_at,
+    )
+
+
+def _seed_guest_clock_anchors(db, room, source_id, started, guest, now, *, generation_id,
+                              first_frame=0):
+    identity = {
+        "transcript_id": room["transcript_id"], "meeting_id": room["meeting_id"],
+        "source_id": source_id, "capture_epoch": started["capture_epoch"],
+        "guest": guest, "source_generation_id": generation_id,
+    }
+    first = issue_mdt_clock_challenge(db, **identity, now=now + timedelta(seconds=2))
+    acknowledge_mdt_clock_challenge(
+        db, **identity, challenge_id=first, frame=first_frame,
+        now=now + timedelta(seconds=2, milliseconds=20),
+    )
+    second = issue_mdt_clock_challenge(db, **identity, now=now + timedelta(seconds=3))
+    acknowledge_mdt_clock_challenge(
+        db, **identity, challenge_id=second, frame=first_frame + 16_000,
+        now=now + timedelta(seconds=3, milliseconds=20),
+    )
+
+
+def _accept_guest_audio(db, room, source_id, started, guest, generation_id, now, *, first_frame=0):
+    return accept_mdt_audio_chunk(
+        db, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        source_id=source_id, capture_epoch=started["capture_epoch"], sequence_no=0,
+        first_sample_offset=0, pcm16_bytes=b"\x23\x00" * 8_000,
+        timeline_sample_rate=16_000,
+        spans=(TelehealthSourceSpan(0, 8_000, first_frame, first_frame + 8_000),),
+        guest=guest, source_generation_id=generation_id,
+        require_verified_timing=True, now=now,
     )
 
 
@@ -88,32 +130,41 @@ def test_late_sealed_receipts_reconcile_gap_per_snapshot_with_cutoff_and_idempot
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=20))
+    browser = f"coverage-overlap-{uuid4()}"
+    waiting, guest_grant = _admit_guest(
+        db_session, owner, room, display_name="Synthetic overlapping attendee", browser=browser,
+    )
+    guest = authorize_guest(
+        db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        selector=guest_grant.selector, token=guest_grant.token, browser_binding=browser,
+    )
     overlapping_source = create_mdt_source(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
-        source_kind="host", source_label="Synthetic overlapping mic", actor_user_id=owner.id,
-        controller_epoch=started["controller_epoch"], now=now + timedelta(seconds=4),
+        source_kind="participant", source_label="Synthetic overlapping mic", guest=guest,
+        now=now + timedelta(seconds=4),
     )["source_id"]
     other_window = open_mdt_source_connection(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
         source_id=overlapping_source, capture_epoch=started["capture_epoch"],
-        actor_user_id=owner.id, controller_epoch=started["controller_epoch"],
+        guest=guest,
         now=now + timedelta(seconds=4, milliseconds=100),
     )
-    _seed_clock_anchors(
-        db_session, owner, room, overlapping_source, started, now + timedelta(seconds=4, milliseconds=100),
-        source_generation_id=other_window["generation_id"],
+    _seed_guest_clock_anchors(
+        db_session, room, overlapping_source, started, guest, now + timedelta(seconds=6, milliseconds=400),
+        generation_id=other_window["generation_id"],
+        first_frame=other_window["first_timeline_frame"],
     )
     patient_a = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                                 patient_name="Synthetic A")["id"]
     patient_b = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                                 patient_name="Synthetic B")["id"]
-    _select(db_session, owner, room, started, patient_a, now + timedelta(seconds=8, milliseconds=400), revision=0)
-    _select(db_session, owner, room, started, patient_b, now + timedelta(seconds=8, milliseconds=600), revision=1)
-    _select(db_session, owner, room, started, patient_a, now + timedelta(seconds=8, milliseconds=700), revision=2)
+    _select(db_session, owner, room, started, patient_a, now + timedelta(seconds=8, milliseconds=400), revision=1)
+    _select(db_session, owner, room, started, patient_b, now + timedelta(seconds=8, milliseconds=600), revision=2)
+    _select(db_session, owner, room, started, patient_a, now + timedelta(seconds=8, milliseconds=700), revision=3)
     clipped_cutoff = now + timedelta(seconds=8, milliseconds=750)
     clipped_snapshot = _snapshot(db_session, room, patient_a, cutoff=clipped_cutoff)
-    _select(db_session, owner, room, started, None, now + timedelta(seconds=8, milliseconds=800), revision=3)
-    _select(db_session, owner, room, started, patient_a, now + timedelta(seconds=8, milliseconds=900), revision=4)
+    _select(db_session, owner, room, started, None, now + timedelta(seconds=8, milliseconds=800), revision=4)
+    _select(db_session, owner, room, started, patient_a, now + timedelta(seconds=8, milliseconds=900), revision=5)
     full_cutoff = now + timedelta(seconds=9, milliseconds=600)
     full_snapshot = _snapshot(db_session, room, patient_a, cutoff=full_cutoff)
 
@@ -126,11 +177,10 @@ def test_late_sealed_receipts_reconcile_gap_per_snapshot_with_cutoff_and_idempot
     assert first.timing_evidence_json["status"] == "server_verified"
     assert second.timing_evidence_fingerprint
     assert second.coverage_predecessor_latest_at == first.coverage_last_latest_at
-    overlap_receipt, _job, duplicate = _accept(
-        db_session, owner, room, overlapping_source, started, b"\x23\x00" * 8_000,
-        spans=(TelehealthSourceSpan(0, 8_000, 32_000, 40_000),),
-        require_verified_timing=True, source_generation_id=other_window["generation_id"],
-        now=now + timedelta(seconds=13, milliseconds=500),
+    overlap_receipt, _job, duplicate = _accept_guest_audio(
+        db_session, room, overlapping_source, started, guest, other_window["generation_id"],
+        now + timedelta(seconds=13, milliseconds=500),
+        first_frame=other_window["first_timeline_frame"],
     )
     assert not duplicate and overlap_receipt.timing_evidence_json["status"] == "server_verified"
 
@@ -195,7 +245,7 @@ def test_late_reconnect_endpoint_after_cutoff_is_clipped_to_old_patient_interval
                         lambda: now + timedelta(seconds=20))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic late endpoint patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=1)
     cutoff = now + timedelta(seconds=8, milliseconds=800)
     snapshot = _snapshot(db_session, room, patient, cutoff=cutoff)
     first, _job, duplicate = _accept(
@@ -255,7 +305,7 @@ def test_unverified_receipt_is_unknown_and_does_not_create_a_warning(
                         lambda: now + timedelta(seconds=20))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic unknown patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=1)
     unverified, _job, _duplicate = _accept(
         db_session, owner, room, source_id, started, b"\x40\x00" * 8_000,
         sequence=0, offset=0, spans=(TelehealthSourceSpan(0, 8_000, 32_000, 40_000),),
@@ -282,7 +332,7 @@ def test_tampered_sealed_timing_or_index_hint_is_unknown_not_a_certain_warning(
                         lambda: now + timedelta(seconds=25))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic tamper patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=600), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=600), revision=1)
     _first, second = _accept_delayed_gap_receipts(
         db_session, owner, room, source_id, started, now=now,
         generation_id=opened["generation_id"],
@@ -311,7 +361,7 @@ def test_tampered_internal_span_bound_is_unknown_not_silently_skipped(
                         lambda: now + timedelta(seconds=20))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic span bound patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=600), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=600), revision=1)
     spans = (TelehealthSourceSpan(0, 8_000, 32_000, 40_000),
              TelehealthSourceSpan(8_000, 16_000, 48_000, 56_000))
     receipt, _job, _duplicate = _accept(
@@ -339,7 +389,7 @@ def test_legacy_markers_remain_unknown_and_active_empty_window_has_no_sticky_war
                         lambda: now + timedelta(seconds=20))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic legacy patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=5), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=5), revision=1)
     active = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=6))
     state = reconcile_snapshot_recording_coverage(db_session, owner_id=owner.id, header=active)
     assert state["unknown"] is False

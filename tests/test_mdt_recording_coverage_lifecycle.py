@@ -42,26 +42,29 @@ def test_current_processing_counts_are_scoped_and_separate_from_coverage_warning
     second_job.status = TranscriptIngestionJobStatus.failed
     db_session.flush()
 
+    other_owner = make_user(
+        email=f"coverage-processing-other-{uuid4()}@example.com", team=owner.team,
+    )
     other_room = create_mdt_meeting(
-        db_session, owner, name="Synthetic other coverage room", meeting_date=now.date(),
+        db_session, other_owner, name="Synthetic other coverage room", meeting_date=now.date(),
     )
     other_controller = acquire_host_controller(
-        db_session, actor_user_id=owner.id, transcript_id=other_room["transcript_id"],
+        db_session, actor_user_id=other_owner.id, transcript_id=other_room["transcript_id"],
         meeting_id=other_room["meeting_id"], now=now + timedelta(seconds=20),
     )
     other_source = create_mdt_source(
         db_session, transcript_id=other_room["transcript_id"], meeting_id=other_room["meeting_id"],
-        source_kind="host", source_label="Synthetic other room mic", actor_user_id=owner.id,
+        source_kind="host", source_label="Synthetic other room mic", actor_user_id=other_owner.id,
         controller_epoch=other_controller["controller_epoch"], now=now + timedelta(seconds=21),
     )
     other_capture = transition_capture(
-        db_session, actor_user_id=owner.id, transcript_id=other_room["transcript_id"],
+        db_session, actor_user_id=other_owner.id, transcript_id=other_room["transcript_id"],
         meeting_id=other_room["meeting_id"], controller_epoch=other_controller["controller_epoch"],
         action="start", now=now + timedelta(seconds=22),
     )
     other_started = {**other_capture, "controller_epoch": other_controller["controller_epoch"]}
     _other_receipt, other_job, _duplicate = _accept(
-        db_session, owner, other_room, other_source["source_id"], other_started,
+        db_session, other_owner, other_room, other_source["source_id"], other_started,
         b"\x50\x00" * 8_000, now=now + timedelta(seconds=23),
     )
     other_job.status = TranscriptIngestionJobStatus.failed
@@ -71,7 +74,7 @@ def test_current_processing_counts_are_scoped_and_separate_from_coverage_warning
     # a room-current projection and is never copied into the snapshot summary.
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic processing patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=1)
     snapshot = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=15))
     snapshot_state = reconcile_snapshot_recording_coverage(
         db_session, owner_id=owner.id, header=snapshot,
@@ -134,7 +137,7 @@ def test_revoked_participant_source_history_remains_visible_to_owner_under_root(
     )
     guest = authorize_guest(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
-        selector=waiting.selector, token=waiting.token, browser_binding=browser,
+        selector=guest_grant.selector, token=guest_grant.token, browser_binding=browser,
     )
     assert guest.waiting_entry_id == guest_grant.waiting_entry_id
     participant_source = create_mdt_source(
@@ -179,7 +182,7 @@ def test_persisted_coverage_warning_scope_and_root_cascade_use_real_gap(
                         lambda: now + timedelta(seconds=20))
     patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
                               patient_name="Synthetic cascade patient")["id"]
-    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=0)
+    _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=1)
     snapshot = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=10))
     _accept_delayed_gap_receipts(
         db_session, owner, room, source_id, started, now=now,

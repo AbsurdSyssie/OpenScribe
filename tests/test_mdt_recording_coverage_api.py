@@ -157,7 +157,7 @@ def test_guest_draft_allowlist_includes_only_coverage_summary_and_revocation_exp
         headers={"X-MDT-Controller-Epoch": str(controller_epoch)},
     )
     assert revoked.status_code == 204
-    assert guest.get(draft_path).status_code == 401
+    assert guest.get(draft_path).status_code == 404
 
 
 def test_guest_draft_and_coverage_scope_both_expire_with_retention_root(
@@ -186,5 +186,5 @@ def test_guest_draft_and_coverage_scope_both_expire_with_retention_root(
     root = db_session.get(Transcript, room["transcript_id"])
     root.retention_expires_at = utcnow() - timedelta(seconds=1)
     db_session.commit()
-    assert guest.get(path).status_code == 401
+    assert guest.get(path).status_code == 404
     assert client.get(_coverage_path(room)).status_code == 404

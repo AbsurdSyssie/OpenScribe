@@ -26,7 +26,7 @@ from app.models_mdt_control import MDTControlState
 from app.models_mdt_results import MDTTranscriptionResult
 from app.models_mdt_timeline import MDTSelectionTimeline, MDTPatientSwitchEvent
 from app.services.content_crypto import (
-    encrypt_json_for_existing_owner, encrypt_text_for_owner,
+    decrypt_json_for_owner, encrypt_json_for_existing_owner, encrypt_text_for_owner,
     is_encrypted_envelope, keyed_digest_for_existing_owner,
 )
 from app.services.mdt_results import (
@@ -41,7 +41,7 @@ from app.services.quotas import mark_provider_attempt_submitted, reserve_provide
 from app.services.stt import SttSpeakerTurn, SttTranscriptResult
 
 
-def _accepted_receipt(db_session, owner, *, provider_preset=None):
+def _accepted_receipt(db_session, owner, *, provider_preset=None, diarization_enabled=False):
     room = create_mdt_meeting(db_session, owner, name="Synthetic meeting", meeting_date=utcnow().date())
     source_id, job_id, receipt_id = uuid4(), uuid4(), uuid4()
     source = MDTSource(
@@ -49,6 +49,7 @@ def _accepted_receipt(db_session, owner, *, provider_preset=None):
         meeting_id=room["meeting_id"],
         source_kind="host",
         owner_waiting_entry_id=None,
+        diarization_enabled=diarization_enabled,
         label_encrypted=encrypt_text_for_owner(
             db_session, owner_user_id=owner.id, table="mdt_sources", field="label_encrypted",
             record_id=source_id, plaintext="Synthetic host microphone",
@@ -65,6 +66,7 @@ def _accepted_receipt(db_session, owner, *, provider_preset=None):
         source_filename="synthetic.wav",
         request_idempotency_key=f"mdt:{receipt_id.hex}",
         stt_provider_preset=provider_preset,
+        stt_diarisation_enabled=diarization_enabled,
         stt_adapter_kind="generic_rest",
         stt_model_name="synthetic-stt",
         source_audio_size_bytes=32044,
@@ -251,8 +253,9 @@ def test_anonymous_speaker_labels_are_opt_in_and_mismatch_keeps_canonical_text()
 
 def test_persisted_speaker_labels_are_receipt_scoped_and_require_frozen_opt_in(db_session, make_user):
     owner = make_user(email=f"mdt-result-diarization-{uuid4()}@example.com")
-    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)
-    job.stt_diarisation_enabled = True
+    room, source, receipt, job, attempt = _accepted_receipt(
+        db_session, owner, diarization_enabled=True,
+    )
     provider_result = SttTranscriptResult("Synthetic speech", turns=(
         SttSpeakerTurn("Synthetic", "0", 20, 300),
         SttSpeakerTurn("speech", "1", 310, 600),
@@ -282,14 +285,40 @@ def test_persisted_speaker_labels_are_receipt_scoped_and_require_frozen_opt_in(d
         {"text": "speech", "speaker_id": None, "start_ms": 310, "end_ms": 600,
          "assignment_status": "needs_assignment"},
     ]
+    saved_turn_payload = decrypt_json_for_owner(
+        db_session, owner_user_id=owner.id, table="mdt_transcription_results",
+        field="turns_encrypted", record_id=row.id, stored_value=row.turns_encrypted,
+    )
+    saved_turn_payload["turns"] = [
+        {"text": turn["text"], "speaker_id": None, "start_ms": None, "end_ms": None,
+         "assignment_status": "needs_assignment"}
+        for turn in legacy_projection
+    ]
+    row.turns_encrypted = encrypt_json_for_existing_owner(
+        db_session, owner_user_id=owner.id, table="mdt_transcription_results",
+        field="turns_encrypted", record_id=row.id, plaintext=saved_turn_payload,
+    )
     row.content_fingerprint = keyed_digest_for_existing_owner(
         db_session, owner_user_id=owner.id, purpose="mdt_transcription_result_v1",
         value=_canonical_fingerprint_payload("Synthetic speech", legacy_projection),
     )
+    db_session.flush()
+    saved_legacy_turns = row.turns_encrypted
     replay, was_replayed = persist_mdt_transcription_result(
         db_session, **_persist_args(room, source, receipt, job, result=provider_result),
     )
     assert replay.id == row.id and was_replayed
+    assert replay.turns_encrypted == saved_legacy_turns
+    legacy_readback = read_mdt_transcription_result(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], result_id=row.id,
+    )
+    assert [turn["speaker_id"] for turn in legacy_readback["turns"]] == [None, None]
+    with pytest.raises(AppError) as changed_replay:
+        persist_mdt_transcription_result(
+            db_session, **_persist_args(room, source, receipt, job, result="Changed synthetic text."),
+        )
+    assert changed_replay.value.code == "mdt_result_conflict"
 
 
 def test_legacy_untimed_result_republication_accepts_only_its_authenticated_projection(db_session, make_user):

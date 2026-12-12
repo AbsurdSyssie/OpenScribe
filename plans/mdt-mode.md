@@ -6,9 +6,11 @@ The agreed workflow is in [CONTEXT.md](../CONTEXT.md#mdt-mode-design). See [the 
 
 The branch contains host-owned agenda and room access, separate host and guest microphone capture, patient switching and exact text-range assignment, per-patient templates, single-patient and batch generation, draft version review and editing, and patient-bound clipboard text. The latest slice tracks patient source changes across late transcription and assignment edits. It marks older versions that used speech moved to a different patient. Older snapshots with no recorded revision report unknown history.
 
+The capture client now exposes optional transient speech activity for each local connection. Its indicator expires when frames stop and clears before final audio drains. This is the capture primitive; shared room indicators and patient coverage-gap reporting are still pending. The dedicated branch workflow runs the existing MDT, migration and authorization checks with isolated PostgreSQL and Redis services.
+
 1. Finish contribution deletion using the schema and original-offset helpers already in the branch. Connect authorization, exact range erasure, prior snapshot invalidation, durable cleanup and provider-call fences before exposing **Remove and delete contribution**.
 2. Finish strict diarisation parsing and per-source opt-in. Keep anonymous speaker labels within a verified continuity scope. With independent batch uploads, continuity covers one receipt. Add host mapping only after that scope and the labelled text can be reviewed together.
-3. Add transient per-source speech activity and patient-relevant coverage gaps. Verify overlapping microphones, reconnects, and concurrent source or role changes. Preserve explicit warnings for a missing recording tail.
+3. Connect the transient per-source speech activity primitive to shared room indicators and add patient-relevant coverage gaps. Verify overlapping microphones, reconnects, and concurrent source or role changes. Preserve explicit warnings for a missing recording tail.
 4. Run end-to-end release checks with two independent browser sessions, real target devices and the intended Teams configurations. Measure time to committed text and sample-to-patient boundary accuracy before clinical use.
 
 ## Source-change warnings

@@ -1,5 +1,6 @@
 import { createMdtAudioChunks } from "./mdt-audio-chunks.js";
 import { openMdtMicrophone } from "./mdt-microphone.js";
+import { createMdtSpeechActivity } from "./mdt-speech-activity.js";
 
 const CLOCK_REFRESH_MS = 8_000;
 const STOP_DEADLINE_MS = 3_000;
@@ -26,7 +27,7 @@ function wait(milliseconds, signal) {
 
 /** Connect a single authorized local source and upload only calibrated audio. */
 export async function connectMdtCapture({
-  request, sourcePath, sourceId, captureEpoch, signal, onStopped, onReceipt,
+  request, sourcePath, sourceId, captureEpoch, signal, onStopped, onReceipt, onActivity,
   openMicrophone = openMdtMicrophone,
 }) {
   if (!Number.isSafeInteger(captureEpoch) || captureEpoch < 1 || !UUID.test(sourceId)) {
@@ -39,6 +40,7 @@ export async function connectMdtCapture({
   let clockTimer;
   let finishPromise;
   const clockLifetime = new AbortController();
+  const activity = typeof onActivity === "function" ? createMdtSpeechActivity({ onActivity }) : null;
 
   function stop() {
     if (lifetime.signal.aborted) return;
@@ -46,6 +48,7 @@ export async function connectMdtCapture({
     lifetime.abort();
     clockLifetime.abort();
     clearTimeout(clockTimer);
+    activity?.stop();
     chunks?.stop();
     microphone?.stop();
   }
@@ -72,7 +75,11 @@ export async function connectMdtCapture({
     const scope = { capture_epoch: captureEpoch, source_generation_id: source.generation_id };
     microphone = await openMicrophone({
       frameOffset: source.first_timeline_frame, signal: lifetime.signal,
-      onFrames: (packet) => chunks?.push(packet), onStopped: fail,
+      onFrames: (packet) => {
+        if (lifetime.signal.aborted) return;
+        activity?.observe(packet?.samples);
+        chunks?.push(packet);
+      }, onStopped: fail,
     });
     if (lifetime.signal.aborted) { microphone.stop(); throw cancelled(); }
 
@@ -133,6 +140,9 @@ export async function connectMdtCapture({
     clockTimer = setTimeout(maintainClock, CLOCK_REFRESH_MS);
     function finish() {
       if (!finishPromise) {
+        // Final microphone frames still drain into audio chunks, but cannot
+        // reactivate the transient activity indicator.
+        activity?.stop();
         finishPromise = (async () => {
           clearTimeout(clockTimer);
           clockLifetime.abort();

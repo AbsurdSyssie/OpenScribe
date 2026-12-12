@@ -67,6 +67,17 @@ and runs the MDT tests, adjacent transcription checks, migration tests, and API
 authorization audit. The audit and pytest commands run sequentially and retain
 the normal infrastructure lock and database isolation guards.
 
+The local speech activity detector and its capture teardown behavior also have
+a standalone synthetic browser-module check:
+
+```bash
+node --test tests/mdt-speech-activity-smoke.mjs
+```
+
+It checks independent connections, expiry when audio frames stop, invalid or
+reversing clocks, and immediate activity clearing while final audio drains.
+`tests/test_mdt_speech_activity_js.py` runs the same check in the MDT suite.
+
 A successful workflow verifies the automated checks at its commit. It does not
 replace the two-browser, real-device, Teams, transcription-latency, and patient
 boundary checks in the [MDT release plan](../plans/mdt-mode.md).

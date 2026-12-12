@@ -20,10 +20,53 @@ MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 DEFAULT_MULTIPART_MAX_BYTES = 2 * 1024 * 1024
 # JSON can encode a single non-BMP character as two six-byte escapes.
 TRANSCRIPT_DRAFT_MAX_BYTES = 12 * MAX_TRANSCRIPT_TURN_CHARS + 1024
+# MDT JSON bounds include both the maximum content fields and JSON escaping:
+# one non-BMP code point can expand to a 12-byte UTF-16 surrogate pair.
+MDT_JSON_BODY_MAX_BYTES = 12 * (255 + 128) + 1024
+MDT_SOURCE_JSON_BODY_MAX_BYTES = 65 * (12 * 120 + 128) + 1024
+MDT_DRAFT_EDIT_MAX_CHARS = 2_000_000
+MDT_DRAFT_EDIT_BODY_MAX_BYTES = 12 * MDT_DRAFT_EDIT_MAX_CHARS + 100 * (12 * 64 + 32) + 1024
+# Keep canonical 30-second mono PCM and bounded metadata within the in-memory multipart threshold.
+MDT_AUDIO_BODY_MAX_BYTES = 30 * 16_000 * 2 + 32_768 + 4096
 
 
-def request_body_limit(path: str) -> int | None:
+def request_body_limit(path: str, method: str | None = None) -> int | None:
     path = path.rstrip("/")
+    if method == "PATCH" and re.fullmatch(r"/api/v1/mdt/meetings/[^/]+/[^/]+/patients/[^/]+/drafts/[^/]+/edit", path):
+        return MDT_DRAFT_EDIT_BODY_MAX_BYTES
+    if method == "PATCH" and re.fullmatch(
+        r"/api/v1/mdt/meetings/[^/]+/[^/]+/(?:generation-preferences|patients/[^/]+/generation-preference)", path,
+    ):
+        return 1024
+    if method == "POST" and re.fullmatch(r"/api/v1/mdt/meetings/[^/]+/[^/]+/(?:patients/[^/]+/generate|generate-all)", path):
+        return 1024
+    if method == "POST" and re.fullmatch(r"/api/v1/mdt/(?:access/)?meetings/[^/]+/[^/]+/sources", path):
+        return MDT_SOURCE_JSON_BODY_MAX_BYTES
+    if method == "POST" and re.fullmatch(r"/api/v1/mdt/meetings/[^/]+/[^/]+/capture", path):
+        return 1024
+    if method == "PATCH" and re.fullmatch(r"/api/v1/mdt/(?:access/)?meetings/[^/]+/[^/]+/sources/[^/]+/mute", path):
+        return 1024
+    if method == "POST" and re.fullmatch(
+        r"/api/v1/mdt/(?:access/)?meetings/[^/]+/[^/]+/sources/[^/]+/(?:connection|clock(?:/[^/]+/ack)?|audio-parts)", path,
+    ):
+        return MDT_AUDIO_BODY_MAX_BYTES if path.endswith("/audio-parts") else 1024
+    if path == "/api/v1/mdt/meetings":
+        if method is None or method.upper() == "POST":
+            return MDT_JSON_BODY_MAX_BYTES
+    if method == "POST" and (
+        re.fullmatch(r"/api/v1/mdt/meetings/[^/]+/invitations", path)
+        or re.fullmatch(r"/api/v1/mdt/access/meetings/[^/]+/[^/]+/join", path)
+    ):
+        return MDT_JSON_BODY_MAX_BYTES
+    if re.fullmatch(r"/api/v1/mdt/meetings/[^/]+/patients(?:/[^/]+)?", path):
+        if method is None or method.upper() in {"POST", "PATCH"}:
+            return MDT_JSON_BODY_MAX_BYTES
+    if method == "PATCH" and re.fullmatch(r"/api/v1/mdt/meetings/[^/]+/[^/]+/selection", path):
+        return 1024
+    if method == "PATCH" and re.fullmatch(r"/api/v1/mdt/meetings/[^/]+/[^/]+/transcript-results/[^/]+/assignment", path):
+        return 1024
+    if method == "PATCH" and re.fullmatch(r"/api/v1/mdt/meetings/[^/]+/participants/[^/]+", path):
+        return MDT_JSON_BODY_MAX_BYTES
     bundles = {
         "templates": TEMPLATE_BUNDLE_MAX_BYTES,
         "quick-actions": QUICK_ACTION_BUNDLE_MAX_BYTES,
@@ -57,7 +100,7 @@ class RequestSizeLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        limit = request_body_limit(get_route_path(scope))
+        limit = request_body_limit(get_route_path(scope), scope.get("method"))
         if limit is None:
             is_multipart = any(
                 name.lower() == b"content-type" and value.lower().split(b";", 1)[0].strip() == b"multipart/form-data"

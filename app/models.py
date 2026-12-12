@@ -1666,6 +1666,9 @@ class Transcript(Base):
     owner_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     team_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("teams.id"), nullable=False)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # MDT roots are served only through MDT room services. Keep this marker on
+    # the retention root so ordinary consultation readers can exclude them.
+    is_mdt: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
     multiple_problems: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_example: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     current_draft_text_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -1979,6 +1982,7 @@ class TranscriptVersion(Base):
     __tablename__ = "transcript_versions"
     __table_args__ = (
         UniqueConstraint("transcript_id", "version_no", name="uq_transcript_version_number"),
+        UniqueConstraint("id", "transcript_id", name="uq_transcript_versions_id_root"),
         Index("ix_transcript_versions_transcript_content_digest", "transcript_id", "content_digest", "version_no"),
     )
 
@@ -2862,15 +2866,32 @@ class GeneratedDocument(Base):
             name="fk_generated_documents_consultation_split_batch_topic",
             ondelete="SET NULL",
         ),
+        ForeignKeyConstraint(
+            ["transcript_version_id", "transcript_id"],
+            ["transcript_versions.id", "transcript_versions.transcript_id"],
+            name="fk_generated_documents_transcript_version_root",
+        ),
+        ForeignKeyConstraint(
+            ["mdt_patient_source_snapshot_id", "transcript_id"],
+            ["mdt_patient_source_snapshots.id", "mdt_patient_source_snapshots.transcript_id"],
+            name="fk_generated_documents_mdt_snapshot_root",
+            ondelete="CASCADE",
+        ),
         UniqueConstraint(
             "regeneration_lineage_id",
             "regeneration_revision_no",
             name="uq_generated_documents_regeneration_lineage_revision",
         ),
         Index("ix_generated_documents_checker_selection_config", "hallucination_check_selection_config_id"),
+        Index("ix_generated_documents_mdt_patient_source_snapshot", "mdt_patient_source_snapshot_id"),
         CheckConstraint(
             "(consultation_split_batch_topic_id IS NULL) = (consultation_split_topic_uuid IS NULL)",
             name="ck_generated_documents_consultation_split_membership",
+        ),
+        CheckConstraint(
+            "(transcript_version_id IS NOT NULL AND mdt_patient_source_snapshot_id IS NULL) OR "
+            "(transcript_version_id IS NULL AND mdt_patient_source_snapshot_id IS NOT NULL)",
+            name="ck_generated_documents_exactly_one_source",
         ),
         CheckConstraint(
             "regeneration_revision_no >= 1",
@@ -2904,7 +2925,8 @@ class GeneratedDocument(Base):
     owner_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
     team_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("teams.id"), nullable=False)
     transcript_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("transcripts.id"), nullable=False)
-    transcript_version_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("transcript_versions.id"), nullable=False)
+    transcript_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("transcript_versions.id"), nullable=True)
+    mdt_patient_source_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     redaction_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("redaction_runs.id"), nullable=True)
     consultation_split_batch_topic_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     consultation_split_topic_uuid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
@@ -2991,7 +3013,7 @@ class GeneratedDocument(Base):
 
     owner: Mapped[User] = relationship(back_populates="generated_documents")
     transcript: Mapped[Transcript] = relationship(back_populates="generated_documents")
-    transcript_version: Mapped[TranscriptVersion] = relationship(foreign_keys=[transcript_version_id])
+    transcript_version: Mapped[TranscriptVersion | None] = relationship(foreign_keys=[transcript_version_id])
     redaction_run: Mapped[RedactionRun | None] = relationship(back_populates="generated_documents")
     template_version: Mapped[PromptTemplateVersion | None] = relationship(foreign_keys=[template_version_id])
     quick_action_version: Mapped[QuickActionVersion | None] = relationship(foreign_keys=[quick_action_version_id])
@@ -3392,4 +3414,18 @@ def transcript_expiry(days: int) -> datetime:
 # Register owner-scoped telehealth metadata with the shared SQLAlchemy Base.
 # Keep these new capture tables independent of legacy ingestion-job ordering.
 from .models_telehealth import TelehealthCaptureSession, TelehealthCapturePart  # noqa: E402,F401
+from .models_mdt import MDTMeeting, MDTPatientAgendaEntry  # noqa: E402,F401
+from .models_mdt_access import MDTInvitation, MDTRoomCredential, MDTWaitingEntry  # noqa: E402,F401
+from .models_mdt_control import MDTControlState  # noqa: E402,F401
+from .models_mdt_capture import MDTAudioReceipt, MDTSource, MDTSourceRosterEntry  # noqa: E402,F401
+from .models_mdt_timeline import MDTPatientSwitchEvent, MDTSelectionTimeline  # noqa: E402,F401
+from .models_mdt_results import MDTTranscriptionResult  # noqa: E402,F401
+from .models_mdt_assignments import MDTResultAssignmentRevision  # noqa: E402,F401
+from .models_mdt_snapshots import MDTPatientSourceSnapshot, MDTPatientSnapshotSegment, MDTPatientSnapshotPayload  # noqa: E402,F401
+from .models_mdt_clock import MDTClockChallenge  # noqa: E402,F401
+from .models_mdt_source_connection import MDTSourceConnection  # noqa: E402,F401
+from .models_mdt_generation_preferences import MDTMeetingTemplatePreference, MDTPatientTemplatePreference  # noqa: E402,F401
+from .models_mdt_deletion import (  # noqa: E402,F401
+    MDTContributionDeletion, MDTContributionErasedAudioRange, MDTContributionErasedRange, MDTContributionSnapshotWarning,
+)
 from .models_team_transfer import TeamTransferRequest, ConsultationFormerTeam, CaptureActivityLease  # noqa: E402,F401

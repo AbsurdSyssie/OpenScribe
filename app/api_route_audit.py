@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from json import dumps
 from typing import Any
 
 from fastapi.routing import APIRoute
@@ -16,6 +17,16 @@ from app.services.auth import SESSION_COOKIE_NAME
 
 PLACEHOLDER_UUID = "11111111-1111-1111-1111-111111111111"
 PLACEHOLDER_UUID_2 = "22222222-2222-2222-2222-222222222222"
+MDT_HOST_SOURCE_PATH = f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/{PLACEHOLDER_UUID}"
+MDT_GUEST_SOURCE_PATH = f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/{PLACEHOLDER_UUID}"
+MDT_GENERATION_PATH = f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}"
+MDT_GENERATION_PATIENT_PATH = MDT_GENERATION_PATH + f"/patients/{PLACEHOLDER_UUID}"
+MDT_DRAFT_EDIT_PATH = MDT_GENERATION_PATIENT_PATH + f"/drafts/{PLACEHOLDER_UUID}/edit"
+MDT_AUDIO_METADATA = dumps({
+    "capture_epoch": 1, "source_generation_id": PLACEHOLDER_UUID, "sequence_no": 0,
+    "first_sample_offset": 0, "spans": [{"file_start_sample": 0, "file_end_sample": 1,
+                                         "timeline_start_frame": 0, "timeline_end_frame": 1}],
+})
 
 
 class AccessTier(str, Enum):
@@ -25,6 +36,7 @@ class AccessTier(str, Enum):
     manager = "manager"
     system_admin = "system_admin"
     local_debug = "local_debug"
+    mdt_guest = "mdt_guest"
 
 
 @dataclass(frozen=True)
@@ -36,6 +48,7 @@ class AuditCase:
     query_params: dict[str, Any] | None = None
     form_data: dict[str, Any] | None = None
     files: dict[str, tuple[str, bytes, str]] | None = None
+    anonymous_guest_expectation: AuditExpectation | None = None
 
 
 @dataclass(frozen=True)
@@ -78,6 +91,107 @@ def _file(name: str = "sample.wav") -> dict[str, tuple[str, bytes, str]]:
 
 
 ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
+    AuditCase("GET", MDT_GENERATION_PATH + "/generation-preferences", AccessTier.full),
+    AuditCase("PATCH", MDT_GENERATION_PATH + "/generation-preferences", AccessTier.full,
+              json_body=_json(template_id=None)),
+    AuditCase("PATCH", MDT_GENERATION_PATIENT_PATH + "/generation-preference", AccessTier.full,
+              json_body=_json(selection_mode="inherit", template_id=None)),
+    AuditCase("POST", MDT_GENERATION_PATIENT_PATH + "/generate", AccessTier.full, json_body={}),
+    AuditCase("GET", MDT_GENERATION_PATIENT_PATH + "/generations", AccessTier.full),
+    AuditCase("POST", MDT_GENERATION_PATH + "/generate-all", AccessTier.full, json_body={}),
+    AuditCase("GET", MDT_DRAFT_EDIT_PATH, AccessTier.full),
+    AuditCase("PATCH", MDT_DRAFT_EDIT_PATH, AccessTier.full,
+              json_body=_json(expected_updated_at="2026-01-01T00:00:00Z", edited_output_text="Synthetic draft")),
+    AuditCase("POST", MDT_HOST_SOURCE_PATH + "/connection", AccessTier.full, json_body=_json(capture_epoch=1)),
+    AuditCase("POST", MDT_GUEST_SOURCE_PATH + "/connection", AccessTier.mdt_guest, json_body=_json(capture_epoch=1),
+              anonymous_guest_expectation=AuditExpectation(403, "forbidden")),
+    AuditCase("POST", MDT_HOST_SOURCE_PATH + "/clock", AccessTier.full,
+              json_body=_json(capture_epoch=1, source_generation_id=PLACEHOLDER_UUID)),
+    AuditCase("POST", MDT_GUEST_SOURCE_PATH + "/clock", AccessTier.mdt_guest,
+              json_body=_json(capture_epoch=1, source_generation_id=PLACEHOLDER_UUID),
+              anonymous_guest_expectation=AuditExpectation(403, "forbidden")),
+    AuditCase("POST", MDT_HOST_SOURCE_PATH + f"/clock/{PLACEHOLDER_UUID}/ack", AccessTier.full,
+              json_body=_json(capture_epoch=1, source_generation_id=PLACEHOLDER_UUID, frame=0)),
+    AuditCase("POST", MDT_GUEST_SOURCE_PATH + f"/clock/{PLACEHOLDER_UUID}/ack", AccessTier.mdt_guest,
+              json_body=_json(capture_epoch=1, source_generation_id=PLACEHOLDER_UUID, frame=0),
+              anonymous_guest_expectation=AuditExpectation(403, "forbidden")),
+    AuditCase("POST", MDT_HOST_SOURCE_PATH + "/audio-parts", AccessTier.full,
+              form_data={"metadata": MDT_AUDIO_METADATA}, files={"pcm": ("test.pcm", b"\x00\x00", "application/octet-stream")}),
+    AuditCase("POST", MDT_GUEST_SOURCE_PATH + "/audio-parts", AccessTier.mdt_guest,
+              form_data={"metadata": MDT_AUDIO_METADATA}, files={"pcm": ("test.pcm", b"\x00\x00", "application/octet-stream")},
+              anonymous_guest_expectation=AuditExpectation(403, "forbidden")),
+    AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/capture", AccessTier.full,
+              json_body=_json(action="start")),
+    AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources", AccessTier.full,
+              json_body=_json(source_label="Synthetic microphone")),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/self/resume", AccessTier.full),
+    AuditCase("PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/{PLACEHOLDER_UUID}/mute",
+              AccessTier.full, json_body=_json(host_muted=True)),
+    AuditCase("POST", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources", AccessTier.mdt_guest,
+              json_body=_json(source_label="Synthetic microphone"), anonymous_guest_expectation=AuditExpectation(403, "forbidden")),
+    AuditCase("GET", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/self/resume",
+              AccessTier.mdt_guest, anonymous_guest_expectation=AuditExpectation(401, "mdt_guest_credential_invalid")),
+    AuditCase("PATCH", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/sources/self/mute",
+              AccessTier.mdt_guest, json_body=_json(participant_muted=True), anonymous_guest_expectation=AuditExpectation(403, "forbidden")),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/patients/{PLACEHOLDER_UUID}/drafts", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/patients/{PLACEHOLDER_UUID}/drafts/{PLACEHOLDER_UUID}", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/patients/{PLACEHOLDER_UUID}/drafts/{PLACEHOLDER_UUID}/clipboard", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/patients/{PLACEHOLDER_UUID}/drafts",
+              AccessTier.mdt_guest, anonymous_guest_expectation=AuditExpectation(401, "mdt_guest_credential_invalid")),
+    AuditCase("GET", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/patients/{PLACEHOLDER_UUID}/drafts/{PLACEHOLDER_UUID}",
+              AccessTier.mdt_guest, anonymous_guest_expectation=AuditExpectation(401, "mdt_guest_credential_invalid")),
+    AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/host-control", AccessTier.full),
+    AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/host-control/heartbeat", AccessTier.full),
+    AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/close", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/selection", AccessTier.full),
+    AuditCase(
+        "PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/selection", AccessTier.full,
+        json_body=_json(selected_patient_id=None, expected_revision=0),
+    ),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/transcript-results", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/transcript-results/{PLACEHOLDER_UUID}", AccessTier.full),
+    AuditCase(
+        "PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/transcript-results/{PLACEHOLDER_UUID}/assignment",
+        AccessTier.full, json_body=_json(expected_revision=0, start=0, end=1, status="not_patient_related"),
+    ),
+    AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/invitations", AccessTier.full, json_body=_json()),
+    AuditCase("DELETE", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/invitations/{PLACEHOLDER_UUID_2}", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/waiting", AccessTier.full),
+    AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/waiting/{PLACEHOLDER_UUID_2}/approve", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/participants", AccessTier.full),
+    AuditCase(
+        "PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/participants/{PLACEHOLDER_UUID_2}", AccessTier.full,
+        json_body=_json(display_name="Synthetic participant"),
+    ),
+    AuditCase("DELETE", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/participants/{PLACEHOLDER_UUID_2}", AccessTier.full),
+    AuditCase("GET", "/api/v1/mdt/access/bootstrap", AccessTier.public),
+    AuditCase(
+        "POST", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/join", AccessTier.mdt_guest,
+        json_body=_json(display_name="Synthetic guest"), anonymous_guest_expectation=AuditExpectation(403, "forbidden"),
+    ),
+    AuditCase(
+        "GET", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/waiting", AccessTier.mdt_guest,
+        anonymous_guest_expectation=AuditExpectation(401, "mdt_waiting_credential_invalid"),
+    ),
+    AuditCase(
+        "POST", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/redeem", AccessTier.mdt_guest,
+        anonymous_guest_expectation=AuditExpectation(403, "forbidden"),
+    ),
+    AuditCase(
+        "GET", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}", AccessTier.mdt_guest,
+        anonymous_guest_expectation=AuditExpectation(401, "mdt_guest_credential_invalid"),
+    ),
+    AuditCase(
+        "POST", f"/api/v1/mdt/access/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}/leave", AccessTier.mdt_guest,
+        anonymous_guest_expectation=AuditExpectation(403, "forbidden"),
+    ),
+    AuditCase("POST", "/api/v1/mdt/meetings", AccessTier.full, json_body=_json(name="Synthetic MDT", meeting_date="2026-12-11")),
+    AuditCase("GET", "/api/v1/mdt/meetings", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}", AccessTier.full),
+    AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/patients", AccessTier.full),
+    AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/patients", AccessTier.full, json_body=_json(patient_name="Synthetic Patient")),
+    AuditCase("PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/patients/{PLACEHOLDER_UUID_2}", AccessTier.full, json_body=_json(patient_name="Synthetic Patient")),
     AuditCase("POST", "/api/v1/capture-activity", AccessTier.full, json_body=_json(transcript_id=PLACEHOLDER_UUID, source="whole_file")),
     AuditCase("POST", f"/api/v1/capture-activity/{PLACEHOLDER_UUID}/renew", AccessTier.full),
     AuditCase("DELETE", f"/api/v1/capture-activity/{PLACEHOLDER_UUID}", AccessTier.full),
@@ -720,6 +834,7 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
 
 NEGATIVE_EXPECTATIONS: dict[AccessTier, dict[str, AuditExpectation]] = {
     AccessTier.public: {},
+    AccessTier.mdt_guest: {},
     AccessTier.authenticated: {
         "anonymous": AuditExpectation(401, "unauthorized"),
         "invalid_cookie": AuditExpectation(401, "unauthorized"),
@@ -788,6 +903,15 @@ def missing_route_specs() -> set[tuple[str, str]]:
             .replace("{smart_phrase_id}", "{id}")
             .replace("{user_id}", "{id}")
             .replace("{transcript_id}", "{id}")
+            .replace("{patient_id}", "{id}")
+            .replace("{meeting_id}", "{id}")
+            .replace("{participant_id}", "{id}")
+            .replace("{result_id}", "{id}")
+            .replace("{source_id}", "{id}")
+            .replace("{draft_id}", "{id}")
+            .replace("{challenge_id}", "{id}")
+            .replace("{invitation_id}", "{id}")
+            .replace("{waiting_entry_id}", "{id}")
             .replace("{capture_session_id}", "{id}")
             .replace("{lease_id}", "{id}")
             .replace("{entity_id}", "{id}")
@@ -841,6 +965,8 @@ def run_negative_audit(client: Any, scenarios: dict[str, AuditScenario]) -> list
     for case in audit_cases():
         observations: list[AuditObservation] = []
         expectations = dict(NEGATIVE_EXPECTATIONS[case.access_tier])
+        if case.anonymous_guest_expectation is not None:
+            expectations["anonymous"] = case.anonymous_guest_expectation
         if _is_scribe_clinical_api_path(case.path):
             expectations["unaccepted_scribe_terms"] = AuditExpectation(403, "scribe_terms_required")
         for scenario_name, expectation in expectations.items():

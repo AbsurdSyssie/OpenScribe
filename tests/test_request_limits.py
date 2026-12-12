@@ -85,6 +85,28 @@ def test_upload_routes_have_expected_whole_file_and_chunk_limits():
             )
 
 
+def test_mdt_json_routes_have_escaped_unicode_safe_method_specific_limits():
+    limit = 12 * (255 + 128) + 1024
+    assert request_body_limit("/api/v1/mdt/meetings", "POST") == limit
+    assert request_body_limit("/api/v1/mdt/meetings", "GET") is None
+    assert request_body_limit("/api/v1/mdt/meetings/root/patients", "POST") == limit
+    assert request_body_limit("/api/v1/mdt/meetings/root/patients/patient", "PATCH") == limit
+    assert request_body_limit("/api/v1/mdt/meetings/root/patients", "GET") is None
+    assert request_body_limit("/api/v1/mdt/meetings/root/room/selection", "PATCH") == 1024
+    assert request_body_limit("/api/v1/mdt/meetings/root/participants/person", "PATCH") == limit
+    assert request_body_limit("/api/v1/mdt/meetings/root/participants", "GET") is None
+
+
+def test_mdt_json_request_body_over_limit_returns_413():
+    path = "/api/v1/mdt/meetings"
+    limit = request_limits.MDT_JSON_BODY_MAX_BYTES
+    messages, _received = _asgi_request(
+        path=path, body_parts=[b"x" * (limit + 1)],
+        headers=[(b"content-type", b"application/json")], app=_responding_app(),
+    )
+    assert _status(messages) == 413
+
+
 def test_streamed_multipart_limit_rejects_chunked_and_misleading_length():
     content_type = (b"content-type", b"multipart/form-data; boundary=synthetic")
     for headers in ([content_type], [content_type, (b"content-length", b"1")]):

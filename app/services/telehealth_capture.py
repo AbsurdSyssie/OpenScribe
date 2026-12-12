@@ -74,7 +74,7 @@ def _owner_transcript_locked(db: Session, owner: User, *, transcript_id: UUID) -
     )
     if transcript is None:
         raise AppError(404, "not_found", "Consultation not found.")
-    if transcript.owner_user_id != owner.id or transcript.team_id != owner.team_id:
+    if transcript.owner_user_id != owner.id or transcript.team_id != owner.team_id or transcript.is_mdt:
         raise AppError(403, "forbidden", "Consultation access is restricted to its owner.")
     from app.services.transcripts import transcript_is_expired
     if transcript_is_expired(transcript):

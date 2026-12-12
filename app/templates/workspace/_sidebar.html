@@ -28,6 +28,11 @@
     </a>
     {% endif %}
   </div>
+  {% if not current_user.is_system_admin and current_user.team_id and not scribe_terms_required %}
+  <a class="workspace-nav__link workspace-back-link" href="/mdt" aria-label="MDT meetings" data-recording-navigation>
+    <i data-lucide="users-round" aria-hidden="true"></i><span data-sidebar-full>MDT meetings</span>
+  </a>
+  {% endif %}
   {% if active_workspace_section == 'scribe' %}
   <form id="bulk-delete-sessions" hidden method="post" action="/transcribe/sessions/delete"></form>
   {% endif %}

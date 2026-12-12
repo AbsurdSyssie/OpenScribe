@@ -18,6 +18,7 @@ from tests.test_legal_content import _publish
         ("/api/v1/transcripts/abc/working-note", True),
         ("/api/v1/transcribe/workspace/stream", True),
         ("/api/v1/generated-documents/abc", True),
+        ("/api/v1/mdt/meetings", True),
         ("/api/v1/transcripts-export", False),
         ("/api/v1/transcriber-settings", False),
         ("/workspace/preferences", False),

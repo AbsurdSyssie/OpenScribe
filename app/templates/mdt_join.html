@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>MDT guest room · OpenScribe</title>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <style nonce="{{ request.state.csp_nonce }}">
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 400 1rem/1.55 var(--font-body); }
+    button, input, textarea { font: inherit; }
+    .microphone { border: 0; padding: 0; margin: .8rem 0 1.3rem; }
+    .microphone textarea { display: block; width: 100%; min-height: 4rem; margin-top: .4rem; }
+    .microphone-choice { display: flex; align-items: center; gap: .55rem; margin-top: .75rem; }
+    .microphone-choice input { width: auto; min-height: auto; }
+    button:focus-visible, input:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
+    .guest-shell { width: min(100% - 2rem, 48rem); margin: 0 auto; padding: 1.25rem 0 3rem; }
+    .guest-header { display: flex; align-items: center; min-height: 3.5rem; border-bottom: 1px solid var(--border); }
+    .brand { color: var(--accent); font-weight: 700; letter-spacing: -.02em; }
+    main { padding-top: clamp(2rem, 7vh, 4.5rem); }
+    h1 { margin: 0; font: 500 2rem/1.2 var(--font-display); letter-spacing: -.02em; }
+    h2 { margin: 0 0 .75rem; font: 500 1.3rem/1.35 var(--font-display); }
+    .intro { max-width: 65ch; color: var(--slate); margin: .65rem 0 1.5rem; }
+    .surface { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.25rem; }
+    .field { display: grid; gap: .4rem; max-width: 28rem; }
+    label { font-weight: 600; }
+    input { width: 100%; min-height: var(--control-height); border: 1px solid var(--muted); border-radius: var(--radius-sm); padding: .6rem .75rem; color: var(--ink); background: #fff; }
+    input::placeholder { color: #596575; }
+    .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.15rem; }
+    .button { min-height: var(--control-height); border: 1px solid transparent; border-radius: var(--radius-sm); padding: .55rem 1rem; font-weight: 650; cursor: pointer; transition: background var(--transition), border-color var(--transition); }
+    .button-primary { color: #fff; background: var(--accent); }
+    .button-primary:hover:not(:disabled) { filter: brightness(.88); }
+    .button-secondary { color: var(--slate); background: var(--card); border-color: var(--muted); }
+    .button-secondary:hover:not(:disabled) { background: var(--parchment); }
+    .button:disabled { cursor: wait; opacity: .68; }
+    .status { min-height: 1.6em; margin: 1rem 0 0; color: var(--slate); }
+    .status[data-tone="error"] { color: var(--error); }
+    .status[data-tone="success"] { color: var(--accent); }
+    .room-meta { margin: 1rem 0 1.4rem; color: var(--slate); overflow-wrap: anywhere; }
+    .room-meta strong { color: var(--ink); }
+    .agenda { list-style: none; padding: 0; margin: 0; display: grid; gap: .75rem; }
+    .agenda-entry { padding: .9rem 0; border-top: 1px solid var(--border); }
+    .agenda-entry:first-child { border-top: 0; }
+    .draft-review { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
+    .draft-versions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; }
+    .draft-versions select { flex: 1; min-width: 0; padding: .45rem; font: inherit; }
+    .draft-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .patient-name { font-weight: 650; }
+    .patient-identifiers { color: var(--slate); margin: .2rem 0 0; }
+    .empty { color: var(--slate); margin: .25rem 0 0; }
+    [hidden] { display: none !important; }
+    @media (max-width: 32rem) {
+      .guest-shell { width: min(100% - 1.25rem, 48rem); padding-top: .5rem; }
+      main { padding-top: 1.6rem; }
+      .actions .button { flex: 1 1 100%; }
+    }
+    @media (forced-colors: active) {
+      .surface, input, .button { border: 1px solid ButtonText; }
+      .button-primary { forced-color-adjust: auto; }
+    }
+  </style>
+  <script src="/static/js/mdt-guest.js" defer></script>
+</head>
+<body>
+  <div class="guest-shell" id="mdt-guest-app"
+       data-transcript-id="{{ transcript_id }}"
+       data-meeting-id="{{ meeting_id }}">
+    <header class="guest-header"><span class="brand">OpenScribe</span></header>
+    <main>
+      <h1>MDT guest room</h1>
+      <p class="intro">Join the meeting when your invitation is ready. The host controls admission to the room.</p>
+
+      <section class="surface" id="join-panel" aria-labelledby="join-heading">
+        <h2 id="join-heading">Join this meeting</h2>
+        <form id="join-form" autocomplete="off">
+          <div class="field">
+            <label for="display-name">Your name</label>
+            <input id="display-name" type="text" maxlength="120" required autocomplete="name" aria-describedby="name-help">
+            <small id="name-help">This helps the host identify your request to join.</small>
+          </div>
+          <label class="microphone-choice">
+            <input id="join-microphone" type="checkbox" autocomplete="off">
+            Enable my microphone when recording starts
+          </label>
+          <div class="actions"><button class="button button-primary" id="join-button" type="submit" disabled>Request to join</button></div>
+        </form>
+        <noscript><p role="alert">JavaScript is required to join this meeting. Please enable it and reopen the invitation.</p></noscript>
+      </section>
+
+      <section class="surface" id="waiting-panel" aria-labelledby="waiting-heading" hidden>
+        <h2 id="waiting-heading">Waiting for the host</h2>
+        <p>The host will admit you when the meeting is ready.</p>
+        <div class="actions"><button class="button button-secondary" type="button" data-leave>Leave room</button></div>
+      </section>
+
+      <section class="surface" id="room-panel" aria-labelledby="room-heading" hidden>
+        <h2 id="room-heading">Meeting agenda</h2>
+        <p class="room-meta"><span id="room-state"></span></p>
+        <p class="room-meta" id="discussion-selection" aria-live="polite" aria-atomic="true" hidden></p>
+        <fieldset class="microphone">
+          <legend>My microphone</legend>
+          <button class="button button-secondary" id="guest-microphone-button" type="button">Enable my microphone</button>
+          <p id="guest-microphone-feedback" role="status">Microphone off.</p>
+          <details>
+            <summary>Sharing this microphone?</summary>
+            <label for="guest-microphone-shared-names">Names to add before enabling (one per line)</label>
+            <textarea id="guest-microphone-shared-names" autocomplete="off" maxlength="7744"></textarea>
+          </details>
+        </fieldset>
+        <ol class="agenda" id="agenda" aria-label="Patient agenda"></ol>
+        <p class="empty" id="agenda-empty" hidden>No patients are on the agenda yet.</p>
+        <section class="draft-review" id="draft-review" aria-labelledby="draft-review-heading" hidden>
+          <h3 id="draft-review-heading"></h3>
+          <div class="draft-versions">
+            <select id="draft-version" aria-label="Draft version"></select>
+            <button class="button button-secondary" id="older-drafts" type="button" hidden>Show older versions</button>
+            <button class="button button-secondary" id="close-draft-review" type="button">Close drafts</button>
+          </div>
+          <p id="draft-review-status" role="status" aria-live="polite"></p>
+          <article id="draft-document" aria-label="Saved draft"></article>
+        </section>
+        <div class="actions"><button class="button button-secondary" type="button" data-leave>Leave room</button></div>
+      </section>
+
+      <p class="status" id="guest-status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <section class="surface" id="ended-panel" aria-labelledby="ended-heading" hidden>
+        <h2 id="ended-heading">Room access ended</h2>
+        <p id="ended-copy">This room is closed or your access is no longer active.</p>
+        <div class="actions"><button class="button button-secondary" id="retry-leave" type="button" hidden>Retry leaving room</button></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,157 @@
+import { createMdtAudioChunks } from "./mdt-audio-chunks.js";
+import { openMdtMicrophone } from "./mdt-microphone.js";
+
+const CLOCK_REFRESH_MS = 8_000;
+const STOP_DEADLINE_MS = 3_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function cancelled() {
+  return new DOMException("Microphone capture was cancelled.", "AbortError");
+}
+
+function wait(milliseconds, signal) {
+  if (signal.aborted) return Promise.reject(cancelled());
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, milliseconds);
+    function abort() {
+      clearTimeout(timer);
+      reject(cancelled());
+    }
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+/** Connect a single authorized local source and upload only calibrated audio. */
+export async function connectMdtCapture({
+  request, sourcePath, sourceId, captureEpoch, signal, onStopped, onReceipt,
+  openMicrophone = openMdtMicrophone,
+}) {
+  if (!Number.isSafeInteger(captureEpoch) || captureEpoch < 1 || !UUID.test(sourceId)) {
+    throw new Error("This microphone connection is unavailable.");
+  }
+  if (signal?.aborted) throw cancelled();
+  const lifetime = new AbortController();
+  let microphone;
+  let chunks;
+  let clockTimer;
+  let finishPromise;
+  const clockLifetime = new AbortController();
+
+  function stop() {
+    if (lifetime.signal.aborted) return;
+    signal?.removeEventListener("abort", stop);
+    lifetime.abort();
+    clockLifetime.abort();
+    clearTimeout(clockTimer);
+    chunks?.stop();
+    microphone?.stop();
+  }
+
+  function fail(message) {
+    if (lifetime.signal.aborted) return;
+    stop();
+    onStopped?.(message);
+  }
+
+  function post(path, data, requestSignal = lifetime.signal) {
+    return request(path, { method: "POST", body: JSON.stringify(data), signal: requestSignal });
+  }
+
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const { data: source } = await post(`${sourcePath}/connection`, { capture_epoch: captureEpoch });
+    if (lifetime.signal.aborted) throw cancelled();
+    if (source?.source_id !== sourceId || source.capture_epoch !== captureEpoch || !UUID.test(source.generation_id)
+        || ![source.first_timeline_frame, source.next_sequence_no, source.next_sample_offset]
+          .every((value) => Number.isSafeInteger(value) && value >= 0)) {
+      throw new Error("The server returned an invalid microphone position.");
+    }
+    const scope = { capture_epoch: captureEpoch, source_generation_id: source.generation_id };
+    microphone = await openMicrophone({
+      frameOffset: source.first_timeline_frame, signal: lifetime.signal,
+      onFrames: (packet) => chunks?.push(packet), onStopped: fail,
+    });
+    if (lifetime.signal.aborted) { microphone.stop(); throw cancelled(); }
+
+    async function calibrate() {
+      const { data } = await post(`${sourcePath}/clock`, scope, clockLifetime.signal);
+      if (clockLifetime.signal.aborted) throw cancelled();
+      if (!UUID.test(data?.challenge_id || "")) throw new Error("The server returned an invalid clock challenge.");
+      const frame = await microphone.referenceFrame();
+      if (clockLifetime.signal.aborted) throw cancelled();
+      if (!Number.isSafeInteger(frame) || frame < source.first_timeline_frame) {
+        throw new Error("The microphone clock could not be read.");
+      }
+      await post(`${sourcePath}/clock/${encodeURIComponent(data.challenge_id)}/ack`, { ...scope, frame }, clockLifetime.signal);
+    }
+
+    async function maintainClock() {
+      try {
+        await calibrate();
+        if (!clockLifetime.signal.aborted) clockTimer = setTimeout(maintainClock, CLOCK_REFRESH_MS);
+      } catch {
+        if (!clockLifetime.signal.aborted) fail("The microphone clock could not be refreshed. Reconnect to continue.");
+      }
+    }
+
+    await calibrate();
+    await wait(1_000, lifetime.signal);
+    await calibrate();
+    if (lifetime.signal.aborted) throw cancelled();
+
+    chunks = createMdtAudioChunks({
+      sequence: source.next_sequence_no,
+      sampleOffset: source.next_sample_offset,
+      async onChunk(part, { signal: uploadSignal }) {
+        const form = new FormData();
+        form.append("metadata", JSON.stringify({ ...scope, sequence_no: part.sequenceNo,
+          first_sample_offset: part.firstSampleOffset, spans: part.spans }));
+        form.append("pcm", new Blob([part.pcm16], { type: "application/octet-stream" }), "audio.pcm");
+        const upload = () => request(`${sourcePath}/audio-parts`, { method: "POST", body: form, signal: uploadSignal });
+        let data;
+        try {
+          ({ data } = await upload());
+        } catch (error) {
+          if (uploadSignal.aborted || (error.status && error.status < 500 && error.code !== "mdt_intake_retry")) {
+            throw error;
+          }
+          await wait(600, uploadSignal);
+          ({ data } = await upload());
+        }
+        if (uploadSignal.aborted) return;
+        if (data?.capture_epoch !== captureEpoch || data.sequence_no !== part.sequenceNo
+            || data.next_sample_offset !== part.firstSampleOffset + part.sampleCount || !UUID.test(data.receipt_id)) {
+          throw new Error("The server did not confirm this audio part.");
+        }
+        onReceipt?.(data);
+      },
+      onStopped: fail,
+    });
+    clockTimer = setTimeout(maintainClock, CLOCK_REFRESH_MS);
+    function finish() {
+      if (!finishPromise) {
+        finishPromise = (async () => {
+          clearTimeout(clockTimer);
+          clockLifetime.abort();
+          const deadline = setTimeout(stop, STOP_DEADLINE_MS);
+          try {
+            if (lifetime.signal.aborted || !await microphone.finish() || !await chunks.drain()) {
+              throw new Error("The final microphone audio could not be confirmed as saved.");
+            }
+          } finally {
+            clearTimeout(deadline);
+            stop();
+          }
+        })();
+      }
+      return finishPromise;
+    }
+    return { stop, finish };
+  } catch (error) {
+    stop();
+    throw error;
+  }
+}

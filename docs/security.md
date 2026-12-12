@@ -53,6 +53,10 @@ Cookies are `HttpOnly`, `SameSite=Lax`, and use `Secure` according to `COOKIE_SE
 
 The first system administrator is a one-time bootstrap path. In production it is unavailable unless `BOOTSTRAP_ADMIN_TOKEN` is configured, and the submitted value must match. Creation obtains a transaction advisory lock and rechecks that no user exists, preventing concurrent requests from creating more than one first administrator.
 
+### MDT guest room access
+
+Host-approved guests receive a browser-bound credential limited to one meeting. The server resolves current ownership, team, retention, and room state before returning the guest agenda. It uses separate, room-scoped HttpOnly cookies for waiting, browser binding and admitted access. Only keyed digests are stored for invitation and browser credentials. Leave, kick, closure and team transfer revoke guest access; a transfer revokes access in the same transaction as the root's team change. MDT room admission does not grant access to ordinary transcript, provider-debug or trace endpoints.
+
 ## CSRF and origin validation
 
 Browser unsafe requests require project-owned HMAC CSRF tokens:

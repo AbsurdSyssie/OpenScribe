@@ -1,0 +1,1933 @@
+(() => {
+  "use strict";
+
+  const root = document.getElementById("mdt-host-app");
+  if (!root) return;
+
+  const $ = (id) => document.getElementById(id);
+  const nodes = {
+    status: $("host-status"), meetingList: $("meeting-list"), meetingEmpty: $("meetings-empty"),
+    prompt: $("select-prompt"), detail: $("meeting-detail"), heading: $("meeting-heading"),
+    date: $("detail-date"), state: $("meeting-state"), connection: $("connection-copy"),
+    capture: $("capture-state"), connect: $("connect-host"), agenda: $("agenda-list"),
+    agendaEmpty: $("agenda-empty"), waiting: $("waiting-list"), waitingEmpty: $("waiting-empty"),
+    invite: $("invite-link"), inviteField: $("invite-field"), copyInvite: $("copy-invite"),
+    clearInvite: $("clear-invite"), close: $("close-meeting"), createInvite: $("create-invite"),
+    refreshWaiting: $("refresh-waiting"), roster: $("roster-list"), rosterEmpty: $("roster-empty"),
+    refreshRoster: $("refresh-roster"), rosterMore: $("roster-more"),
+    discussionSelection: $("discussion-selection"), noPatient: $("select-no-patient"),
+    sourceLabel: $("host-source-label"), sourceState: $("host-source-state"),
+    captureStart: $("capture-start"), captureResume: $("capture-resume"),
+    captureConnect: $("capture-connect"), capturePause: $("capture-pause"),
+    captureStop: $("capture-stop"), captureMute: $("capture-mute"),
+    captureHelp: $("capture-help"), microphones: $("participant-microphones"),
+    microphonesStatus: $("participant-microphones-status"), refreshMicrophones: $("refresh-microphones"),
+  };
+
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  let transcriptId = root.dataset.transcriptId || "";
+  let meetingId = root.dataset.meetingId || "";
+  let generation = 0;
+  let controllerEpoch = null;
+  let heartbeatTimer = null;
+  let inviteLocation = "";
+  let loadController = null;
+  let pageActive = true;
+  let detailReady = false;
+  let captureState = null;
+  let transcriptReview = null;
+  let agendaRows = [];
+  let selection = null;
+  let selectionPending = false;
+  let duplicateWarningsById = new Map();
+  let rosterItems = [];
+  let rosterCursor = null;
+  let rosterRequestGeneration = 0;
+  let waitingRequestGeneration = 0;
+  let waitingItems = [];
+  let participantMutationPending = false;
+  let hostSource = null;
+  let participantMicrophones = [];
+  let microphoneListRequest = 0;
+  const pendingMicrophoneMutes = new Map();
+  let captureClient = null;
+  let captureAbort = null;
+  let activeCaptureEpoch = null;
+  let captureGeneration = 0;
+  let captureEpoch = 0;
+  let captureActionPending = false;
+  let captureConnectPending = false;
+  let controllerSyncPending = false;
+  let controllerSyncGeneration = 0;
+  let captureOperationGeneration = 0;
+  let captureActionOwner = null;
+  let captureProjectionGeneration = 0;
+  let heartbeatProjectionRequest = 0;
+  let hostSourceLoaded = false;
+  let captureFailurePausePromise = null;
+  const activeRequests = new Set();
+  let hostDrafts = null;
+  let hostGeneration = null;
+  let noteViewOperation = 0;
+
+  function current(ticket, transcript = transcriptId, meeting = meetingId) {
+    return pageActive && ticket === generation && transcript === transcriptId && meeting === meetingId;
+  }
+
+  function setStatus(message, tone = "") {
+    nodes.status.textContent = message;
+    nodes.status.dataset.tone = tone;
+  }
+
+  function clearInvitation() {
+    inviteLocation = "";
+    nodes.invite.value = "";
+    nodes.invite.hidden = true;
+    nodes.inviteField.hidden = true;
+    nodes.copyInvite.hidden = true;
+    nodes.clearInvite.hidden = true;
+  }
+
+  function stopLocalCapture() {
+    captureGeneration += 1;
+    activeCaptureEpoch = null;
+    captureConnectPending = false;
+    if (captureAbort) captureAbort.abort();
+    captureAbort = null;
+    if (captureClient) captureClient.stop();
+    captureClient = null;
+  }
+
+  function invalidateCaptureOperation() {
+    captureOperationGeneration += 1;
+    captureActionOwner = null;
+    captureActionPending = false;
+    captureConnectPending = false;
+  }
+
+  function clearSourceProjection() {
+    microphoneListRequest += 1;
+    participantMicrophones = [];
+    pendingMicrophoneMutes.clear();
+    nodes.microphones.replaceChildren();
+    nodes.microphonesStatus.textContent = "Connect host control to see participant microphones.";
+    stopLocalCapture();
+    captureFailurePausePromise = null;
+    hostSource = null;
+    hostSourceLoaded = false;
+    nodes.sourceLabel.value = "";
+    nodes.sourceLabel.disabled = true;
+    nodes.sourceState.textContent = "Connect host control to manage the microphone.";
+    nodes.captureHelp.textContent = "Recording starts only when you choose Start or Resume.";
+    nodes.captureStart.hidden = false;
+    nodes.captureResume.hidden = true;
+    nodes.captureConnect.hidden = true;
+    nodes.capturePause.hidden = true;
+    nodes.captureStop.hidden = true;
+    nodes.captureMute.hidden = true;
+    updateCaptureControls();
+  }
+
+  function clearSensitiveProjection() {
+    noteViewOperation += 1;
+    hostDrafts?.close();
+    hostGeneration?.close();
+    clearTranscriptReview();
+    invalidateParticipantViews();
+    participantMutationPending = false;
+    clearAgendaEditor();
+    selection = null;
+    selectionPending = false;
+    renderSelection();
+    nodes.waiting.replaceChildren();
+    waitingItems = [];
+    nodes.waitingEmpty.hidden = false;
+    nodes.waitingEmpty.textContent = "Connect to host control to check for requests.";
+    clearRoster();
+    clearInvitation();
+    clearSourceProjection();
+  }
+
+  function clearRoster(message = "Connect to host control to load participants.") {
+    rosterItems = [];
+    rosterCursor = null;
+    nodes.roster.replaceChildren();
+    nodes.rosterEmpty.hidden = false;
+    nodes.rosterEmpty.textContent = message;
+    nodes.rosterMore.hidden = true;
+    nodes.refreshRoster.disabled = true;
+  }
+
+  function invalidateParticipantViews() {
+    rosterRequestGeneration += 1;
+    waitingRequestGeneration += 1;
+  }
+
+  function beginParticipantMutation() {
+    if (participantMutationPending) return false;
+    participantMutationPending = true;
+    invalidateParticipantViews();
+    nodes.refreshWaiting.disabled = true;
+    nodes.refreshRoster.disabled = true;
+    nodes.rosterMore.disabled = true;
+    nodes.waiting.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+    return true;
+  }
+
+  async function reconcileParticipantViews(ticket, transcript, meeting, epoch) {
+    const [waitingFresh] = await Promise.all([
+      refreshWaiting({ allowMutation: true }),
+      refreshRoster({ append: false, allowMutation: true }),
+    ]);
+    if (waitingFresh && current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) {
+      participantMutationPending = false;
+      updateControllerControls();
+      renderWaiting(waitingItems, ticket, transcript, meeting);
+    } else if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) {
+      // The old waiting projection is no longer trustworthy after a mutation.
+      waitingItems = [];
+      nodes.waiting.replaceChildren();
+      nodes.waitingEmpty.hidden = false;
+      nodes.waitingEmpty.textContent = "Requests could not be refreshed. Refresh requests to try again.";
+      participantMutationPending = false;
+      updateControllerControls();
+    }
+  }
+
+  function clearAgendaEditor() {
+    $("add-patient").dataset.pending = "false";
+    clearPatientEntryFields();
+    nodes.agenda.replaceChildren();
+    nodes.agendaEmpty.hidden = true;
+    agendaRows = [];
+    duplicateWarningsById.clear();
+  }
+
+  function clearPatientEntryFields() {
+    for (const id of ["patient-name", "hospital-id", "nhs-number", "patient-dob"]) $(id).value = "";
+    for (const id of ["patient-name", "hospital-id", "nhs-number", "patient-dob", "add-patient"]) $(id).disabled = true;
+  }
+
+  function freezeAgendaEditor() {
+    clearPatientEntryFields();
+    for (const item of nodes.agenda.querySelectorAll(".agenda-entry")) {
+      const entry = agendaRows.find((row) => String(row.id) === item.dataset.patientId);
+      if (entry) item.replaceWith(agendaRow(entry, generation, transcriptId, meetingId));
+    }
+    nodes.agenda.querySelectorAll(".agenda-entry .text-button").forEach((button) => { button.disabled = true; });
+  }
+
+  function clearAllSensitiveUi(message = "", { preservePath = false } = {}) {
+    clearHostState();
+    nodes.meetingList.replaceChildren();
+    nodes.meetingEmpty.hidden = false;
+    nodes.meetingEmpty.textContent = "Meetings are not currently available.";
+    for (const id of ["patient-name", "hospital-id", "nhs-number", "patient-dob", "meeting-name", "meeting-date"]) $(id).value = "";
+    $("create-meeting-panel").hidden = true;
+    $("create-toggle").setAttribute("aria-expanded", "false");
+    nodes.prompt.hidden = false;
+    nodes.detail.hidden = true;
+    transcriptId = "";
+    meetingId = "";
+    root.dataset.transcriptId = "";
+    root.dataset.meetingId = "";
+    if (!preservePath && window.location.pathname.startsWith("/mdt/")) history.replaceState(null, "", "/mdt");
+    if (message) setStatus(message, "error");
+  }
+
+  function invalidatePage() {
+    pageActive = false;
+    generation += 1;
+    if (loadController) loadController.abort();
+    abortActiveRequests();
+    setController(null);
+    clearAllSensitiveUi("", { preservePath: true });
+  }
+
+  function abortActiveRequests() {
+    for (const requestController of activeRequests) requestController.abort();
+    activeRequests.clear();
+  }
+
+  function restoreIdsFromPath() {
+    const match = window.location.pathname.match(/^\/mdt\/([0-9a-f-]{36})\/([0-9a-f-]{36})$/i);
+    transcriptId = match && uuidPattern.test(match[1]) ? match[1] : "";
+    meetingId = match && uuidPattern.test(match[2]) ? match[2] : "";
+    root.dataset.transcriptId = transcriptId;
+    root.dataset.meetingId = meetingId;
+  }
+
+  function terminalResponse(status) {
+    if ([401, 403, 404].includes(status)) {
+      generation += 1;
+      if (loadController) loadController.abort();
+      abortActiveRequests();
+      setController(null);
+      clearAllSensitiveUi("This session or meeting is no longer available. Sign in again, then refresh meetings.");
+    }
+  }
+
+  function setController(epoch) {
+    const changed = controllerEpoch !== epoch;
+    if (changed) {
+      clearTranscriptReview();
+      invalidateCaptureOperation();
+      captureProjectionGeneration += 1;
+      stopLocalCapture();
+      hostSource = null;
+      hostSourceLoaded = false;
+      nodes.sourceLabel.value = "";
+      if (epoch !== null) {
+        clearInvitation();
+        nodes.waiting.replaceChildren();
+        waitingItems = [];
+        nodes.waitingEmpty.hidden = false;
+        nodes.waitingEmpty.textContent = "Refresh requests after host control connects.";
+      }
+    }
+    controllerEpoch = epoch;
+    if (epoch === null) {
+      controllerSyncGeneration += 1;
+      controllerSyncPending = false;
+    }
+    const connected = Number.isSafeInteger(epoch) && epoch > 0;
+    nodes.connect.textContent = connected ? "Host control connected" : "Open host control";
+    nodes.connection.textContent = connected
+      ? "This page holds the active host controller. Keep it open to manage room access."
+      : "Connect to manage room access. Another host tab can take control and disconnect this one.";
+    updateControllerControls();
+    if (!connected) {
+      stopLocalCapture();
+      hostSource = null;
+      hostSourceLoaded = false;
+      nodes.sourceLabel.value = "";
+      nodes.sourceLabel.disabled = true;
+      clearInvitation();
+      clearRoster();
+    }
+    if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+    if (connected) heartbeatTimer = window.setInterval(() => void heartbeat(), 15000);
+    updateCaptureControls();
+  }
+
+  function isRoomOpen() {
+    return nodes.state.dataset.open === "true";
+  }
+
+  function updateControllerControls() {
+    const ready = detailReady && isRoomOpen();
+    const connected = Number.isSafeInteger(controllerEpoch) && controllerEpoch > 0;
+    nodes.createInvite.disabled = !connected || !ready;
+    nodes.refreshWaiting.disabled = !connected || !ready || participantMutationPending;
+    nodes.refreshRoster.disabled = !connected || !ready || participantMutationPending;
+    nodes.rosterMore.disabled = !connected || !ready || participantMutationPending || !rosterCursor;
+    nodes.close.disabled = !connected || !ready;
+    renderSelection();
+    nodes.sourceLabel.disabled = !connected || !ready || Boolean(hostSource);
+    updateCaptureControls();
+  }
+
+  function updateRoomState(meeting) {
+    const open = meeting.status === "open";
+    nodes.state.dataset.open = open ? "true" : "false";
+    nodes.state.textContent = open ? "Open" : "Closed";
+    nodes.state.classList.toggle("is-closed", !open);
+    updateControllerControls();
+    $("add-patient").disabled = !detailReady || !open;
+    if (!open) {
+      setController(null);
+      clearInvitation();
+      nodes.connection.textContent = meeting.closed_at
+        ? `Closed ${new Date(meeting.closed_at).toLocaleString()}. Guest access has ended.`
+        : "This meeting is closed. Guest access has ended.";
+    }
+  }
+
+  async function request(path, {
+    allowMissingResult = false, allowMissingDraft = false, allowMissingSource = false, deferTerminal = false, ...options
+  } = {}) {
+    const requestGeneration = generation;
+    const requestTranscript = transcriptId;
+    const requestMeeting = meetingId;
+    const requestController = new AbortController();
+    const externalSignal = options.signal;
+    const abortFromCaller = () => requestController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) requestController.abort();
+      else externalSignal.addEventListener("abort", abortFromCaller, { once: true });
+    }
+    activeRequests.add(requestController);
+    const headers = new Headers(options.headers || {});
+    headers.set("Accept", "application/json");
+    if (options.body !== undefined && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+    try {
+      const response = await fetch(path, {
+        ...options,
+        headers,
+        signal: requestController.signal,
+        cache: "no-store",
+        credentials: "same-origin",
+        redirect: "error",
+      });
+      if (response.status === 204) return { response, data: null };
+      let data = null;
+      try { data = await response.json(); } catch { /* response details are never rendered */ }
+      if (!response.ok) {
+        const missingResult = allowMissingResult && response.status === 404 && data?.error?.code === "mdt_result_unavailable";
+        const missingDraft = allowMissingDraft && response.status === 404
+          && ["mdt_draft_unavailable", "mdt_patient_not_found", "mdt_patient_entry_not_found",
+            "mdt_template_unavailable"].includes(data?.error?.code);
+        const missingSource = allowMissingSource && response.status === 404 && data?.error?.code === "mdt_source_not_found";
+        if (!deferTerminal && !missingResult && !missingDraft && !missingSource
+            && current(requestGeneration, requestTranscript, requestMeeting)) terminalResponse(response.status);
+        const error = new Error(response.status === 409
+          ? "The room changed or this host tab is out of date. Reconnect host control and try again."
+          : response.status === 429
+            ? "Too many requests. Wait a moment and try again."
+            : response.status >= 500
+              ? "The service is temporarily unavailable. Try again shortly."
+              : "This action could not be completed. Check the meeting state and try again.");
+        error.status = response.status;
+        error.code = data?.error?.code;
+        throw error;
+      }
+      return { response, data };
+    } finally {
+      activeRequests.delete(requestController);
+      if (externalSignal) externalSignal.removeEventListener("abort", abortFromCaller);
+    }
+  }
+
+  function apiMeeting(transcript, suffix = "") {
+    return `/api/v1/mdt/meetings/${encodeURIComponent(transcript)}${suffix}`;
+  }
+
+  function apiControl(suffix = "") {
+    return `/api/v1/mdt/meetings/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}/host-control${suffix}`;
+  }
+
+  function apiCapture(suffix = "") {
+    return `/api/v1/mdt/meetings/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}/capture${suffix}`;
+  }
+
+  function apiSources() {
+    return `/api/v1/mdt/meetings/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}/sources`;
+  }
+
+  function apiSource(sourceId, suffix = "") {
+    return `${apiSources()}/${encodeURIComponent(sourceId)}${suffix}`;
+  }
+
+  function selectionPath(transcript, meeting) {
+    return apiMeeting(transcript, `/${encodeURIComponent(meeting)}/selection`);
+  }
+
+  function epochHeaders() {
+    return controllerEpoch ? { "X-MDT-Controller-Epoch": String(controllerEpoch) } : {};
+  }
+
+  function addText(parent, tag, className, value) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.textContent = value == null ? "" : String(value);
+    parent.append(node);
+    return node;
+  }
+
+  function renderMeetings(items) {
+    nodes.meetingList.replaceChildren();
+    const rows = Array.isArray(items) ? [...items] : [];
+    nodes.meetingEmpty.hidden = rows.length !== 0;
+    nodes.meetingEmpty.textContent = rows.length ? "" : "No MDT meetings yet. Create one to prepare an agenda.";
+    rows.sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date)));
+    for (const meeting of rows) {
+      if (!uuidPattern.test(String(meeting.transcript_id)) || !uuidPattern.test(String(meeting.meeting_id))) continue;
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "meeting-choice";
+      button.dataset.transcriptId = String(meeting.transcript_id);
+      button.dataset.meetingId = String(meeting.meeting_id);
+      button.setAttribute("aria-current", meeting.transcript_id === transcriptId && meeting.meeting_id === meetingId ? "page" : "false");
+      addText(button, "span", "meeting-choice-name", meeting.name);
+      addText(button, "span", "meeting-choice-meta", `${meeting.meeting_date} · ${meeting.status === "open" ? "Open" : "Closed"}`);
+      button.addEventListener("click", () => void selectMeeting(meeting.transcript_id, meeting.meeting_id));
+      item.append(button);
+      nodes.meetingList.append(item);
+    }
+  }
+
+  async function loadMeetings() {
+    const ticket = generation;
+    try {
+      const { data } = await request("/api/v1/mdt/meetings");
+      if (!current(ticket, transcriptId, meetingId)) return;
+      renderMeetings(data?.items);
+      $("refresh-meetings").disabled = false;
+    } catch {
+      if (current(ticket, transcriptId, meetingId)) setStatus("Meetings could not be loaded. Refresh to try again.", "error");
+    }
+  }
+
+  function clearHostState() {
+    clearTranscriptReview();
+    captureState = null;
+    captureEpoch = 0;
+    captureActionPending = false;
+    captureConnectPending = false;
+    controllerSyncPending = false;
+    clearSourceProjection();
+    invalidateParticipantViews();
+    participantMutationPending = false;
+    detailReady = false;
+    selection = null;
+    selectionPending = false;
+    setController(null);
+    clearAgendaEditor();
+    nodes.waiting.replaceChildren();
+    waitingItems = [];
+    nodes.waitingEmpty.hidden = false;
+    nodes.waitingEmpty.textContent = "Connect to host control to check for requests.";
+    nodes.detail.hidden = true;
+    nodes.prompt.hidden = false;
+    nodes.heading.textContent = "";
+    nodes.date.textContent = "";
+    nodes.capture.textContent = "";
+    nodes.state.textContent = "";
+    nodes.state.dataset.open = "false";
+    nodes.connection.textContent = "Connect to manage room access.";
+    nodes.connect.disabled = true;
+    nodes.refreshWaiting.disabled = true;
+    nodes.createInvite.disabled = true;
+    nodes.close.disabled = true;
+  }
+
+  async function loadRoomProjection(ticket, transcript, meetingKey, signal) {
+    const [meetingResult, agendaResult, selectionResult] = await Promise.all([
+      request(apiMeeting(transcript), signal ? { signal } : {}),
+      request(apiMeeting(transcript, "/patients"), signal ? { signal } : {}),
+      request(selectionPath(transcript, meetingKey), signal ? { signal } : {}),
+    ]);
+    if (!current(ticket, transcript, meetingKey)) return false;
+    if (meetingResult.data.transcript_id !== transcript || meetingResult.data.meeting_id !== meetingKey) {
+      throw new Error("Meeting was not found.");
+    }
+    nodes.heading.textContent = meetingResult.data.name;
+    nodes.date.textContent = meetingResult.data.meeting_date;
+    updateRoomState(meetingResult.data);
+    if (!controllerEpoch) {
+      captureState = null;
+      nodes.capture.textContent = "Connect to see capture status.";
+    }
+    detailReady = true;
+    updateSelectionProjection(selectionResult.data, meetingKey);
+    renderAgenda(agendaResult.data?.items || [], ticket, transcript, meetingKey);
+    nodes.detail.hidden = false;
+    mountTranscriptReview(transcript, meetingKey);
+    for (const id of ["patient-name", "hospital-id", "nhs-number", "patient-dob", "add-patient"]) $(id).disabled = !isRoomOpen();
+    updateControllerControls();
+    nodes.connect.disabled = !isRoomOpen();
+    updateCaptureControls();
+    return true;
+  }
+
+  async function selectMeeting(nextTranscriptId, nextMeetingId, { updateUrl = true } = {}) {
+    if (!uuidPattern.test(String(nextTranscriptId)) || !uuidPattern.test(String(nextMeetingId))) return;
+    generation += 1;
+    const ticket = generation;
+    abortActiveRequests();
+    if (loadController) loadController.abort();
+    loadController = new AbortController();
+    transcriptId = String(nextTranscriptId);
+    meetingId = String(nextMeetingId);
+    root.dataset.transcriptId = transcriptId;
+    root.dataset.meetingId = meetingId;
+    if (updateUrl) history.replaceState(null, "", `/mdt/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}`);
+    clearHostState();
+    nodes.prompt.hidden = true;
+    renderMeetingsCurrent();
+    setStatus("Loading meeting and agenda…");
+    const transcript = transcriptId;
+    const meetingKey = meetingId;
+    try {
+      await loadRoomProjection(ticket, transcript, meetingKey, loadController.signal);
+      if (!current(ticket, transcript, meetingKey)) return;
+      setStatus("");
+    } catch (error) {
+      if (!current(ticket, transcript, meetingKey)) return;
+      clearSensitiveProjection();
+      setStatus(error.message || "Meeting could not be loaded.", "error");
+    }
+    renderMeetingsCurrent();
+  }
+
+  function renderMeetingsCurrent() {
+    nodes.meetingList.querySelectorAll("button").forEach((button) => {
+      const active = button.dataset.transcriptId === transcriptId && button.dataset.meetingId === meetingId;
+      button.setAttribute("aria-current", active ? "page" : "false");
+    });
+  }
+
+  function patientActionAvailable(patientId, { requireController = false, write = false } = {}) {
+    if (!detailReady || selectionPending || captureActionPending || controllerSyncPending) return false;
+    if (!isRoomOpen()) return !write;
+    if (requireController && !controllerEpoch) return false;
+    if (controllerEpoch && !["idle", "recording", "paused", "stopped"].includes(captureState)) return false;
+    return captureState !== "recording" || (selection?.selection_known
+      && (selection.selected_patient_id === null || selection.selected_patient_id === patientId));
+  }
+
+  function updatePatientActions() {
+    hostDrafts?.update();
+    hostGeneration?.update();
+    const canAdd = patientActionAvailable(null, { write: true });
+    for (const id of ["patient-name", "hospital-id", "nhs-number", "patient-dob"]) $(id).disabled = !canAdd;
+    $("add-patient").disabled = !canAdd || $("add-patient").dataset.pending === "true";
+    $("mdt-default-template").disabled = !patientActionAvailable(null, { requireController: true, write: true });
+    for (const row of nodes.agenda.querySelectorAll("[data-patient-id]")) {
+      const target = row.dataset.patientId;
+      const canWrite = patientActionAvailable(target, { write: true });
+      for (const control of row.querySelectorAll("[data-edit-agenda], [data-save-agenda], .edit-fields input")) {
+        control.disabled = !canWrite || control.dataset.pending === "true";
+      }
+      const drafts = row.querySelector("[data-open-drafts]");
+      if (drafts) drafts.disabled = !patientActionAvailable(target);
+    }
+  }
+
+  async function openNotePanels(entry, ticket, transcript, meeting) {
+    const target = entry?.id ?? null;
+    const scope = { ticket, transcript, meeting, controllerEpoch };
+    const requestOrder = ++noteViewOperation;
+    function currentNotes(context, patientId) {
+      return current(context.ticket, context.transcript, context.meeting)
+        && context.controllerEpoch === controllerEpoch && patientActionAvailable(patientId ?? null);
+    }
+    if (!entry && !controllerEpoch) return;
+    if (!currentNotes(scope, target)) return;
+    try {
+      if (!hostDrafts || !hostGeneration) {
+        const [draftModule, generationModule] = await Promise.all([
+          import("/static/js/mdt-host-drafts.js"), import("/static/js/mdt-host-generation.js"),
+        ]);
+        if (requestOrder !== noteViewOperation || !currentNotes(scope, target)) return;
+        hostDrafts = draftModule.createMdtHostDraftReview({
+          panel: $("mdt-host-drafts"), request, isCurrent: currentNotes,
+          canEdit: (context, patientId) => currentNotes(context, patientId)
+            && patientActionAvailable(patientId, { requireController: true, write: true }),
+          onControllerLost: () => loseController("Host control was lost. Reconnect to edit this draft."),
+        });
+        hostGeneration = generationModule.createMdtHostGeneration({
+          panel: $("mdt-host-generation"), request,
+          isCurrent: (context, patientId) => isRoomOpen() && currentNotes(context, patientId),
+          canWrite: (context, patientId) => currentNotes(context, patientId)
+            && patientActionAvailable(patientId, { requireController: true, write: true }),
+          canGenerateAll: (context) => currentNotes(context, null)
+            && patientActionAvailable(null, { requireController: true, write: true })
+            && ["paused", "stopped", "recording"].includes(captureState),
+          onReady: () => void hostDrafts.refresh(),
+        });
+      }
+      if (requestOrder !== noteViewOperation || !currentNotes(scope, target)) return;
+      if (entry) hostDrafts.open(entry, scope);
+      else hostDrafts.close();
+      if (isRoomOpen() && controllerEpoch) hostGeneration.open(entry, scope);
+      else hostGeneration.close();
+    } catch {
+      if (requestOrder === noteViewOperation && currentNotes(scope, target)) {
+        setStatus("Draft controls could not be opened.", "error");
+      }
+    }
+  }
+
+  function agendaRow(entry, ticket, transcript, meeting) {
+    const item = document.createElement("li");
+    item.className = "agenda-entry";
+    item.dataset.patientId = String(entry.id);
+    const body = document.createElement("div");
+    body.className = "agenda-entry-body";
+    addText(body, "span", "patient-name", entry.patient_name);
+    const identifiers = [];
+    if (entry.hospital_id) identifiers.push(`Hospital ID: ${entry.hospital_id}`);
+    if (entry.nhs_number) identifiers.push(`NHS number: ${entry.nhs_number}`);
+    if (entry.date_of_birth) identifiers.push(`Date of birth: ${entry.date_of_birth}`);
+    if (identifiers.length) addText(body, "p", "patient-identifiers", identifiers.join(" · "));
+    if (Array.isArray(entry.duplicate_warnings) && entry.duplicate_warnings.length) {
+      addText(body, "p", "duplicate-warning", "Possible identifier match. Check this entry against the agenda.");
+    }
+    item.append(body);
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "text-button";
+    edit.textContent = "Edit";
+    edit.dataset.editAgenda = "";
+    edit.setAttribute("aria-label", `Edit ${entry.patient_name}`);
+    edit.disabled = !detailReady || !isRoomOpen();
+    edit.addEventListener("click", () => editAgendaEntry(item, entry, ticket, transcript, meeting));
+    const discuss = document.createElement("button");
+    discuss.type = "button";
+    discuss.className = "text-button";
+    discuss.dataset.discuss = "";
+    discuss.addEventListener("click", () => {
+      if (current(ticket, transcript, meeting)) void chooseDiscussion(String(entry.id));
+    });
+    const drafts = document.createElement("button");
+    drafts.type = "button";
+    drafts.className = "text-button";
+    drafts.dataset.openDrafts = "";
+    drafts.textContent = "Drafts";
+    drafts.setAttribute("aria-label", `Drafts for ${entry.patient_name}`);
+    drafts.addEventListener("click", () => void openNotePanels(entry, ticket, transcript, meeting));
+    actions.append(discuss, edit, drafts);
+    updateDiscussButton(discuss, entry);
+    item.append(actions);
+    return item;
+  }
+
+  function renderAgenda(entries, ticket, transcript, meeting) {
+    nodes.agenda.replaceChildren();
+    const rows = Array.isArray(entries) ? [...entries].sort((a, b) => Number(a.position) - Number(b.position)) : [];
+    agendaRows = rows.map((entry) => {
+      const warnings = duplicateWarningsById.get(String(entry.id));
+      return warnings ? { ...entry, duplicate_warnings: warnings } : entry;
+    });
+    nodes.agendaEmpty.hidden = rows.length !== 0;
+    for (const entry of agendaRows) nodes.agenda.append(agendaRow(entry, ticket, transcript, meeting));
+    renderSelection();
+  }
+
+  function canChooseDiscussion() {
+    return detailReady && isRoomOpen() && controllerEpoch && selection
+      && !selectionPending && !controllerSyncPending && !captureActionPending;
+  }
+
+  function updateDiscussButton(button, patient) {
+    const selected = selection?.selection_known && selection.selected_patient_id === String(patient.id);
+    button.textContent = selected ? "Selected" : "Discuss";
+    button.setAttribute("aria-label", selected ? `Selected for discussion: ${patient.patient_name}` : `Discuss ${patient.patient_name}`);
+    button.setAttribute("aria-pressed", String(Boolean(selected)));
+    button.disabled = !canChooseDiscussion() || Boolean(selected);
+  }
+
+  function renderSelection() {
+    const patient = agendaRows.find((entry) => String(entry.id) === selection?.selected_patient_id);
+    const noPatient = Boolean(selection?.selection_known && selection.selected_patient_id === null);
+    if (patient) nodes.discussionSelection.textContent = `Discussion selection: ${patient.patient_name}`;
+    else if (noPatient) nodes.discussionSelection.textContent = "Discussion selection: No patient selected";
+    else nodes.discussionSelection.textContent = selection ? "Choose a patient to discuss" : "Discussion selection unavailable";
+    nodes.noPatient.disabled = !canChooseDiscussion() || noPatient;
+    nodes.noPatient.setAttribute("aria-pressed", String(noPatient));
+    for (const button of nodes.agenda.querySelectorAll("[data-discuss]")) {
+      const id = button.closest("[data-patient-id]").dataset.patientId;
+      const entry = agendaRows.find((row) => String(row.id) === id);
+      if (entry) updateDiscussButton(button, entry);
+    }
+    transcriptReview?.refreshControls();
+    updatePatientActions();
+  }
+
+  function clearTranscriptReview() {
+    transcriptReview?.dispose();
+    transcriptReview = null;
+    $("mdt-review-mount").replaceChildren();
+  }
+
+  function mountTranscriptReview(transcript, meeting) {
+    clearTranscriptReview();
+    const mount = $("mdt-review-mount");
+    mount.append($("mdt-review-template").content.cloneNode(true));
+    transcriptReview = window.mountMdtTranscriptReview(mount.firstElementChild, {
+      request: (path, options) => request(path, { ...options, allowMissingResult: true }),
+      transcriptId: transcript,
+      meetingId: meeting,
+      getControllerEpoch: () => controllerEpoch,
+      getCaptureState: () => selectionPending || captureActionPending || controllerSyncPending ? null : captureState,
+      getSelection: () => selection,
+      getAgendaRows: () => agendaRows,
+      onControllerLost: () => loseController("Host control was lost. Reconnect to review speech."),
+    });
+  }
+
+  function updateSelectionProjection(data, meeting, { requireNewer = false } = {}) {
+    if (data?.meeting_id !== meeting || typeof data.selection_known !== "boolean" ||
+        !Number.isSafeInteger(data.revision) || data.revision < 0 ||
+        (data.selected_patient_id !== null && !uuidPattern.test(String(data.selected_patient_id)))) {
+      throw new Error("Discussion selection could not be verified. Reopen the meeting to try again.");
+    }
+    const previousRevision = selection?.meeting_id === meeting ? selection.revision : null;
+    if (requireNewer && (previousRevision === null || data.revision <= previousRevision)) {
+      throw new Error("Discussion selection did not advance. Reconnect host control and try again.");
+    }
+    if (previousRevision !== null && data.revision < previousRevision) return false;
+    selection = data;
+    renderSelection();
+    return true;
+  }
+
+  async function chooseDiscussion(patientId) {
+    if (!canChooseDiscussion()) return;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    const epoch = controllerEpoch;
+    const revision = selection.revision;
+    selectionPending = true;
+    renderSelection();
+    try {
+      const { data } = await request(selectionPath(transcript, meeting), {
+        method: "PATCH", headers: epochHeaders(),
+        body: JSON.stringify({ selected_patient_id: patientId, expected_revision: revision }),
+      });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+      updateSelectionProjection(data, meeting, { requireNewer: true });
+    } catch (error) {
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch) return;
+      selection = null;
+      loseController(error.message);
+    } finally {
+      if (current(ticket, transcript, meeting)) {
+        selectionPending = false;
+        renderSelection();
+      }
+    }
+  }
+
+  function field(parent, labelText, type, value, maxLength, id) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "field";
+    const label = document.createElement("label");
+    label.textContent = labelText;
+    const input = document.createElement("input");
+    input.type = type;
+    input.value = value || "";
+    input.maxLength = maxLength;
+    input.autocomplete = "off";
+    if (id) input.id = id;
+    label.htmlFor = input.id;
+    wrapper.append(label, input);
+    parent.append(wrapper);
+    return input;
+  }
+
+  function editAgendaEntry(item, entry, ticket, transcript, meeting) {
+    if (!patientActionAvailable(String(entry.id), { write: true }) || !current(ticket, transcript, meeting)) return;
+    item.replaceChildren();
+    const grid = document.createElement("div");
+    grid.className = "field-grid patient-fields edit-fields";
+    const name = field(grid, "Patient name", "text", entry.patient_name, 255, `edit-name-${entry.id}`);
+    const hospital = field(grid, "Hospital ID", "text", entry.hospital_id, 128, `edit-hospital-${entry.id}`);
+    const nhs = field(grid, "NHS number", "text", entry.nhs_number, 32, `edit-nhs-${entry.id}`);
+    nhs.inputMode = "numeric";
+    const dob = field(grid, "Date of birth", "date", entry.date_of_birth, 10, `edit-dob-${entry.id}`);
+    item.append(grid);
+    const actions = document.createElement("div");
+    actions.className = "row-actions";
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "button button-secondary";
+    save.textContent = "Save changes";
+    save.dataset.saveAgenda = "";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "text-button";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => { if (current(ticket, transcript, meeting) && detailReady && isRoomOpen()) item.replaceWith(agendaRow(entry, ticket, transcript, meeting)); });
+    save.addEventListener("click", async () => {
+      if (!patientActionAvailable(String(entry.id), { write: true }) || !current(ticket, transcript, meeting)) return;
+      if (!name.value.trim()) { name.focus(); setStatus("Enter a patient name before saving.", "error"); return; }
+      const changes = {};
+      if (name.value.trim() !== String(entry.patient_name || "")) changes.patient_name = name.value.trim();
+      if ((hospital.value.trim() || null) !== (entry.hospital_id || null)) changes.hospital_id = hospital.value.trim() || null;
+      if ((nhs.value.trim() || null) !== (entry.nhs_number || null)) changes.nhs_number = nhs.value.trim() || null;
+      if ((dob.value || null) !== (entry.date_of_birth || null)) changes.date_of_birth = dob.value || null;
+      if (Object.keys(changes).length === 0) {
+        item.replaceWith(agendaRow(entry, ticket, transcript, meeting));
+        setStatus("No changes to save.");
+        return;
+      }
+      save.dataset.pending = "true";
+      save.disabled = true;
+      cancel.disabled = true;
+      try {
+        const { data } = await request(apiMeeting(transcript, `/patients/${encodeURIComponent(entry.id)}`), {
+          method: "PATCH", body: JSON.stringify(changes),
+        });
+        if (!current(ticket, transcript, meeting) || !detailReady || !isRoomOpen()) return;
+        if (Array.isArray(data?.duplicate_warnings) && data.duplicate_warnings.length) duplicateWarningsById.set(String(data.id), data.duplicate_warnings);
+        else duplicateWarningsById.delete(String(data.id));
+        const updated = duplicateWarningsById.has(String(data.id))
+          ? { ...data, duplicate_warnings: duplicateWarningsById.get(String(data.id)) }
+          : data;
+        let matched = false;
+        agendaRows = agendaRows.map((row) => {
+          if (String(row.id) !== String(data.id)) return row;
+          matched = true;
+          return updated;
+        });
+        if (!matched) agendaRows.push(updated);
+        if (item.isConnected && nodes.agenda.contains(item)) item.replaceWith(agendaRow(updated, ticket, transcript, meeting));
+        else renderAgenda(agendaRows, ticket, transcript, meeting);
+        renderSelection();
+        setStatus("Agenda entry updated.", "success");
+      } catch (error) {
+        if (current(ticket, transcript, meeting) && detailReady && isRoomOpen() && item.isConnected && nodes.agenda.contains(item)) {
+          setStatus(error.message, "error");
+          save.dataset.pending = "false";
+          cancel.disabled = false;
+          updatePatientActions();
+        }
+      }
+    });
+    actions.append(save, cancel);
+    item.append(actions);
+    name.focus();
+  }
+
+  async function addPatient() {
+    if (!transcriptId || !patientActionAvailable(null, { write: true })) return;
+    const name = $("patient-name");
+    if (!name.value.trim()) { name.focus(); setStatus("Enter a patient name to add this agenda entry.", "error"); return; }
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    $("add-patient").dataset.pending = "true";
+    $("add-patient").disabled = true;
+    try {
+      const { data: created } = await request(apiMeeting(transcript, "/patients"), {
+        method: "POST", body: JSON.stringify({ patient_name: name.value.trim(), hospital_id: $("hospital-id").value.trim() || null, nhs_number: $("nhs-number").value.trim() || null, date_of_birth: $("patient-dob").value || null }),
+      });
+      if (!current(ticket, transcript, meeting) || !detailReady || !isRoomOpen()) return;
+      if (Array.isArray(created?.duplicate_warnings) && created.duplicate_warnings.length) {
+        duplicateWarningsById.set(String(created.id), created.duplicate_warnings);
+      }
+      renderAgenda([...agendaRows, created], ticket, transcript, meeting);
+      $("patient-name").value = "";
+      $("hospital-id").value = "";
+      $("nhs-number").value = "";
+      $("patient-dob").value = "";
+      const { data } = await request(apiMeeting(transcript, "/patients"));
+      if (!current(ticket, transcript, meeting) || !detailReady || !isRoomOpen()) return;
+      renderAgenda(data?.items || [], ticket, transcript, meeting);
+      setStatus("Patient added to the agenda.", "success");
+    } catch (error) {
+      if (current(ticket, transcript, meeting)) setStatus(error.message, "error");
+    } finally {
+      if (current(ticket, transcript, meeting)) {
+        $("add-patient").dataset.pending = "false";
+        updatePatientActions();
+      }
+    }
+  }
+
+  function renderWaiting(items, ticket, transcript, meeting) {
+    nodes.waiting.replaceChildren();
+    const rows = Array.isArray(items) ? items : [];
+    waitingItems = rows;
+    nodes.waitingEmpty.hidden = rows.length !== 0;
+    nodes.waitingEmpty.textContent = rows.length ? "" : "No one is waiting for admission.";
+    for (const row of rows) {
+      const item = document.createElement("li");
+      item.className = "waiting-entry";
+      addText(item, "span", "waiting-name", row.display_name);
+      const actions = document.createElement("div");
+      actions.className = "row-actions";
+      const admit = document.createElement("button");
+      admit.type = "button";
+      admit.className = "button button-primary button-small";
+      admit.textContent = "Admit";
+      admit.disabled = participantMutationPending;
+      admit.setAttribute("aria-describedby", "admission-notice");
+      admit.addEventListener("click", () => void approve(row.waiting_entry_id, ticket, transcript, meeting, admit));
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "text-button danger-link";
+      remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Remove ${row.display_name} from the waiting list`);
+      remove.addEventListener("click", () => void revoke(row.waiting_entry_id, ticket, transcript, meeting));
+      actions.append(admit, remove);
+      item.append(actions);
+      nodes.waiting.append(item);
+    }
+  }
+
+  const participantStateLabels = {
+    waiting: "Waiting for admission",
+    approved: "Approved · waiting to join",
+    admitted: "Admitted · live room access",
+    left: "Left the meeting",
+    revoked: "Access removed",
+    expired: "Access expired",
+  };
+
+  function renderRoster(items, ticket, transcript, meeting) {
+    rosterItems = Array.isArray(items) ? items : [];
+    nodes.roster.replaceChildren();
+    nodes.rosterEmpty.hidden = rosterItems.length !== 0;
+    if (!rosterItems.length) nodes.rosterEmpty.textContent = "No participant requests or attendees yet.";
+    for (const attendee of rosterItems) {
+      if (!uuidPattern.test(String(attendee.participant_id))) continue;
+      const item = document.createElement("li");
+      item.className = "roster-entry";
+      item.dataset.participantId = String(attendee.participant_id);
+      const person = document.createElement("div");
+      person.className = "roster-person";
+      addText(person, "span", "roster-name", attendee.display_name);
+      const state = addText(person, "span", "roster-state", participantStateLabels[attendee.state] || "Status unavailable");
+      state.dataset.state = participantStateLabels[attendee.state] ? attendee.state : "unknown";
+      item.append(person);
+      const actions = document.createElement("div");
+      actions.className = "roster-actions";
+      if (["waiting", "approved", "admitted"].includes(attendee.state)) {
+        const rename = document.createElement("button");
+        rename.type = "button";
+        rename.className = "text-button";
+        rename.textContent = "Rename";
+        rename.setAttribute("aria-label", `Rename ${attendee.display_name}`);
+        rename.addEventListener("click", () => editParticipantName(item, attendee, ticket, transcript, meeting));
+        const kick = document.createElement("button");
+        kick.type = "button";
+        kick.className = "text-button roster-kick";
+        kick.textContent = "Remove";
+        kick.setAttribute("aria-label", `Remove ${attendee.display_name} from the meeting`);
+        kick.addEventListener("click", () => void kickParticipant(attendee, ticket, transcript, meeting, kick));
+        actions.append(rename, kick);
+      }
+      item.append(actions);
+      nodes.roster.append(item);
+    }
+  }
+
+  function editParticipantName(item, attendee, ticket, transcript, meeting) {
+    const epoch = controllerEpoch;
+    if (!epoch || participantMutationPending || !current(ticket, transcript, meeting) || !isRoomOpen()) return;
+    item.replaceChildren();
+    const edit = document.createElement("div");
+    edit.className = "roster-edit";
+    const wrapper = document.createElement("div");
+    wrapper.className = "field";
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    const inputId = `participant-name-${attendee.participant_id}`;
+    label.htmlFor = inputId;
+    label.textContent = "Participant display name";
+    input.id = inputId;
+    input.type = "text";
+    input.maxLength = 120;
+    input.autocomplete = "off";
+    input.value = attendee.display_name;
+    wrapper.append(label, input);
+    const actions = document.createElement("div");
+    actions.className = "roster-actions";
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "button button-secondary button-small";
+    save.textContent = "Save name";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "text-button";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => {
+      if (!participantMutationPending && current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) {
+        renderRoster(rosterItems, ticket, transcript, meeting);
+      }
+    });
+    save.addEventListener("click", async () => {
+      if (!input.value.trim()) { input.focus(); setStatus("Enter a participant display name.", "error"); return; }
+      if (!beginParticipantMutation()) return;
+      save.disabled = true;
+      cancel.disabled = true;
+      try {
+        const { data } = await request(apiMeeting(transcript, `/participants/${encodeURIComponent(attendee.participant_id)}`), {
+          method: "PATCH",
+          headers: { "X-MDT-Controller-Epoch": String(epoch) },
+          body: JSON.stringify({ display_name: input.value.trim() }),
+        });
+        if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+        if (String(data.participant_id) !== String(attendee.participant_id)) {
+          await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+          return;
+        }
+        const updated = { ...attendee, display_name: data.display_name, state: data.state };
+        rosterItems = rosterItems.map((row) => String(row.participant_id) === String(updated.participant_id) ? updated : row);
+        renderRoster(rosterItems, ticket, transcript, meeting);
+        await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+        if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) setStatus("Participant name updated.", "success");
+      } catch (error) {
+        if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) {
+          if (error.status === 409) {
+            loseController(error.message);
+            return;
+          }
+          await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+          if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+          setStatus(error.message, "error");
+          if (item.isConnected && nodes.roster.contains(item)) {
+            save.disabled = false;
+            cancel.disabled = false;
+          }
+        }
+      }
+    });
+    actions.append(save, cancel);
+    edit.append(wrapper, actions);
+    item.append(edit);
+    input.focus();
+  }
+
+  async function kickParticipant(attendee, ticket, transcript, meeting, button) {
+    const epoch = controllerEpoch;
+    if (!epoch || participantMutationPending || !current(ticket, transcript, meeting) || !isRoomOpen()) return;
+    if (!beginParticipantMutation()) return;
+    button.disabled = true;
+    try {
+      await request(apiMeeting(transcript, `/participants/${encodeURIComponent(attendee.participant_id)}`), {
+        method: "DELETE", headers: { "X-MDT-Controller-Epoch": String(epoch) },
+      });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+      setStatus("Participant access removed.", "success");
+      await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) {
+        if (error.status === 409) loseController(error.message);
+        else {
+          await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+          if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) setStatus(error.message, "error");
+        }
+        button.disabled = false;
+      }
+    }
+  }
+
+  async function refreshRoster({ append = false, allowMutation = false } = {}) {
+    if (!controllerEpoch || !detailReady || !isRoomOpen() || !transcriptId || (participantMutationPending && !allowMutation)) return false;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    const epoch = controllerEpoch;
+    const viewGeneration = ++rosterRequestGeneration;
+    const cursor = append ? rosterCursor : null;
+    const params = new URLSearchParams({ limit: "50" });
+    if (cursor) params.set("after", cursor);
+    nodes.refreshRoster.disabled = true;
+    nodes.rosterMore.disabled = true;
+    try {
+      const { data } = await request(apiMeeting(transcript, `/participants?${params.toString()}`));
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen() || viewGeneration !== rosterRequestGeneration) return false;
+      const allowedStates = ["waiting", "approved", "admitted", "left", "revoked", "expired"];
+      if (!Array.isArray(data?.items) || data.items.length > 50
+          || data.items.some((row) => !uuidPattern.test(String(row?.participant_id))
+            || typeof row.display_name !== "string" || !row.display_name.trim() || row.display_name.length > 120
+            || !allowedStates.includes(row.state))
+          || (data.next_cursor !== null && data.next_cursor !== undefined && !uuidPattern.test(String(data.next_cursor)))) {
+        throw new Error("Participant roster response was invalid. Refresh and try again.");
+      }
+      const combined = append ? [...rosterItems, ...data.items] : [...data.items];
+      const ids = new Set();
+      const distinct = combined.filter((row) => {
+        const id = String(row.participant_id || "");
+        if (!uuidPattern.test(id) || ids.has(id)) return false;
+        ids.add(id);
+        return true;
+      });
+      rosterCursor = data.next_cursor || null;
+      renderRoster(distinct, ticket, transcript, meeting);
+      nodes.rosterMore.hidden = !rosterCursor;
+      return true;
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen() && viewGeneration === rosterRequestGeneration) {
+        clearRoster("Participant roster could not be loaded. Reconnect host control and refresh.");
+        if (error.status === 409) loseController(error.message);
+        else setStatus(error.message, "error");
+      }
+      return false;
+    } finally {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen() && viewGeneration === rosterRequestGeneration) {
+        nodes.refreshRoster.disabled = participantMutationPending;
+        nodes.rosterMore.disabled = participantMutationPending;
+      }
+    }
+  }
+
+  async function refreshWaiting({ allowMutation = false } = {}) {
+    if (!controllerEpoch || !isRoomOpen() || !transcriptId || (participantMutationPending && !allowMutation)) return false;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    const epoch = controllerEpoch;
+    const viewGeneration = ++waitingRequestGeneration;
+    try {
+      const { data } = await request(apiMeeting(transcript, "/waiting"));
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen() && viewGeneration === waitingRequestGeneration) {
+        renderWaiting(data?.items || [], ticket, transcript, meeting);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen() && viewGeneration === waitingRequestGeneration) {
+        nodes.waiting.replaceChildren();
+        waitingItems = [];
+        nodes.waitingEmpty.hidden = false;
+        nodes.waitingEmpty.textContent = "Requests could not be loaded. Reconnect host control and refresh.";
+        if (error.status === 409) loseController(error.message);
+      }
+      return false;
+    }
+  }
+
+  async function approve(waitingId, ticket, transcript, meeting, button) {
+    if (!current(ticket, transcript, meeting) || !controllerEpoch || participantMutationPending) return;
+    const epoch = controllerEpoch;
+    if (!beginParticipantMutation()) return;
+    button.disabled = true;
+    try {
+      await request(apiMeeting(transcript, `/waiting/${encodeURIComponent(waitingId)}/approve`), { method: "POST", headers: { "X-MDT-Controller-Epoch": String(epoch) }, body: "{}" });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+      setStatus("Participant admitted.", "success");
+      await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+    } catch (error) {
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch) return;
+      if (error.status === 409 && controllerEpoch === epoch) loseController(error.message);
+      else {
+        await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+        if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) {
+          setStatus(error.message, "error");
+          button.disabled = false;
+        }
+      }
+    }
+  }
+
+  async function revoke(waitingId, ticket, transcript, meeting) {
+    const epoch = controllerEpoch;
+    if (!epoch || participantMutationPending || !current(ticket, transcript, meeting) || !isRoomOpen()) return;
+    if (!beginParticipantMutation()) return;
+    try {
+      await request(apiMeeting(transcript, `/participants/${encodeURIComponent(waitingId)}`), {
+        method: "DELETE", headers: { "X-MDT-Controller-Epoch": String(epoch) },
+      });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+      setStatus("Participant access removed.", "success");
+      await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch) {
+        if (error.status === 409) loseController(error.message);
+        else {
+          await reconcileParticipantViews(ticket, transcript, meeting, epoch);
+          if (current(ticket, transcript, meeting) && controllerEpoch === epoch && isRoomOpen()) setStatus(error.message, "error");
+        }
+      }
+    }
+  }
+
+  function loseController(message) {
+    generation += 1;
+    if (loadController) loadController.abort();
+    abortActiveRequests();
+    setController(null);
+    detailReady = false;
+    clearSensitiveProjection();
+    nodes.agendaEmpty.hidden = false;
+    nodes.agendaEmpty.textContent = "Reconnect host control to reload the patient agenda.";
+    nodes.heading.textContent = "";
+    nodes.date.textContent = "";
+    nodes.meetingList.replaceChildren();
+    nodes.meetingEmpty.hidden = false;
+    nodes.meetingEmpty.textContent = "Reconnect host control to reload meetings.";
+    $("refresh-meetings").disabled = true;
+    nodes.connect.disabled = !isRoomOpen();
+    setStatus(message || "Host control expired. Reconnect before managing access.", "error");
+  }
+
+  async function acquireController() {
+    if (!transcriptId || !meetingId || !isRoomOpen()) return;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    const previousEpoch = controllerEpoch;
+    const syncGeneration = ++controllerSyncGeneration;
+    controllerSyncPending = true;
+    captureProjectionGeneration += 1;
+    if (previousEpoch !== null) stopLocalCapture();
+    updateCaptureControls();
+    transcriptReview?.refreshControls();
+    nodes.connect.disabled = true;
+    try {
+      const { data } = await request(apiControl(), { method: "POST", body: "{}" });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== previousEpoch || !isRoomOpen()) return;
+      if (data.meeting_id !== meeting) throw new Error("Host control returned a different meeting. Reopen this meeting and retry.");
+      const acquiredEpoch = Number(data.controller_epoch);
+      setController(acquiredEpoch);
+      updateCaptureProjection(data);
+      await loadMeetings();
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== acquiredEpoch || !isRoomOpen()) return;
+      const projectionLoaded = await loadRoomProjection(ticket, transcript, meeting);
+      if (!projectionLoaded || !current(ticket, transcript, meeting) || controllerEpoch !== acquiredEpoch || !isRoomOpen()) return;
+      let sourceLoadFailed = false;
+      try {
+        await loadHostSource(ticket, transcript, meeting, acquiredEpoch);
+        if (!current(ticket, transcript, meeting) || controllerEpoch !== acquiredEpoch || !isRoomOpen()) return;
+        if (!hostSourceLoaded) throw new Error("Microphone source state could not be verified. Reconnect host control and retry.");
+      } catch (sourceError) {
+        if (!current(ticket, transcript, meeting) || controllerEpoch !== acquiredEpoch) return;
+        sourceLoadFailed = true;
+        setStatus(sourceError.message || "Microphone sources could not be loaded.", "error");
+      }
+      if (!sourceLoadFailed) setStatus("Host control is connected in this tab.", "success");
+      await refreshWaiting();
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== acquiredEpoch || !isRoomOpen()) return;
+      await refreshRoster({ append: false });
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && syncGeneration === controllerSyncGeneration) {
+        if (controllerEpoch !== previousEpoch && controllerEpoch !== null) loseController(error.message);
+        else if (controllerEpoch === previousEpoch && previousEpoch !== null && error.status === 409) loseController(error.message);
+        else if (controllerEpoch === previousEpoch) setStatus(error.message, "error");
+      }
+    } finally {
+      if (current(ticket, transcript, meeting) && syncGeneration === controllerSyncGeneration) {
+        controllerSyncPending = false;
+        nodes.connect.disabled = false;
+        updateCaptureControls();
+        transcriptReview?.refreshControls();
+      }
+    }
+  }
+
+  function updateCaptureControls() {
+    const connected = Number.isSafeInteger(controllerEpoch) && controllerEpoch > 0;
+    const ready = detailReady && isRoomOpen() && connected && hostSourceLoaded && !controllerSyncPending;
+    const recording = captureState === "recording";
+    const paused = captureState === "paused";
+    const idle = captureState === "idle";
+    const canStop = ["idle", "recording", "paused"].includes(captureState);
+    nodes.captureStart.hidden = !idle;
+    nodes.captureResume.hidden = !paused;
+    nodes.captureConnect.hidden = !recording || Boolean(captureClient) || Boolean(hostSource && hostSource.host_muted);
+    nodes.capturePause.hidden = !recording;
+    nodes.captureStop.hidden = !canStop || captureState === "stopped";
+    nodes.captureMute.hidden = !hostSource;
+    nodes.captureStart.disabled = !ready || captureActionPending;
+    nodes.captureResume.disabled = !ready || captureActionPending;
+    nodes.captureConnect.disabled = !ready || captureActionPending || captureConnectPending || !recording || Boolean(hostSource && hostSource.host_muted);
+    nodes.capturePause.disabled = !ready || captureActionPending || !recording;
+    nodes.captureStop.disabled = !ready || captureActionPending || !canStop;
+    nodes.captureMute.disabled = !ready || captureActionPending;
+    nodes.refreshMicrophones.disabled = !connected || !detailReady || !isRoomOpen();
+    nodes.captureMute.textContent = hostSource && hostSource.host_muted ? "Unmute microphone" : "Mute microphone";
+    nodes.captureMute.setAttribute("aria-pressed", String(Boolean(hostSource && hostSource.host_muted)));
+    nodes.sourceLabel.disabled = !ready || Boolean(hostSource);
+    if (!connected || !detailReady) {
+      nodes.sourceState.textContent = "Connect host control to manage the microphone.";
+    } else if (!hostSourceLoaded || controllerSyncPending) {
+      nodes.sourceState.textContent = "Loading the host microphone source.";
+    } else if (!hostSource) {
+      nodes.sourceState.textContent = "No microphone source is registered. Starting or connecting creates one.";
+    } else if (hostSource.host_muted) {
+      nodes.sourceState.textContent = "This microphone is muted by host control. Unmuting will not reconnect it.";
+    } else if (captureClient && activeCaptureEpoch === captureEpoch) {
+      nodes.sourceState.textContent = "This tab's microphone is connected for the current recording epoch.";
+    } else if (recording) {
+      nodes.sourceState.textContent = "Recording is active, but this tab's microphone is not connected.";
+    } else if (paused) {
+      nodes.sourceState.textContent = "Capture is paused. The microphone stays disconnected until you resume.";
+    } else if (captureState === "stopped") {
+      nodes.sourceState.textContent = "Recording has stopped for this meeting.";
+    } else {
+      nodes.sourceState.textContent = "The microphone is ready. Recording starts only after an explicit action.";
+    }
+    nodes.captureHelp.textContent = hostSource && hostSource.host_muted
+      ? "Microphone data is blocked. Unmute, then explicitly connect the microphone when recording."
+      : "Starting or resuming recording requests microphone access. Reconnecting after a pause requires an explicit action.";
+    renderSelection();
+  }
+
+  function updateCaptureProjection(projection, {
+    source = "direct", operation = null, projectionGeneration = null, requestId = null,
+  } = {}) {
+    if (source === "heartbeat" && (
+      projectionGeneration !== captureProjectionGeneration
+      || requestId !== heartbeatProjectionRequest
+      || captureActionPending || controllerSyncPending
+    )) return false;
+    if (source === "action" && operation !== captureActionOwner) return false;
+    if (!projection || !["idle", "recording", "paused", "stopped"].includes(projection.capture_state)
+        || !Number.isSafeInteger(projection.capture_epoch) || projection.capture_epoch < 0) {
+      stopLocalCapture();
+      captureProjectionGeneration += 1;
+      captureState = "unknown";
+      nodes.capture.textContent = "Capture status unavailable.";
+      updateCaptureControls();
+      transcriptReview?.refreshControls();
+      return false;
+    }
+    const stateChanged = captureState !== projection.capture_state || captureEpoch !== projection.capture_epoch;
+    if (stateChanged) {
+      captureProjectionGeneration += 1;
+      if (captureClient || captureConnectPending) stopLocalCapture();
+    }
+    captureState = projection.capture_state;
+    captureEpoch = projection.capture_epoch;
+    const label = { idle: "Capture: not started", recording: "Capture: recording", paused: "Capture: paused", stopped: "Capture: stopped" };
+    nodes.capture.textContent = label[captureState];
+    if ((captureClient || captureConnectPending)
+        && (captureState !== "recording" || activeCaptureEpoch !== null && activeCaptureEpoch !== captureEpoch)) {
+      stopLocalCapture();
+    }
+    if (stateChanged || !captureClient) updateCaptureControls();
+    transcriptReview?.refreshControls();
+    return true;
+  }
+
+  async function loadHostSource(ticket, transcript, meeting, epoch) {
+    const requestId = ++microphoneListRequest;
+    const { data } = await request(apiSources(), {
+      headers: { "X-MDT-Controller-Epoch": String(epoch) },
+    });
+    if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()
+        || requestId !== microphoneListRequest) return;
+    if (!Array.isArray(data?.items) || data.items.length > 16
+        || data.items.some((row) => !uuidPattern.test(String(row?.source_id))
+          || !["host", "participant"].includes(row.source_kind)
+          || typeof row.label !== "string" || !row.label.trim() || row.label.length > 120
+          || typeof row.host_muted !== "boolean" || typeof row.participant_muted !== "boolean"
+          || !Array.isArray(row.roster) || row.roster.length > 64
+          || row.roster.some((name) => typeof name !== "string" || name.length > 240)
+          || (row.source_kind === "participant" && (typeof row.participant_name !== "string" || !row.participant_name.trim())))) {
+      throw new Error("Microphone source projection was invalid. Reconnect host control and retry.");
+    }
+    const firstLoad = !hostSourceLoaded;
+    hostSource = data.items.find((row) => row.source_kind === "host") || null;
+    if (hostSource?.host_muted && (captureClient || captureConnectPending)) stopLocalCapture();
+    hostSourceLoaded = true;
+    if (hostSource || firstLoad) nodes.sourceLabel.value = hostSource ? hostSource.label : "Host microphone";
+    const remote = data.items.filter(({ source_kind }) => source_kind === "participant");
+    if (JSON.stringify(remote) !== JSON.stringify(participantMicrophones) || firstLoad) {
+      participantMicrophones = remote;
+      renderParticipantMicrophones();
+    }
+    updateCaptureControls();
+  }
+
+  async function refreshParticipantMicrophones() {
+    const ticket = generation;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const epoch = controllerEpoch;
+    if (!epoch || !detailReady || !isRoomOpen() || pendingMicrophoneMutes.size) return;
+    try {
+      await loadHostSource(ticket, transcript, meeting, epoch);
+    } catch (error) {
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch) return;
+      if (error.code === "mdt_host_controller_stale") loseController(error.message);
+      else nodes.microphonesStatus.textContent = "Microphone sources could not be refreshed.";
+    }
+  }
+
+  function renderParticipantMicrophones() {
+    const focused = document.activeElement?.dataset?.microphoneMute;
+    nodes.microphones.replaceChildren();
+    nodes.microphonesStatus.textContent = participantMicrophones.length ? "" : "No participant microphones have been enabled.";
+    for (const source of participantMicrophones) {
+      const item = document.createElement("li");
+      item.className = "roster-entry";
+      const person = document.createElement("div");
+      person.className = "roster-person";
+      addText(person, "span", "roster-name", source.participant_name);
+      const status = [source.host_muted ? "Muted by host" : null, source.participant_muted ? "Self-muted" : null].filter(Boolean);
+      addText(person, "span", "roster-state", status.join(" · ") || "Microphone available");
+      if (source.roster.length) addText(person, "span", "section-copy", `Sharing a microphone with ${source.roster.join(", ")}`);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "text-button";
+      button.dataset.microphoneMute = source.source_id;
+      button.textContent = source.host_muted ? "Remove host mute" : "Mute microphone";
+      button.disabled = pendingMicrophoneMutes.has(source.source_id);
+      button.setAttribute("aria-label", `${button.textContent} for ${source.participant_name}`);
+      button.addEventListener("click", () => void toggleParticipantMicrophone(source));
+      item.append(person, button);
+      nodes.microphones.append(item);
+      if (focused === source.source_id && !button.disabled) button.focus();
+    }
+  }
+
+  async function toggleParticipantMicrophone(source) {
+    const ticket = generation;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const epoch = controllerEpoch;
+    if (!epoch || !isRoomOpen() || !detailReady || pendingMicrophoneMutes.has(source.source_id)) return;
+    const operation = {};
+    pendingMicrophoneMutes.set(source.source_id, operation);
+    microphoneListRequest += 1;
+    renderParticipantMicrophones();
+    const muted = !source.host_muted;
+    const stillCurrent = () => current(ticket, transcript, meeting) && controllerEpoch === epoch
+      && pendingMicrophoneMutes.get(source.source_id) === operation && isRoomOpen();
+    try {
+      const { data } = await request(apiSource(source.source_id, "/mute"), {
+        method: "PATCH", headers: { "X-MDT-Controller-Epoch": String(epoch) },
+        body: JSON.stringify({ host_muted: muted }), allowMissingSource: true,
+      });
+      if (!stillCurrent()) return;
+      if (data?.source_id !== source.source_id || data.host_muted !== muted || typeof data.participant_muted !== "boolean") {
+        throw new Error("Invalid microphone response");
+      }
+      participantMicrophones = participantMicrophones.map((row) => row.source_id === source.source_id
+        ? { ...row, host_muted: data.host_muted, participant_muted: data.participant_muted } : row);
+      setStatus(muted ? "Participant microphone muted." : "Host mute removed.", "success");
+    } catch (error) {
+      if (stillCurrent()) {
+        if (error.code === "mdt_host_controller_stale") loseController(error.message);
+        else setStatus("The microphone setting could not be changed. Refresh microphones and try again.", "error");
+      }
+    } finally {
+      if (stillCurrent()) {
+        pendingMicrophoneMutes.delete(source.source_id);
+        renderParticipantMicrophones();
+      }
+    }
+  }
+
+  async function ensureHostSource(ticket, transcript, meeting, epoch) {
+    if (hostSource) return hostSource;
+    const label = nodes.sourceLabel.value.trim();
+    if (!label) {
+      nodes.sourceLabel.focus();
+      throw new Error("Enter a microphone source label before recording.");
+    }
+    const { data } = await request(apiSources(), {
+      method: "POST", headers: { "X-MDT-Controller-Epoch": String(epoch) },
+      body: JSON.stringify({ source_label: label, roster: [] }),
+    });
+    if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) {
+      throw new DOMException("Meeting changed before the microphone was registered.", "AbortError");
+    }
+    if (data?.meeting_id !== meeting || !uuidPattern.test(String(data?.source_id))
+        || data.source_kind !== "host" || data.host_muted !== false) {
+      throw new Error("The server did not confirm this meeting's microphone source.");
+    }
+    hostSource = {
+      source_id: data.source_id, source_kind: "host", label,
+      host_muted: data.host_muted, participant_muted: data.participant_muted,
+    };
+    updateCaptureControls();
+    return hostSource;
+  }
+
+  async function connectHostMicrophone(ticket, transcript, meeting, epoch) {
+    if (captureConnectPending || !current(ticket, transcript, meeting) || controllerEpoch !== epoch
+        || captureState !== "recording" || !isRoomOpen() || (hostSource && hostSource.host_muted)) return;
+    stopLocalCapture();
+    const operation = captureGeneration;
+    const requestedCaptureEpoch = captureEpoch;
+    captureConnectPending = true;
+    const abort = new AbortController();
+    captureAbort = abort;
+    updateCaptureControls();
+    try {
+      const source = await ensureHostSource(ticket, transcript, meeting, epoch);
+      if (abort.signal.aborted || operation !== captureGeneration || !current(ticket, transcript, meeting)) return;
+      const { connectMdtCapture } = await import("/static/js/mdt-capture-client.js");
+      if (abort.signal.aborted || operation !== captureGeneration || !current(ticket, transcript, meeting)) return;
+      setStatus("Requesting microphone access and synchronising this source…");
+      const captureRequest = (path, options = {}) => {
+        if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || abort.signal.aborted) {
+          return Promise.reject(new DOMException("Meeting capture is no longer active.", "AbortError"));
+        }
+        const headers = new Headers(options.headers || {});
+        headers.set("X-MDT-Controller-Epoch", String(epoch));
+        return request(path, {
+          ...options,
+          headers,
+        });
+      };
+      const client = await connectMdtCapture({
+        request: captureRequest,
+        sourcePath: apiSource(source.source_id),
+        sourceId: source.source_id,
+        captureEpoch: requestedCaptureEpoch,
+        signal: abort.signal,
+        onStopped: (message) => captureFailed(message, operation, ticket, transcript, meeting, epoch),
+      });
+      if (abort.signal.aborted || operation !== captureGeneration || !current(ticket, transcript, meeting)
+          || controllerEpoch !== epoch || captureState !== "recording" || captureEpoch !== requestedCaptureEpoch) {
+        client.stop();
+        return;
+      }
+      captureClient = client;
+      activeCaptureEpoch = requestedCaptureEpoch;
+      nodes.sourceState.textContent = "This tab's microphone is connected for the current recording epoch.";
+      setStatus("Microphone connected. Audio is being sent as the meeting continues.", "success");
+      updateCaptureControls();
+    } catch (error) {
+      if (error?.name === "AbortError" || abort.signal.aborted || operation !== captureGeneration) return;
+      captureFailed(error.message || "The microphone could not be connected.", operation, ticket, transcript, meeting, epoch);
+    } finally {
+      if (operation === captureGeneration) {
+        captureConnectPending = false;
+        if (captureAbort === abort) captureAbort = null;
+        updateCaptureControls();
+      }
+    }
+  }
+
+  function captureFailed(message, operation, ticket, transcript, meeting, epoch) {
+    if (operation !== captureGeneration || !current(ticket, transcript, meeting) || controllerEpoch !== epoch) return;
+    stopLocalCapture();
+    setStatus((message || "Microphone connection stopped.") + " Capture is being paused.", "error");
+    if (captureState === "recording" && !captureActionPending) {
+      const pause = sendCaptureTransition("pause", {
+        ticket, transcript, meeting, epoch, failurePause: true,
+      });
+      const guardedPause = pause.finally(() => {
+        if (captureFailurePausePromise === guardedPause) captureFailurePausePromise = null;
+      });
+      captureFailurePausePromise = guardedPause;
+    }
+  }
+
+  async function sendCaptureTransition(action, {
+    ticket = generation, transcript = transcriptId, meeting = meetingId,
+    epoch = controllerEpoch, failurePause = false, finishBeforeStop = false,
+  } = {}) {
+    if (!epoch || !current(ticket, transcript, meeting) || !isRoomOpen() || !detailReady || captureActionPending) return;
+    const operation = ++captureOperationGeneration;
+    captureActionOwner = operation;
+    captureProjectionGeneration += 1;
+    captureActionPending = true;
+    updateCaptureControls();
+    transcriptReview?.refreshControls();
+    if (action === "pause") stopLocalCapture();
+    let localTailComplete = true;
+    if (finishBeforeStop) {
+      const local = captureClient;
+      const localAbort = captureAbort;
+      const localGeneration = captureGeneration;
+      if (local) {
+        try {
+          if (typeof local.finish !== "function") throw new Error("Local audio tail could not be confirmed.");
+          await local.finish();
+        } catch {
+          localTailComplete = false;
+          local.stop();
+        }
+        // A finish can outlive its page/room. Never let source A's completion
+        // clear or abort a newer source B connection.
+        if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()
+            || captureActionOwner !== operation) return;
+        if (captureClient === local && captureGeneration === localGeneration) {
+          captureClient = null;
+          activeCaptureEpoch = null;
+          captureGeneration += 1;
+        }
+      } else stopLocalCapture();
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()
+          || captureActionOwner !== operation) return;
+      if (captureAbort && captureAbort === localAbort) captureAbort.abort();
+      if (captureAbort === localAbort) captureAbort = null;
+    }
+    try {
+      const { data } = await request(apiCapture(), {
+        method: "POST", headers: { "X-MDT-Controller-Epoch": String(epoch) },
+        body: JSON.stringify({ action }),
+      });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()
+          || captureActionOwner !== operation) return;
+      if (data?.meeting_id !== meeting) throw new Error("Capture control returned a different meeting.");
+      updateCaptureProjection(data, { source: "action", operation });
+      let microphoneConnected = false;
+      if ((action === "start" || action === "resume") && captureState === "recording") {
+        captureActionPending = false;
+        updateCaptureControls();
+        await connectHostMicrophone(ticket, transcript, meeting, epoch);
+        if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()
+            || captureActionOwner !== operation) return;
+        if (captureFailurePausePromise) await captureFailurePausePromise;
+        if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()
+            || captureActionOwner !== operation) return;
+        microphoneConnected = Boolean(captureClient && activeCaptureEpoch === captureEpoch);
+      }
+      if (action === "stop" && !localTailComplete) {
+        setStatus("Recording stopped. The final local audio could not be confirmed; coverage may have a gap.", "error");
+      } else if (!failurePause) {
+        const messages = {
+          start: hostSource && hostSource.host_muted
+            ? "Recording started. The host microphone is muted, so no audio was opened."
+            : "Recording started. Microphone permission was requested.",
+          resume: hostSource && hostSource.host_muted
+            ? "Recording resumed. The host microphone remains muted."
+            : "Recording resumed. The microphone was reconnected after your action.",
+          pause: "Recording paused. The local microphone is disconnected.",
+          stop: participantMicrophones.some((source) => !source.host_muted && !source.participant_muted)
+            ? "Recording stopped. Some final guest audio may be missing."
+            : "Recording stopped.",
+        };
+        if ((action === "start" || action === "resume") && !microphoneConnected
+            && !(hostSource && hostSource.host_muted)) return;
+        setStatus(messages[action] || "Capture state updated.", "success");
+      }
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch
+          && captureActionOwner === operation) {
+        if (error.status === 409) loseController(error.message);
+        else if (!failurePause) setStatus(error.message, "error");
+      }
+    } finally {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch
+          && captureActionOwner === operation) {
+        captureActionPending = false;
+        captureActionOwner = null;
+        updateCaptureControls();
+        transcriptReview?.refreshControls();
+      }
+    }
+  }
+
+  async function toggleHostMute() {
+    if (!hostSource || !controllerEpoch || !isRoomOpen() || captureActionPending) return;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    const epoch = controllerEpoch;
+    const operation = ++captureOperationGeneration;
+    captureActionOwner = operation;
+    captureProjectionGeneration += 1;
+    const nextMuted = !hostSource.host_muted;
+    if (nextMuted) stopLocalCapture();
+    captureActionPending = true;
+    updateCaptureControls();
+    transcriptReview?.refreshControls();
+    try {
+      const { data } = await request(apiSource(hostSource.source_id, "/mute"), {
+        method: "PATCH", headers: { "X-MDT-Controller-Epoch": String(epoch) },
+        body: JSON.stringify({ host_muted: nextMuted }),
+      });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()
+          || captureActionOwner !== operation) return;
+      if (data?.source_id !== hostSource.source_id || data.host_muted !== nextMuted) {
+        throw new Error("The server did not confirm the microphone mute state.");
+      }
+      hostSource = { ...hostSource, host_muted: nextMuted, participant_muted: data.participant_muted };
+      updateCaptureControls();
+      setStatus(nextMuted
+        ? "Microphone muted. Local capture stopped and audio acceptance is blocked."
+        : "Microphone unmuted. Choose Connect microphone to resume local capture.", "success");
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch
+          && captureActionOwner === operation) {
+        if (error.status === 409) loseController(error.message);
+        else setStatus(error.message, "error");
+      }
+    } finally {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch
+          && captureActionOwner === operation) {
+        captureActionPending = false;
+        captureActionOwner = null;
+        updateCaptureControls();
+        transcriptReview?.refreshControls();
+      }
+    }
+  }
+
+  async function heartbeat() {
+    if (!controllerEpoch || !transcriptId || !meetingId) return;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    const epoch = controllerEpoch;
+    const projectionGeneration = captureProjectionGeneration;
+    const requestId = ++heartbeatProjectionRequest;
+    try {
+      const { data } = await request(apiControl("/heartbeat"), { method: "POST", headers: { "X-MDT-Controller-Epoch": String(epoch) }, body: "{}", deferTerminal: true });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+      if (requestId !== heartbeatProjectionRequest || projectionGeneration !== captureProjectionGeneration
+          || captureActionPending || controllerSyncPending) return;
+      if (data.meeting_id !== meeting) { loseController("Host control returned a different meeting. Reconnect before managing access."); return; }
+      const applied = updateCaptureProjection(data, {
+        source: "heartbeat", projectionGeneration, requestId,
+      });
+      if (applied) void refreshParticipantMicrophones();
+    } catch (error) {
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch) return;
+      if (error.code === "mdt_host_controller_stale") { loseController(error.message); return; }
+      if (requestId !== heartbeatProjectionRequest || projectionGeneration !== captureProjectionGeneration
+          || captureActionPending || controllerSyncPending) return;
+      terminalResponse(error.status);
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch) loseController(error.message);
+    }
+  }
+
+  async function createInvitation() {
+    if (!detailReady || !controllerEpoch || !isRoomOpen()) return;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    const epoch = controllerEpoch;
+    nodes.createInvite.disabled = true;
+    try {
+      const { response } = await request(apiMeeting(transcript, "/invitations"), { method: "POST", headers: { "X-MDT-Controller-Epoch": String(epoch) }, body: JSON.stringify({ expires_at: null }) });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+      const target = new URL(response.headers.get("Location") || "", window.location.origin);
+      if (target.origin !== window.location.origin || target.pathname !== "/mdt/join" || !target.hash) throw new Error("Invitation was created, but the link could not be displayed safely.");
+      inviteLocation = target.href;
+      nodes.invite.value = inviteLocation;
+      nodes.invite.hidden = false;
+      nodes.inviteField.hidden = false;
+      nodes.copyInvite.hidden = false;
+      nodes.clearInvite.hidden = false;
+      nodes.invite.focus();
+      nodes.invite.select();
+      setStatus("Invitation link created. Share it only with the intended participant.", "success");
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch) {
+        if (error.status === 409) loseController(error.message);
+        setStatus(error.message, "error");
+      }
+    } finally {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch) nodes.createInvite.disabled = !controllerEpoch || !isRoomOpen();
+    }
+  }
+
+  async function closeMeeting() {
+    if (!detailReady || !controllerEpoch || !isRoomOpen()) return;
+    if (!window.confirm("Close this MDT meeting? Guest access will end and the room cannot be reopened.")) return;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const ticket = generation;
+    const epoch = controllerEpoch;
+    nodes.close.disabled = true;
+    try {
+      const { data } = await request(`/api/v1/mdt/meetings/${encodeURIComponent(transcript)}/${encodeURIComponent(meeting)}/close`, { method: "POST", headers: { "X-MDT-Controller-Epoch": String(epoch) }, body: "{}" });
+      if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
+      if (data.meeting_id !== meeting) throw new Error("The close response did not match this meeting. Refresh before continuing.");
+      generation += 1;
+      invalidateParticipantViews();
+      participantMutationPending = false;
+      abortActiveRequests();
+      nodes.state.dataset.open = "false";
+      nodes.state.textContent = "Closed";
+      nodes.state.classList.add("is-closed");
+      detailReady = false;
+      freezeAgendaEditor();
+      $("add-patient").disabled = true;
+      setController(null);
+      clearInvitation();
+      nodes.waiting.replaceChildren();
+      waitingItems = [];
+      nodes.waitingEmpty.hidden = false;
+      nodes.waitingEmpty.textContent = "This meeting is closed.";
+      nodes.connection.textContent = data.closed_at ? `Closed ${new Date(data.closed_at).toLocaleString()}. Guest access has ended.` : "This meeting is closed. Guest access has ended.";
+      setStatus("Meeting closed. Guest access has ended.", "success");
+      await loadMeetings();
+      renderMeetingsCurrent();
+    } catch (error) {
+      if (current(ticket, transcript, meeting) && controllerEpoch === epoch) {
+        nodes.close.disabled = !controllerEpoch || !isRoomOpen();
+        if (error.status === 409) loseController(error.message);
+        setStatus(error.message, "error");
+      }
+    }
+  }
+
+  async function createMeeting() {
+    const ticket = generation;
+    const startingTranscript = transcriptId;
+    const startingMeeting = meetingId;
+    const name = $("meeting-name");
+    const date = $("meeting-date");
+    if (!name.value.trim()) { name.focus(); setStatus("Enter a meeting name.", "error"); return; }
+    if (!date.value) { date.focus(); setStatus("Choose a meeting date.", "error"); return; }
+    $("create-meeting").disabled = true;
+    try {
+      const { data } = await request("/api/v1/mdt/meetings", { method: "POST", body: JSON.stringify({ name: name.value.trim(), meeting_date: date.value }) });
+      if (!current(ticket, startingTranscript, startingMeeting)) return;
+      name.value = "";
+      date.value = "";
+      $("create-meeting-panel").hidden = true;
+      $("create-toggle").setAttribute("aria-expanded", "false");
+      await loadMeetings();
+      if (!current(ticket, startingTranscript, startingMeeting)) return;
+      await selectMeeting(data.transcript_id, data.meeting_id);
+      setStatus("Meeting created. Add patients to the agenda, then open host control when ready.", "success");
+    } catch (error) {
+      if (current(ticket, startingTranscript, startingMeeting)) setStatus(error.message, "error");
+    } finally {
+      $("create-meeting").disabled = false;
+    }
+  }
+
+  async function copyInvitation() {
+    if (!inviteLocation) return;
+    const ticket = generation;
+    const transcript = transcriptId;
+    const meeting = meetingId;
+    const invitation = inviteLocation;
+    try {
+      await navigator.clipboard.writeText(invitation);
+      if (!current(ticket, transcript, meeting) || inviteLocation !== invitation) return;
+      setStatus("Invitation link copied. Share it only with the intended participant.", "success");
+    } catch {
+      if (!current(ticket, transcript, meeting) || inviteLocation !== invitation) return;
+      nodes.invite.focus();
+      nodes.invite.select();
+      setStatus("Copy was unavailable. The link is selected so you can copy it manually.", "error");
+    }
+  }
+
+  $("create-toggle").addEventListener("click", () => {
+    const panel = $("create-meeting-panel");
+    panel.hidden = !panel.hidden;
+    $("create-toggle").setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden) $("meeting-name").focus();
+  });
+  $("cancel-create").addEventListener("click", () => {
+    $("create-meeting-panel").hidden = true;
+    $("create-toggle").setAttribute("aria-expanded", "false");
+  });
+  $("create-meeting").addEventListener("click", () => void createMeeting());
+  $("refresh-meetings").addEventListener("click", () => void loadMeetings());
+  $("mdt-default-template").addEventListener("click", () => void openNotePanels(null, generation, transcriptId, meetingId));
+  $("add-patient").addEventListener("click", () => void addPatient());
+  nodes.connect.addEventListener("click", () => void acquireController());
+  nodes.createInvite.addEventListener("click", () => void createInvitation());
+  nodes.copyInvite.addEventListener("click", () => void copyInvitation());
+  nodes.clearInvite.addEventListener("click", clearInvitation);
+  nodes.close.addEventListener("click", () => void closeMeeting());
+  nodes.refreshWaiting.addEventListener("click", () => void refreshWaiting());
+  nodes.refreshRoster.addEventListener("click", () => void refreshRoster());
+  nodes.refreshMicrophones.addEventListener("click", () => void refreshParticipantMicrophones());
+  nodes.rosterMore.addEventListener("click", () => void refreshRoster({ append: true }));
+  nodes.noPatient.addEventListener("click", () => void chooseDiscussion(null));
+  nodes.captureStart.addEventListener("click", () => void sendCaptureTransition("start"));
+  nodes.captureResume.addEventListener("click", () => void sendCaptureTransition("resume"));
+  nodes.captureConnect.addEventListener("click", () => {
+    if (controllerEpoch) void connectHostMicrophone(generation, transcriptId, meetingId, controllerEpoch);
+  });
+  nodes.capturePause.addEventListener("click", () => void sendCaptureTransition("pause"));
+  nodes.captureStop.addEventListener("click", () => void sendCaptureTransition("stop", { finishBeforeStop: true }));
+  nodes.captureMute.addEventListener("click", () => void toggleHostMute());
+  window.addEventListener("pagehide", invalidatePage);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && controllerEpoch) void heartbeat(); });
+
+  async function bootPage() {
+    const ticket = generation;
+    await loadMeetings();
+    if (!current(ticket, transcriptId, meetingId)) return;
+    if (uuidPattern.test(transcriptId) && uuidPattern.test(meetingId)) {
+      void selectMeeting(transcriptId, meetingId, { updateUrl: false });
+    } else setStatus("");
+  }
+
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    pageActive = true;
+    generation += 1;
+    restoreIdsFromPath();
+    setStatus("Checking your session and reloading meeting data…");
+    void bootPage();
+  });
+
+  void bootPage();
+})();

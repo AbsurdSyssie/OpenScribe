@@ -1,0 +1,26 @@
+<section class="content-section" aria-labelledby="mdt-host-generation-heading" id="mdt-host-generation" hidden>
+  <div class="section-heading">
+    <h3 id="mdt-host-generation-heading" data-generation-heading></h3>
+    <button class="text-button" type="button" data-generation-close>Close template settings</button>
+  </div>
+  <div class="field">
+    <label for="mdt-generation-default">Meeting default template</label>
+    <select id="mdt-generation-default" data-generation-default disabled></select>
+  </div>
+  <div class="actions">
+    <button class="button button-secondary" type="button" data-generation-save-default disabled>Save meeting default</button>
+    <button class="button button-primary" type="button" data-generation-all disabled>Generate all</button>
+  </div>
+  <div data-generation-patient hidden>
+    <div class="field">
+      <label for="mdt-generation-override">Patient template</label>
+      <select id="mdt-generation-override" data-generation-override disabled></select>
+    </div>
+    <div class="actions">
+      <button class="button button-secondary" type="button" data-generation-save-override disabled>Save patient template</button>
+      <button class="button button-primary" type="button" data-generation-start disabled>Generate draft</button>
+    </div>
+    <ul data-generation-jobs aria-label="Recent generations"></ul>
+  </div>
+  <p class="section-copy" role="status" data-generation-feedback></p>
+</section>

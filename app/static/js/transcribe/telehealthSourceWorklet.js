@@ -23,6 +23,10 @@ class TelehealthSourceProcessor extends AudioWorkletProcessor {
         if (this.outstanding > 0) this.outstanding -= 1;
         return;
       }
+      if (event.data?.type === 'clock-reference') {
+        this.port.postMessage({ type: 'clock-reference', requestId: event.data.requestId, frame: currentFrame });
+        return;
+      }
       if (event.data?.type !== 'flush') return;
       this.emit();
       this.closed = true;

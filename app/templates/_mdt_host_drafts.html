@@ -1,0 +1,31 @@
+<section class="content-section" aria-labelledby="mdt-host-drafts-heading" id="mdt-host-drafts" hidden>
+  <div class="section-heading">
+    <h3 id="mdt-host-drafts-heading" data-draft-heading></h3>
+    <button class="text-button" type="button" data-draft-close>Close drafts</button>
+  </div>
+  <div class="field field-grid">
+    <label for="mdt-host-draft-versions">Draft version</label>
+    <select id="mdt-host-draft-versions" data-draft-versions disabled></select>
+  </div>
+  <div class="actions">
+    <button class="button button-secondary" type="button" data-draft-older hidden>Show older versions</button>
+    <button class="button button-secondary" type="button" data-draft-refresh>Refresh drafts</button>
+    <button class="button button-secondary" type="button" data-draft-edit disabled>Edit draft</button>
+    <button class="button button-primary" type="button" data-draft-copy disabled>Copy note</button>
+  </div>
+  <div data-draft-editor hidden>
+    <div data-draft-fields></div>
+    <div class="actions">
+      <button class="button button-primary" type="button" data-draft-save disabled>Save draft</button>
+      <button class="button button-secondary" type="button" data-draft-cancel>Cancel edits</button>
+    </div>
+  </div>
+  <div aria-live="polite" aria-atomic="true">
+    <p class="duplicate-warning" data-draft-warning hidden>A removed participant contributed to this draft.</p>
+    <p class="duplicate-warning" data-draft-source-changed hidden>Source changed since generation.</p>
+    <p class="duplicate-warning" data-draft-assignment-changed hidden>Patient assignment changed.</p>
+    <p class="section-copy" data-draft-source-unknown hidden>Source change history is unavailable for this version.</p>
+  </div>
+  <p class="section-copy" role="status" data-draft-status></p>
+  <article class="mdt-review-text" data-draft-output aria-label="Saved draft"></article>
+</section>

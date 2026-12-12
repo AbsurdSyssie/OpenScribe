@@ -109,7 +109,9 @@ def release_capture_activity(db: Session, *, owner_user_id: UUID, lease_id: UUID
     db.commit()
 
 
-def assert_no_active_capture(db: Session, *, owner_user_id: UUID) -> None:
+def assert_no_active_capture(
+    db: Session, *, owner_user_id: UUID, exclude_mdt_meeting_id: UUID | None = None,
+) -> None:
     """Reject while audio is being captured; caller must hold the owner row lock."""
     now = utcnow()
     local_lease = db.scalar(
@@ -136,4 +138,30 @@ def assert_no_active_capture(db: Session, *, owner_user_id: UUID) -> None:
         ).limit(1)
     )
     if telehealth is not None:
+        raise AppError(409, "active_capture", "Stop audio capture before moving or deleting this account.")
+
+    # MDT control state is operational metadata under the same transcript root.
+    # Import the model directly (not the MDT service) to avoid a service cycle.
+    from app.models_mdt_control import MDTControlState
+    from app.models_mdt import MDTMeeting
+
+    from app.models import Transcript
+
+    mdt_scope = [
+        Transcript.owner_user_id == owner_user_id,
+        Transcript.retention_expires_at > now,
+        MDTMeeting.status == "open",
+        MDTControlState.capture_state == "recording",
+        MDTControlState.host_lease_expires_at > now,
+    ]
+    if exclude_mdt_meeting_id is not None:
+        mdt_scope.append(MDTMeeting.id != exclude_mdt_meeting_id)
+    mdt_capture = db.scalar(
+        select(MDTControlState.id)
+        .join(MDTMeeting, MDTMeeting.id == MDTControlState.meeting_id)
+        .join(Transcript, Transcript.id == MDTMeeting.transcript_id)
+        .where(*mdt_scope)
+        .limit(1)
+    )
+    if mdt_capture is not None:
         raise AppError(409, "active_capture", "Stop audio capture before moving or deleting this account.")

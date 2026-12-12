@@ -165,7 +165,9 @@ def attempt_context(db: Session, attempt_id: UUID):
             _trace_timeouts(lookup)
             attempt = lookup.get(ProviderAttempt, attempt_id)
             owner = lookup.get(User, attempt.owner_user_id) if attempt and attempt.owner_user_id else None
-            enabled = owner is not None and not owner.is_system_admin and owner.generation_trace_enabled
+            root = lookup.get(Transcript, attempt.transcript_id) if attempt and attempt.transcript_id else None
+            enabled = (owner is not None and not owner.is_system_admin
+                       and owner.generation_trace_enabled and root is not None and not root.is_mdt)
     except Exception:
         logger.warning("generation_trace_lookup_failed")
     token = _context.set((db.get_bind(), attempt_id, dict(db.info.get(DEK_CACHE_SESSION_KEY, {}))) if enabled else None)

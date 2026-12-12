@@ -1,0 +1,826 @@
+(() => {
+  "use strict";
+
+  const root = document.getElementById("mdt-guest-app");
+  if (!root) return;
+
+  const joinPanel = document.getElementById("join-panel");
+  const waitingPanel = document.getElementById("waiting-panel");
+  const roomPanel = document.getElementById("room-panel");
+  const endedPanel = document.getElementById("ended-panel");
+  const form = document.getElementById("join-form");
+  const joinButton = document.getElementById("join-button");
+  const statusNode = document.getElementById("guest-status");
+  const agendaNode = document.getElementById("agenda");
+  const agendaEmpty = document.getElementById("agenda-empty");
+  const roomState = document.getElementById("room-state");
+  const discussionSelection = document.getElementById("discussion-selection");
+  const draftPanel = document.getElementById("draft-review");
+  const draftHeading = document.getElementById("draft-review-heading");
+  const draftVersion = document.getElementById("draft-version");
+  const draftStatus = document.getElementById("draft-review-status");
+  const draftDocument = document.getElementById("draft-document");
+  const olderDrafts = document.getElementById("older-drafts");
+  const retryLeaveButton = document.getElementById("retry-leave");
+  const microphoneButton = document.getElementById("guest-microphone-button");
+  const microphoneFeedback = document.getElementById("guest-microphone-feedback");
+  const sharedMicrophoneNames = document.getElementById("guest-microphone-shared-names");
+  const initialMicrophonePreference = document.getElementById("join-microphone");
+  let microphone = null;
+  let micProjection = null;
+  let micLoad = null;
+  let micCsrfToken = null;
+  let micCsrfExpiry = 0;
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  // Invitation material exists only in this closure for the initial join request.
+  let invitation = null;
+  let transcriptId = root.dataset.transcriptId || "";
+  let meetingId = root.dataset.meetingId || "";
+  let stopped = false;
+  let networkPaused = false;
+  let pollTimer = null;
+  let pollController = null;
+  let pollGeneration = 0;
+  let retryDelay = 1500;
+  let admitted = false;
+  let redeemRaceRetries = 0;
+  let pageHiddenForRestore = false;
+  let roomSessionActive = Boolean(transcriptId && meetingId && !invitation);
+  let draftPatient = null;
+  let draftGeneration = 0;
+  let draftListRequest = null;
+  let draftBodyRequest = null;
+  let draftVersions = new Map();
+  let newestDraftIds = new Set();
+  let nextDraftCursor = null;
+  let pagedDraftVersions = false;
+  let loadedDraft = null;
+  let agendaSignature = null;
+  let draftNextRefresh = 0;
+
+  if (window.location.hash) {
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    const offeredTranscript = fragment.get("transcript_id") || "";
+    const offeredMeeting = fragment.get("meeting_id") || "";
+    const offeredInvite = fragment.get("invite") || "";
+    if (uuidPattern.test(offeredTranscript) && uuidPattern.test(offeredMeeting) && /^[A-Za-z0-9_-]{10,120}\.[A-Za-z0-9_-]{20,120}$/.test(offeredInvite)) {
+      transcriptId = offeredTranscript;
+      meetingId = offeredMeeting;
+      invitation = offeredInvite;
+    }
+    // Remove the fragment before rendering or making any request.
+    window.history.replaceState(null, "", "/mdt/join");
+  }
+
+  const base = () => `/api/v1/mdt/access/meetings/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}`;
+
+  function setStatus(message, tone = "") {
+    if (statusNode.textContent === message && statusNode.dataset.tone === tone) return;
+    statusNode.textContent = message;
+    statusNode.dataset.tone = tone;
+  }
+
+  function clearClinicalContent() {
+    micProjection = null;
+    micCsrfToken = null;
+    micCsrfExpiry = 0;
+    if (admitted || stopped || networkPaused) initialMicrophonePreference.checked = false;
+    microphone?.clear();
+    clearDraftReview();
+    agendaNode.replaceChildren();
+    agendaSignature = null;
+    agendaEmpty.hidden = true;
+    roomState.textContent = "";
+    discussionSelection.textContent = "";
+    discussionSelection.hidden = true;
+  }
+
+  function clearDraftReview() {
+    draftGeneration += 1;
+    draftListRequest?.abort();
+    draftBodyRequest?.abort();
+    draftListRequest = null;
+    draftBodyRequest = null;
+    draftPatient = null;
+    nextDraftCursor = null;
+    pagedDraftVersions = false;
+    draftVersions = new Map();
+    newestDraftIds = new Set();
+    draftNextRefresh = 0;
+    loadedDraft = null;
+    draftHeading.textContent = "";
+    draftStatus.textContent = "";
+    draftVersion.replaceChildren();
+    draftVersion.hidden = true;
+    draftDocument.replaceChildren();
+    olderDrafts.hidden = true;
+    draftPanel.hidden = true;
+  }
+
+  function openDraftReview(patient) {
+    if (!admitted || stopped || networkPaused || !uuidPattern.test(patient.id)) return;
+    clearDraftReview();
+    draftPatient = patient.id;
+    draftHeading.textContent = `Drafts for ${patient.patient_name}`;
+    draftPanel.hidden = false;
+    draftStatus.textContent = "Loading saved versions…";
+    void refreshDraftVersions();
+  }
+
+  function versionPath(patientId) {
+    return `${base()}/patients/${encodeURIComponent(patientId)}/drafts`;
+  }
+
+  function isCurrentDraft(ticket) {
+    return ticket === draftGeneration && Boolean(draftPatient) && admitted && !stopped && !networkPaused;
+  }
+
+  async function draftRequest(path, controller) {
+    const cutoff = window.setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(path, { credentials: "same-origin", cache: "no-store", redirect: "error",
+        headers: { Accept: "application/json" }, signal: controller.signal });
+      const data = await response.json().catch(() => null);
+      return { response, data };
+    } finally {
+      window.clearTimeout(cutoff);
+    }
+  }
+
+  function draftAccessEnded(response, data) {
+    if (response.status === 401 || response.status === 403) return true;
+    return response.status === 404 && !["mdt_draft_unavailable", "mdt_patient_not_found"].includes(data?.error?.code);
+  }
+
+  function clearDraftBody() {
+    draftBodyRequest?.abort();
+    draftBodyRequest = null;
+    loadedDraft = null;
+    draftDocument.replaceChildren();
+  }
+
+  function draftVersionKey(version) {
+    return [version.id, version.edited_at || "", version.removed_participant_source === true,
+      version.source_changed === true, version.patient_assignment_changed === true,
+      version.source_status_unknown === true].join("/");
+  }
+
+  async function refreshDraftVersions({ older = false } = {}) {
+    if (!draftPatient || draftListRequest || (older && !nextDraftCursor)) return;
+    if (!older && Date.now() < draftNextRefresh) return;
+    draftNextRefresh = Date.now() + 10_000;
+    const ticket = draftGeneration;
+    const controller = new AbortController();
+    draftListRequest = controller;
+    olderDrafts.disabled = true;
+    const suffix = older ? `?after=${encodeURIComponent(nextDraftCursor)}` : "";
+    try {
+      const { response, data } = await draftRequest(`${versionPath(draftPatient)}${suffix}`, controller);
+      if (!isCurrentDraft(ticket)) return;
+      if (draftAccessEnded(response, data)) { showEnded(); return; }
+      if (response.status === 404 && data?.error?.code === "mdt_patient_not_found") { clearDraftReview(); return; }
+      if (response.status === 429) draftNextRefresh = Date.now() + Math.max(10_000, retryAfterMs(response));
+      if (!response.ok || !Array.isArray(data?.items) || data.items.length > 25
+          || data.items.some((row) => !uuidPattern.test(row?.id) || !Number.isSafeInteger(row.version))) {
+        throw new Error("Draft versions could not be refreshed.");
+      }
+      const wasSelected = draftVersion.value;
+      const cursor = uuidPattern.test(data.next_cursor || "") ? data.next_cursor : null;
+      if (!older) {
+        if (!cursor) {
+          draftVersions.clear();
+        } else {
+          const cutoffVersion = data.items.at(-1)?.version;
+          for (const id of newestDraftIds) {
+            if (draftVersions.get(id)?.version >= cutoffVersion) draftVersions.delete(id);
+          }
+        }
+        newestDraftIds = new Set(data.items.map((item) => item.id));
+      }
+      for (const item of data.items) draftVersions.set(item.id, item);
+      if (!cursor && !older) {
+        nextDraftCursor = null;
+        pagedDraftVersions = false;
+      } else if (older || !pagedDraftVersions) {
+        nextDraftCursor = cursor;
+        pagedDraftVersions = older;
+      }
+      olderDrafts.hidden = !nextDraftCursor;
+      const rows = [...draftVersions.values()].sort((left, right) => right.version - left.version);
+      draftVersion.replaceChildren();
+      draftVersion.hidden = rows.length === 0;
+      if (!rows.length) {
+        clearDraftBody();
+        draftStatus.textContent = "No drafts are ready yet.";
+        return;
+      }
+      rows.forEach((row, index) => {
+        const option = document.createElement("option");
+        option.value = row.id;
+        option.textContent = `Draft ${row.version}${index === 0 ? " · latest" : ""}`;
+        draftVersion.append(option);
+      });
+      if (draftVersions.has(wasSelected)) draftVersion.value = wasSelected;
+      if (wasSelected !== draftVersion.value) clearDraftBody();
+      const shown = draftVersions.get(draftVersion.value);
+      const versionKey = draftVersionKey(shown);
+      if (!draftBodyRequest && (loadedDraft !== versionKey || !newestDraftIds.has(shown.id))) {
+        void loadDraftBody(shown, versionKey);
+      }
+    } catch {
+      if (!isCurrentDraft(ticket)) return;
+      clearDraftBody();
+      draftVersions.clear();
+      newestDraftIds.clear();
+      pagedDraftVersions = false;
+      nextDraftCursor = null;
+      olderDrafts.hidden = true;
+      draftVersion.hidden = true;
+      draftVersion.replaceChildren();
+      draftStatus.textContent = "Draft versions are unavailable. The room will retry.";
+    } finally {
+      if (draftListRequest === controller) { draftListRequest = null; olderDrafts.disabled = false; }
+    }
+  }
+
+  async function loadDraftBody(version, versionKey) {
+    if (!draftPatient || !version) return;
+    const ticket = draftGeneration;
+    draftBodyRequest?.abort();
+    const controller = new AbortController();
+    draftBodyRequest = controller;
+    loadedDraft = null;
+    draftDocument.replaceChildren();
+    draftStatus.textContent = "Loading draft…";
+    try {
+      const { response, data } = await draftRequest(`${versionPath(draftPatient)}/${encodeURIComponent(version.id)}`, controller);
+      if (!isCurrentDraft(ticket) || draftBodyRequest !== controller || draftVersion.value !== version.id) return;
+      if (draftAccessEnded(response, data)) { showEnded(); return; }
+      if (response.status === 404) {
+        draftVersions.delete(version.id);
+        newestDraftIds.delete(version.id);
+        for (const option of draftVersion.options) {
+          if (option.value === version.id) { option.remove(); break; }
+        }
+        draftDocument.replaceChildren();
+        draftStatus.textContent = "This draft is no longer available.";
+        return;
+      }
+      if (!response.ok || data?.id !== version.id || !Array.isArray(data.sections)
+          || data.sections.some((section) => typeof section?.label !== "string" || typeof section.text !== "string")) {
+        throw new Error("Draft could not be loaded.");
+      }
+      const warnings = [];
+      if (data.removed_participant_source === true) warnings.push("A removed participant’s microphone contributed to this draft.");
+      if (data.patient_assignment_changed === true) warnings.push("Patient assignment changed.");
+      else if (data.source_changed === true) warnings.push("Source changed since generation.");
+      if (data.source_status_unknown === true) warnings.push("Source change history is unavailable for this version.");
+      if (warnings.length) {
+        const list = document.createElement("ul");
+        list.setAttribute("aria-label", "Draft warnings");
+        for (const text of warnings) {
+          const item = document.createElement("li");
+          item.textContent = text;
+          list.append(item);
+        }
+        draftDocument.append(list);
+      }
+      const appendBody = (text) => {
+        const body = document.createElement("p");
+        body.className = "draft-body";
+        body.textContent = text;
+        draftDocument.append(body);
+      };
+      if (typeof data.text === "string") appendBody(data.text);
+      for (const section of data.sections) {
+        const label = document.createElement("h4");
+        label.textContent = section.label;
+        draftDocument.append(label);
+        appendBody(section.text);
+      }
+      loadedDraft = versionKey;
+      draftStatus.textContent = "";
+    } catch {
+      if (!isCurrentDraft(ticket) || draftBodyRequest !== controller) return;
+      draftDocument.replaceChildren();
+      draftStatus.textContent = "Draft unavailable. The room will retry.";
+    } finally {
+      if (draftBodyRequest === controller) draftBodyRequest = null;
+    }
+  }
+
+  function showEnded(message) {
+    stopped = true;
+    roomSessionActive = false;
+    pollGeneration += 1;
+    if (pollController) pollController.abort();
+    if (pollTimer !== null) window.clearTimeout(pollTimer);
+    pollTimer = null;
+    clearClinicalContent();
+    joinPanel.hidden = true;
+    waitingPanel.hidden = true;
+    roomPanel.hidden = true;
+    endedPanel.hidden = false;
+    document.getElementById("ended-copy").textContent = message || "This room is closed or your access is no longer active.";
+    retryLeaveButton.hidden = true;
+    setStatus("Room access ended.");
+  }
+
+  function isCurrent(generation) {
+    return !stopped && !networkPaused && generation === pollGeneration;
+  }
+
+  function schedulePoll(delay, generation) {
+    if (!isCurrent(generation)) return;
+    if (pollTimer !== null) window.clearTimeout(pollTimer);
+    pollTimer = window.setTimeout(() => pollRoom(), delay);
+  }
+
+  function pauseForNetworkLoss() {
+    if (stopped || networkPaused || (roomPanel.hidden && waitingPanel.hidden)) return;
+    networkPaused = true;
+    pollGeneration += 1;
+    if (pollController) pollController.abort();
+    if (pollTimer !== null) window.clearTimeout(pollTimer);
+    pollTimer = null;
+    clearClinicalContent();
+    setStatus("Connection lost. Patient details are hidden until the room reconnects.", "error");
+  }
+
+  function validRoomIds() {
+    return uuidPattern.test(transcriptId) && uuidPattern.test(meetingId);
+  }
+
+  async function bootstrap(signal) {
+    const response = await fetch("/api/v1/mdt/access/bootstrap", {
+      method: "GET", credentials: "same-origin", cache: "no-store",
+      headers: { Accept: "application/json" },
+      signal,
+    });
+    if (!response.ok) throw new Error("Unable to prepare a secure room request.");
+    const token = response.headers.get("X-CSRF-Token");
+    if (!token) throw new Error("Unable to prepare a secure room request.");
+    return token;
+  }
+
+  async function captureRequest(path, options = {}) {
+    const headers = new Headers({ Accept: "application/json" });
+    const deadline = AbortSignal.timeout(10_000);
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    if (options.method && options.method !== "GET") {
+      if (!micCsrfToken || Date.now() >= micCsrfExpiry) {
+        const freshToken = await bootstrap(signal);
+        signal.throwIfAborted();
+        micCsrfToken = freshToken;
+        micCsrfExpiry = Date.now() + 60_000;
+      }
+      headers.set("X-CSRF-Token", micCsrfToken);
+      if (typeof options.body === "string") headers.set("Content-Type", "application/json");
+    }
+    const response = await fetch(path, {
+      ...options, headers, signal, cache: "no-store", credentials: "same-origin", redirect: "error",
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      const code = data?.error?.code;
+      if (response.status === 403) {
+        micCsrfToken = null;
+        micCsrfExpiry = 0;
+      }
+      if (["mdt_guest_credential_invalid", "mdt_room_credential_invalid", "mdt_room_not_found",
+        "mdt_browser_binding_invalid"].includes(code)) showEnded();
+      const error = new Error("The microphone request could not be completed.");
+      error.status = response.status;
+      error.code = code;
+      throw error;
+    }
+    return { data };
+  }
+
+  async function enableMicrophone() {
+    if (!micProjection || microphone || micLoad) return;
+    microphoneButton.disabled = true;
+    const generation = pollGeneration;
+    micLoad = import("./mdt-guest-microphone.js");
+    try {
+      const { createMdtGuestMicrophone } = await micLoad;
+      if (!isCurrent(generation) || !admitted || !micProjection) return;
+      microphone = createMdtGuestMicrophone({
+        button: microphoneButton, feedback: microphoneFeedback, sharedNames: sharedMicrophoneNames,
+        route: (suffix) => base() + suffix, request: captureRequest,
+      });
+      microphone.refresh(micProjection);
+      microphone.allow();
+    } catch {
+      if (isCurrent(generation) && micProjection) {
+        microphoneFeedback.textContent = "This browser could not load the microphone controls.";
+      }
+    } finally {
+      micLoad = null;
+      microphoneButton.disabled = false;
+    }
+  }
+
+  function requestFailure(response) {
+    return response.status === 401 || response.status === 403 || response.status === 404 || response.status === 409;
+  }
+
+  function renderAgenda(entries) {
+    const sorted = [...entries].sort((a, b) => a.position - b.position);
+    const signature = JSON.stringify(sorted);
+    if (signature === agendaSignature) return;
+    agendaSignature = signature;
+    agendaNode.replaceChildren();
+    agendaEmpty.hidden = sorted.length !== 0;
+    for (const entry of sorted) {
+      const item = document.createElement("li");
+      item.className = "agenda-entry";
+      const name = document.createElement("div");
+      name.className = "patient-name";
+      name.textContent = String(entry.patient_name || "");
+      item.append(name);
+
+      const identifiers = [];
+      if (entry.hospital_id) identifiers.push(`Hospital ID: ${entry.hospital_id}`);
+      if (entry.nhs_number) identifiers.push(`NHS number: ${entry.nhs_number}`);
+      if (entry.date_of_birth) identifiers.push(`Date of birth: ${entry.date_of_birth}`);
+      if (identifiers.length) {
+        const detail = document.createElement("p");
+        detail.className = "patient-identifiers";
+        detail.textContent = identifiers.join(" · ");
+        item.append(detail);
+      }
+      if (uuidPattern.test(entry.id)) {
+        const review = document.createElement("button");
+        review.type = "button";
+        review.className = "button button-secondary";
+        review.textContent = "Review drafts";
+        review.setAttribute("aria-label", `Review drafts for ${entry.patient_name}`);
+        review.addEventListener("click", () => openDraftReview(entry));
+        item.append(review);
+      }
+      agendaNode.append(item);
+    }
+  }
+
+  function renderRoom(projection) {
+    if (projection.room_status !== "open") {
+      showEnded("The host has closed this meeting.");
+      return;
+    }
+    joinPanel.hidden = true;
+    waitingPanel.hidden = true;
+    endedPanel.hidden = true;
+    roomPanel.hidden = false;
+    admitted = true;
+    micProjection = { host_connected: projection.host_connected === true, capture_state: projection.capture_state };
+    microphone?.refresh(micProjection);
+    if (initialMicrophonePreference.checked) {
+      initialMicrophonePreference.checked = false;
+      void enableMicrophone();
+    }
+    const captureLabels = {
+      idle: "capture not started",
+      recording: "capture in progress",
+      paused: "capture paused",
+      stopped: "capture stopped",
+    };
+    const captureStatus = captureLabels[projection.capture_state] || "capture status unavailable";
+    roomState.textContent = `${projection.host_connected ? "Host connected" : "Host disconnected"} · ${captureStatus}`;
+    const entries = Array.isArray(projection.agenda) ? projection.agenda : [];
+    const selectedPatient = entries.find((entry) => entry.id === projection.selected_patient_id);
+    let label = "";
+    if (projection.selection_known === true) {
+      if (selectedPatient) label = `Discussion selection: ${selectedPatient.patient_name}`;
+      else if (projection.selected_patient_id === null) label = "No patient selected";
+    }
+    if (discussionSelection.textContent !== label) discussionSelection.textContent = label;
+    discussionSelection.hidden = !label;
+    renderAgenda(entries);
+    if (draftPatient) {
+      const reviewing = entries.find((entry) => entry.id === draftPatient);
+      if (reviewing) {
+        draftHeading.textContent = `Drafts for ${reviewing.patient_name}`;
+        void refreshDraftVersions();
+      } else clearDraftReview();
+    }
+    setStatus(projection.host_connected ? "You are admitted to the meeting." : "You remain admitted. The host is disconnected.", projection.host_connected ? "success" : "");
+  }
+
+  async function showWaiting() {
+    joinPanel.hidden = true;
+    roomPanel.hidden = true;
+    endedPanel.hidden = true;
+    waitingPanel.hidden = false;
+    clearClinicalContent();
+    setStatus("Your request has been sent. Waiting for the host.");
+  }
+
+  function transientStatus(status) {
+    return status === 429 || status >= 500;
+  }
+
+  function retryAfterMs(response) {
+    const value = response.headers.get("Retry-After");
+    if (!value) return 5000;
+    const seconds = Number(value);
+    const requested = Number.isFinite(seconds)
+      ? seconds * 1000
+      : Date.parse(value) - Date.now();
+    if (!Number.isFinite(requested)) return 5000;
+    return Math.min(15000, Math.max(1000, requested));
+  }
+
+  function scheduleRetry(generation, message, delay = retryDelay) {
+    clearClinicalContent();
+    setStatus(message, "error");
+    schedulePoll(delay, generation);
+    retryDelay = Math.min(retryDelay * 2, 15000);
+  }
+
+  async function getProjection(signal) {
+    const response = await fetch(base(), {
+      credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" }, signal,
+    });
+    return { response, projection: response.ok ? await response.json() : null };
+  }
+
+  async function pollRoom() {
+    if (stopped || networkPaused) return;
+    const generation = pollGeneration;
+    const controller = new AbortController();
+    pollController = controller;
+    let timedOut = false;
+    const deadline = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 12000);
+    try {
+      let projectionResult;
+      if (admitted) {
+        projectionResult = await getProjection(controller.signal);
+      } else {
+        const waitingResponse = await fetch(`${base()}/waiting`, {
+          credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal,
+        });
+        if (!isCurrent(generation)) return;
+        if (waitingResponse.ok) {
+          const waiting = await waitingResponse.json();
+          if (!isCurrent(generation)) return;
+          if (waiting.status === "waiting") {
+            await showWaiting();
+            schedulePoll(2500, generation);
+            return;
+          }
+          if (waiting.status === "approved") {
+            const token = await bootstrap(controller.signal);
+            if (!isCurrent(generation)) return;
+            const redeem = await fetch(`${base()}/redeem`, {
+              method: "POST", credentials: "same-origin", cache: "no-store",
+              headers: { Accept: "application/json", "X-CSRF-Token": token }, signal: controller.signal,
+            });
+            if (!isCurrent(generation)) return;
+            if (redeem.ok) {
+              redeemRaceRetries = 0;
+              projectionResult = await getProjection(controller.signal);
+            } else {
+              // Another tab may have redeemed the shared waiting cookie first.
+              projectionResult = await getProjection(controller.signal);
+              if (!isCurrent(generation)) return;
+              if (!projectionResult.response.ok) {
+                if (transientStatus(redeem.status) || transientStatus(projectionResult.response.status)) {
+                  scheduleRetry(generation, "Admission is being confirmed. Retrying…", redeem.status === 429 ? retryAfterMs(redeem) : undefined);
+                  return;
+                }
+                if (redeem.status === 404 && redeemRaceRetries < 3) {
+                  redeemRaceRetries += 1;
+                  scheduleRetry(generation, "Admission is being confirmed. Retrying…", 1200);
+                  return;
+                }
+                showEnded("Room access could not be confirmed. Ask the host for a new invitation.");
+                return;
+              }
+            }
+          }
+        } else if (transientStatus(waitingResponse.status)) {
+          scheduleRetry(generation, "The room is busy. Retrying…", waitingResponse.status === 429 ? retryAfterMs(waitingResponse) : undefined);
+          return;
+        } else {
+          // A restored tab may already have an admitted cookie while the waiting
+          // credential has been consumed in another tab.
+          projectionResult = await getProjection(controller.signal);
+          if (!isCurrent(generation)) return;
+          if (!projectionResult.response.ok && transientStatus(projectionResult.response.status)) {
+            scheduleRetry(generation, "The room is busy. Retrying…", projectionResult.response.status === 429 ? retryAfterMs(projectionResult.response) : undefined);
+            return;
+          }
+          if (!projectionResult.response.ok) {
+            showEnded();
+            return;
+          }
+        }
+      }
+
+      if (!isCurrent(generation)) return;
+      if (!projectionResult) {
+        scheduleRetry(generation, "The room could not be refreshed. Retrying…");
+        return;
+      }
+      if (!projectionResult.response.ok) {
+        if (transientStatus(projectionResult.response.status)) {
+          scheduleRetry(generation, projectionResult.response.status === 429 ? "The room is busy. Retrying…" : "The room could not be refreshed. Retrying…", projectionResult.response.status === 429 ? retryAfterMs(projectionResult.response) : undefined);
+        } else if (requestFailure(projectionResult.response)) {
+          showEnded();
+        } else {
+          scheduleRetry(generation, "The room could not be refreshed. Retrying…");
+        }
+        return;
+      }
+      retryDelay = 1500;
+      renderRoom(projectionResult.projection);
+      schedulePoll(4000, generation);
+    } catch (_error) {
+      if (!isCurrent(generation)) return;
+      clearClinicalContent();
+      scheduleRetry(generation, timedOut ? "The room is taking longer than expected. Retrying…" : "Connection lost. Reconnecting…");
+    } finally {
+      window.clearTimeout(deadline);
+      if (pollController === controller) pollController = null;
+    }
+  }
+
+  async function resumeExistingGrant() {
+    const controller = new AbortController();
+    const deadline = window.setTimeout(() => controller.abort(), 8000);
+    let transient = false;
+    try {
+      const waitingResponse = await fetch(`${base()}/waiting`, {
+        credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal,
+      });
+      if (waitingResponse.ok) {
+        const waiting = await waitingResponse.json();
+        if (waiting.status === "waiting" || waiting.status === "approved") {
+          invitation = null;
+          roomSessionActive = true;
+          window.history.replaceState(null, "", `/mdt/room/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}`);
+          await showWaiting();
+          await pollRoom();
+          return "resumed";
+        }
+      } else if (transientStatus(waitingResponse.status)) {
+        transient = true;
+      }
+      const roomResponse = await fetch(base(), {
+        credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal,
+      });
+      if (!roomResponse.ok) return transient || transientStatus(roomResponse.status) ? "transient" : null;
+      const projection = await roomResponse.json();
+      invitation = null;
+      roomSessionActive = true;
+      window.history.replaceState(null, "", `/mdt/room/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}`);
+      renderRoom(projection);
+      await pollRoom();
+      return "resumed";
+    } catch (_error) {
+      return "transient";
+    } finally {
+      window.clearTimeout(deadline);
+    }
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!validRoomIds() || !invitation) {
+      showEnded("This invitation is missing or invalid. Ask the host for a new invitation.");
+      return;
+    }
+    joinButton.disabled = true;
+    setStatus("Sending your request…");
+    try {
+      const token = await bootstrap();
+      const response = await fetch(`${base()}/join`, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {
+          Accept: "application/json", "Content-Type": "application/json",
+          Authorization: `MDTInvite ${invitation}`, "X-CSRF-Token": token,
+        },
+        body: JSON.stringify({ display_name: document.getElementById("display-name").value.trim() }),
+      });
+      if (!response.ok) {
+        if (response.status === 404 || response.status === 409) {
+          const existing = await resumeExistingGrant();
+          if (existing === "resumed") return;
+          if (existing === "transient") {
+            setStatus("The join result is being checked. Try again shortly; your invitation is still available.", "error");
+            return;
+          }
+        }
+        if (transientStatus(response.status)) {
+          setStatus(response.status === 429 ? "Too many join attempts. Wait a moment and try again." : "The join request could not be completed. Try again.", "error");
+        } else if (requestFailure(response)) {
+          invitation = null;
+          showEnded("This invitation is invalid, expired, or no longer available. Ask the host for a new invitation.");
+        } else {
+          setStatus("The join request was not accepted. Check your name and try again.", "error");
+        }
+        return;
+      }
+      invitation = null;
+      roomSessionActive = true;
+      window.history.replaceState(null, "", `/mdt/room/${encodeURIComponent(transcriptId)}/${encodeURIComponent(meetingId)}`);
+      await showWaiting();
+      await pollRoom();
+    } catch (_error) {
+      setStatus("The secure room request could not be completed. Try again; your invitation is still available.", "error");
+    } finally {
+      joinButton.disabled = false;
+    }
+  });
+
+  async function leaveRoom() {
+    stopped = true;
+    roomSessionActive = false;
+    pollGeneration += 1;
+    if (pollController) pollController.abort();
+    if (pollTimer !== null) window.clearTimeout(pollTimer);
+    pollTimer = null;
+    clearClinicalContent();
+    joinPanel.hidden = true;
+    waitingPanel.hidden = true;
+    roomPanel.hidden = true;
+    endedPanel.hidden = false;
+    retryLeaveButton.hidden = true;
+    document.getElementById("ended-copy").textContent = "Patient details have been cleared from this page.";
+    setStatus("Leaving the meeting…");
+    try {
+      const token = await bootstrap();
+      const response = await fetch(`${base()}/leave`, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { Accept: "application/json", "X-CSRF-Token": token },
+      });
+      if (!response.ok) throw new Error("Room exit was not confirmed.");
+      document.getElementById("ended-copy").textContent = "You have left the meeting.";
+      setStatus("You have left the meeting.");
+    } catch (_error) {
+      document.getElementById("ended-copy").textContent = "Room exit could not be confirmed. Retry leaving or ask the host to remove you.";
+      retryLeaveButton.hidden = false;
+      setStatus("Patient details are cleared. Room exit still needs confirmation.", "error");
+    }
+  }
+
+  microphoneButton.addEventListener("click", () => {
+    if (!microphone) void enableMicrophone();
+  });
+  document.querySelectorAll("[data-leave]").forEach((button) => button.addEventListener("click", leaveRoom));
+  document.getElementById("close-draft-review").addEventListener("click", clearDraftReview);
+  olderDrafts.addEventListener("click", () => void refreshDraftVersions({ older: true }));
+  draftVersion.addEventListener("change", () => {
+    const version = draftVersions.get(draftVersion.value);
+    if (version) void loadDraftBody(version, draftVersionKey(version));
+  });
+  retryLeaveButton.addEventListener("click", () => {
+    retryLeaveButton.disabled = true;
+    leaveRoom().finally(() => { retryLeaveButton.disabled = false; });
+  });
+
+  window.addEventListener("offline", pauseForNetworkLoss);
+  window.addEventListener("online", () => {
+    if (stopped || !networkPaused) return;
+    networkPaused = false;
+    retryDelay = 1500;
+    setStatus("Connection restored. Reconnecting to the room…");
+    pollRoom();
+  });
+
+  window.addEventListener("pagehide", () => {
+    if (!roomSessionActive || stopped) return;
+    pageHiddenForRestore = true;
+    networkPaused = true;
+    pollGeneration += 1;
+    if (pollController) pollController.abort();
+    if (pollTimer !== null) window.clearTimeout(pollTimer);
+    pollTimer = null;
+    clearClinicalContent();
+  });
+
+  window.addEventListener("pageshow", () => {
+    if (!pageHiddenForRestore || stopped) return;
+    pageHiddenForRestore = false;
+    networkPaused = false;
+    retryDelay = 1500;
+    setStatus("Reconnecting securely to the room…");
+    pollRoom();
+  });
+
+  if (!validRoomIds() && !invitation) {
+    showEnded("This invitation is missing or invalid. Ask the host for a new invitation.");
+  } else if (transcriptId && meetingId && !invitation) {
+    joinPanel.hidden = true;
+    showWaiting();
+    pollRoom();
+  } else {
+    joinButton.disabled = false;
+    setStatus("Invitation ready. Enter your name to request access.");
+  }
+})();

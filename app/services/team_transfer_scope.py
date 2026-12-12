@@ -29,6 +29,26 @@ def move_consultation_scope(
     root_ids = [root.id for root in roots]
     if not root_ids:
         return
+    # MDT invitations and browser credentials are single-room admission grants.
+    # Revoke them in this transfer transaction while the owner/root locks are
+    # held, so a later return to the former team cannot revive old access.
+    from app.models_mdt import MDTMeeting
+    from app.models_mdt_access import MDTInvitation, MDTRoomCredential, MDTWaitingEntry
+
+    meeting_ids = select(MDTMeeting.id).where(MDTMeeting.transcript_id.in_(root_ids))
+    db.execute(update(MDTInvitation).where(
+        MDTInvitation.meeting_id.in_(meeting_ids),
+        MDTInvitation.status == "active",
+    ).values(status="revoked", revoked_at=now))
+    db.execute(update(MDTRoomCredential).where(
+        MDTRoomCredential.meeting_id.in_(meeting_ids),
+        MDTRoomCredential.revoked_at.is_(None),
+    ).values(revoked_at=now))
+    db.execute(update(MDTWaitingEntry).where(
+        MDTWaitingEntry.meeting_id.in_(meeting_ids),
+        MDTWaitingEntry.status.in_(("waiting", "approved")),
+    ).values(status="revoked", updated_at=now))
+
     existing = set(db.scalars(select(ConsultationFormerTeam.transcript_id).where(
         ConsultationFormerTeam.transcript_id.in_(root_ids),
         ConsultationFormerTeam.team_id == source_team_id,

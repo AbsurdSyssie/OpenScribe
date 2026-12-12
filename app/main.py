@@ -831,6 +831,7 @@ def _is_scribe_clinical_api_path(path: str) -> bool:
         "/api/v1/transcribe",
         "/api/v1/generated-documents",
         "/api/v1/capture-activity",
+        "/api/v1/mdt/meetings",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in prefixes)
 
@@ -1030,6 +1031,16 @@ error_responses = {
 
 
 from .routes import api_routes as _api_routes  # noqa: F401
+from .routes import mdt_api as _mdt_api
+from .routes import mdt_access_api as _mdt_access_api
+from .routes import mdt_capture_api as _mdt_capture_api
+from .routes import mdt_transport_api as _mdt_transport_api
+from .routes import mdt_control_api as _mdt_control_api
+from .routes import mdt_review_api as _mdt_review_api
+from .routes import mdt_draft_review_api as _mdt_draft_review_api
+from .routes import mdt_generation_api as _mdt_generation_api
+from .routes import mdt_guest_ui as _mdt_guest_ui
+from .routes import mdt_host_ui as _mdt_host_ui
 from .routes import web_admin as _web_admin  # noqa: F401
 from .routes import web_home_transcribe as _web_home_transcribe  # noqa: F401
 from .routes import web_oidc as _web_oidc  # noqa: F401
@@ -1040,6 +1051,16 @@ from .routes import deepgram_live as _deepgram_live
 
 
 app.include_router(api)
+app.include_router(_mdt_api.router)
+app.include_router(_mdt_access_api.router)
+app.include_router(_mdt_capture_api.router)
+app.include_router(_mdt_transport_api.router)
+app.include_router(_mdt_control_api.router)
+app.include_router(_mdt_review_api.router)
+app.include_router(_mdt_draft_review_api.router)
+app.include_router(_mdt_generation_api.router)
+app.include_router(_mdt_guest_ui.router)
+app.include_router(_mdt_host_ui.router)
 app.include_router(_deepgram_live.router)
 
 # Register last: body accounting must run before CSRF or route form parsing.

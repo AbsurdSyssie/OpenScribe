@@ -1,0 +1,81 @@
+"""Content-free response and query bounds for MDT generation status."""
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from pydantic import ValidationError
+
+from app.models import GeneratedDocumentStatus
+from app.routes.mdt_generation_api import (
+    PatientDraftGenerationStatus,
+    PatientDraftGenerationStatusList,
+)
+from app.services import mdt_generation_status
+
+
+def test_status_projection_is_allowlisted_and_bounded():
+    meeting_id = uuid4()
+    patient_id = uuid4()
+    draft_id = uuid4()
+    created_at = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    row = PatientDraftGenerationStatus(
+        draft_id=draft_id, status="failed", created_at=created_at,
+    )
+    projection = PatientDraftGenerationStatusList(
+        meeting_id=meeting_id, patient_id=patient_id, items=[row],
+    )
+    assert set(projection.model_dump()) == {"meeting_id", "patient_id", "items"}
+    assert projection.items[0].status == "failed"
+    with pytest.raises(ValidationError):
+        PatientDraftGenerationStatus.model_validate({
+            "draft_id": draft_id, "status": "failed", "created_at": created_at,
+            "provider_error": "Synthetic secret detail",
+        })
+    assert PatientDraftGenerationStatus(draft_id=draft_id, status="processing", created_at=created_at).status == "processing"
+    with pytest.raises(ValidationError):
+        PatientDraftGenerationStatus(draft_id=draft_id, status="provider_submitted", created_at=created_at)
+
+
+def test_status_service_uses_review_scope_and_limits_query_to_25(monkeypatch):
+    owner = SimpleNamespace(id=uuid4())
+    root = SimpleNamespace(id=uuid4())
+    meeting_id = uuid4()
+    patient_id = uuid4()
+    created_at = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    document = SimpleNamespace(
+        id=uuid4(), status=GeneratedDocumentStatus.ready, created_at=created_at,
+    )
+    seen_scope = {}
+
+    def review_scope(db, **scope):
+        seen_scope.update(scope)
+        return root
+
+    class Result:
+        def all(self):
+            return [document]
+
+    class SessionStub:
+        statement = None
+
+        def execute(self, statement):
+            self.statement = statement
+            return Result()
+
+    monkeypatch.setattr(mdt_generation_status, "_review_scope", review_scope)
+    db = SessionStub()
+    result = mdt_generation_status.list_mdt_patient_generation_statuses(
+        db, owner=owner, transcript_id=root.id, meeting_id=meeting_id,
+        patient_id=patient_id,
+    )
+    assert seen_scope == {
+        "transcript_id": root.id, "meeting_id": meeting_id,
+        "patient_id": patient_id, "owner": owner, "guest": None,
+    }
+    assert db.statement._limit_clause.value == 25
+    assert list(db.statement.selected_columns.keys()) == ["id", "status", "created_at"]
+    assert result == {
+        "meeting_id": meeting_id, "patient_id": patient_id,
+        "items": [{"draft_id": document.id, "status": "ready", "created_at": created_at}],
+    }

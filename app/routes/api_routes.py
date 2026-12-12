@@ -2030,6 +2030,7 @@ def reveal_transcript_pii_entities(
     if (
         transcript is None
         or transcript.owner_user_id != context.user.id
+        or transcript.is_mdt
         or transcript_is_expired(transcript)
     ):
         raise AppError(

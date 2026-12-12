@@ -433,6 +433,30 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "legal_document_roots",
         "legal_document_versions",
         "legal_document_version_holds",
+        "mdt_meetings",
+        "mdt_patient_agenda_entries",
+        "mdt_invitations",
+        "mdt_waiting_entries",
+        "mdt_room_credentials",
+        "mdt_control_states",
+        "mdt_sources",
+        "mdt_source_roster_entries",
+        "mdt_audio_receipts",
+        "mdt_selection_timelines",
+        "mdt_patient_switch_events",
+        "mdt_transcription_results",
+        "mdt_result_assignment_revisions",
+        "mdt_patient_source_snapshots",
+        "mdt_patient_snapshot_segments",
+        "mdt_patient_snapshot_payloads",
+        "mdt_capture_clock_anchors",
+        "mdt_source_connections",
+        "mdt_meeting_template_preferences",
+        "mdt_patient_template_preferences",
+        "mdt_contribution_deletions",
+        "mdt_contribution_erased_ranges",
+        "mdt_contribution_erased_audio_ranges",
+        "mdt_contribution_snapshot_warnings",
         "capture_activity_leases",
         "clinical_entities",
         "clinical_entity_runs",
@@ -509,6 +533,12 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
     audit_indexes = {index["name"] for index in inspect(engine).get_indexes("security_audit_events")}
     assert "ix_security_audit_events_created_at" in audit_indexes
     inspector = inspect(engine)
+    mdt_flag = next(column for column in inspector.get_columns("transcripts") if column["name"] == "is_mdt")
+    assert mdt_flag["nullable"] is False
+    assert mdt_flag["default"] == "false"
+    for table, parent in (("mdt_meetings", "transcripts"), ("mdt_patient_agenda_entries", "mdt_meetings")):
+        root_fk = next(fk for fk in inspector.get_foreign_keys(table) if fk["referred_table"] == parent)
+        assert root_fk["options"]["ondelete"] == "CASCADE"
     assert "generation_trace_enabled" in {column["name"] for column in inspector.get_columns("users")}
     trace_checks = {item["name"] for item in inspector.get_check_constraints("generation_trace_events")}
     assert {"ck_generation_trace_state", "ck_generation_trace_lifetime", "ck_generation_trace_ordinal"} <= trace_checks
@@ -4364,10 +4394,9 @@ def test_deployed_draft_revision_upgrades_with_only_transfer_schema():
     config = alembic_config()
     deployed = "82bad342a6e1"
     transfer = "17a8b9c0d1e2"
-    head = "dc6a41fe32b7"
+    transfer_merge = "dc6a41fe32b7"
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == [head]
-    assert scripts.get_revision(head).down_revision == (transfer, deployed)
+    assert scripts.get_revision(transfer_merge).down_revision == (transfer, deployed)
     assert scripts.get_revision(transfer).down_revision == "05e6f7a8b9c0"
     assert scripts.get_revision(deployed).down_revision == "7ca9e231d4b0"
     assert scripts.get_revision("7ca9e231d4b0").down_revision == "06f7a8b9c0d1"
@@ -4405,12 +4434,12 @@ def test_deployed_draft_revision_upgrades_with_only_transfer_schema():
         SELECT text_encrypted, has_content, content_digest
         FROM transcript_versions WHERE id = :version
     """)
-    command.upgrade(config, "head")
+    command.upgrade(config, transfer_merge)
     assert current_tables() - production_tables == {
         "team_transfer_requests", "consultation_former_teams", "capture_activity_leases",
     }
     with engine.begin() as connection:
-        assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [head]
+        assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [transfer_merge]
         assert connection.execute(draft, data).one() == (
             True, 7, data["start"], data["last"], "synthetic-ack", "synthetic-draft",
         )

@@ -93,6 +93,7 @@ Third-party browser asset provenance, checksums, and licence locations are recor
 - Onboarding: `http://127.0.0.1:8080/onboarding`
 - MFA challenge: `http://127.0.0.1:8080/mfa/challenge`
 - User workspace and Scribe: `http://127.0.0.1:8080/workspace`
+- MDT agenda, room recording, and draft review at `http://127.0.0.1:8080/mdt`
 - Account: `http://127.0.0.1:8080/workspace/account`
 - Preferences: `http://127.0.0.1:8080/workspace/preferences`
 - Help: `http://127.0.0.1:8080/workspace/help`

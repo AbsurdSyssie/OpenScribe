@@ -81,6 +81,10 @@ from app.services.telehealth_partial import job_is_not_accepted_partial
 def _record_generation_trace_outcome(db: Session, *, attempt_id: UUID, validation: str | None = None, decision: str | None = None, error_code: str | None = None, not_dispatched: bool = False) -> None:
     """Best-effort, content-free trace outcome; generation remains authoritative."""
     try:
+        attempt = db.get(ProviderAttempt, attempt_id)
+        root = db.get(Transcript, attempt.transcript_id) if attempt and attempt.transcript_id else None
+        if root is not None and root.is_mdt:
+            return
         from app.services.generation_trace import record_outcome
         record_outcome(db, attempt_id=attempt_id, validation=validation, decision=decision, error_code=error_code, not_dispatched=not_dispatched)
     except Exception:
@@ -1650,6 +1654,26 @@ def update_generated_document_content(
     if document.status is not GeneratedDocumentStatus.ready:
         raise AppError(409, "conflict", "Generated document is not ready for editing")
 
+    return _apply_generated_document_content_update(db, actor, document, payload)
+
+
+def _apply_generated_document_content_update(
+    db: Session,
+    actor: User,
+    document: GeneratedDocument,
+    payload: GeneratedDocumentUpdateRequest,
+    *,
+    commit: bool = True,
+) -> GeneratedDocument:
+    """Apply established edit normalization to a document authorized by caller.
+
+    The ordinary route keeps its authorization checks and default commit
+    behavior in `update_generated_document_content`. MDT callers may supply
+    their already locked/authorized document and own the enclosing commit.
+    """
+    if document.status is not GeneratedDocumentStatus.ready:
+        raise AppError(409, "conflict", "Generated document is not ready for editing")
+
     expected_updated_at = payload.expected_updated_at
     if expected_updated_at.tzinfo is None:
         expected_updated_at = expected_updated_at.replace(tzinfo=timezone.utc)
@@ -1737,8 +1761,9 @@ def update_generated_document_content(
         document.is_edited = title_changed or edited_output_text != original_output_text
     document.last_edited_at = utcnow()
     db.add(document)
-    db.commit()
-    db.refresh(document)
+    if commit:
+        db.commit()
+        db.refresh(document)
     return document
 
 
@@ -2151,6 +2176,7 @@ def _persist_generation_usage_event(
     duration_ms: int | None = None,
     provider_duration_ms: int | None = None,
     status: str | None = None,
+    commit: bool = True,
 ) -> ProviderUsageEvent:
     usage_event = ProviderUsageEvent(
         id=uuid4(),
@@ -2175,8 +2201,11 @@ def _persist_generation_usage_event(
         provider_http_status=document.provider_http_status,
     )
     db.add(usage_event)
-    db.commit()
-    db.refresh(usage_event)
+    if commit:
+        db.commit()
+        db.refresh(usage_event)
+    else:
+        db.flush()
     return usage_event
 
 
@@ -2192,6 +2221,7 @@ def _record_generation_usage_event(
     duration_ms: int | None = None,
     provider_duration_ms: int | None = None,
     status: str | None = None,
+    commit: bool = True,
 ) -> None:
     _persist_generation_usage_event(
         db,
@@ -2204,18 +2234,20 @@ def _record_generation_usage_event(
         duration_ms=duration_ms,
         provider_duration_ms=provider_duration_ms,
         status=status,
+        commit=commit,
     )
-    _generation_usage_event(
-        event=event,
-        document=document,
-        config=config,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        total_tokens=total_tokens,
-        duration_ms=duration_ms,
-        provider_duration_ms=provider_duration_ms,
-        status=status,
-    )
+    if commit:
+        _generation_usage_event(
+            event=event,
+            document=document,
+            config=config,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_tokens=total_tokens,
+            duration_ms=duration_ms,
+            provider_duration_ms=provider_duration_ms,
+            status=status,
+        )
 
 
 def _translate_openai_generation_error(exc: Exception) -> AppError:
@@ -2398,6 +2430,8 @@ def _format_working_note_for_prompt(*, mode: TranscriptWorkingNoteMode | None, f
 
 
 def generated_document_llm_request_payload(db: Session, *, document: GeneratedDocument) -> dict | None:
+    if document.mdt_patient_source_snapshot_id is not None:
+        return None
     value = decrypt_json_for_owner(
         db,
         owner_user_id=document.owner_user_id,
@@ -2414,6 +2448,10 @@ def generated_document_llm_request_payload(db: Session, *, document: GeneratedDo
 
 
 def set_generated_document_llm_request_payload(db: Session, *, document: GeneratedDocument, plaintext: dict | None) -> None:
+    # MDT requests contain a reusable copy of contribution text. Keep them
+    # transient so deleting the source cannot leave an encrypted debug copy.
+    if document.mdt_patient_source_snapshot_id is not None:
+        plaintext = None
     document.llm_request_payload_json_encrypted = (
         encrypt_json_for_owner(
             db,
@@ -2429,6 +2467,8 @@ def set_generated_document_llm_request_payload(db: Session, *, document: Generat
 
 
 def generated_document_hallucination_check_debug(db: Session, *, document: GeneratedDocument) -> dict | None:
+    if document.mdt_patient_source_snapshot_id is not None:
+        return None
     if not document.hallucination_check_debug_json_encrypted:
         return None
     payload = decrypt_json_for_owner(
@@ -2443,6 +2483,8 @@ def generated_document_hallucination_check_debug(db: Session, *, document: Gener
 
 
 def set_generated_document_hallucination_check_debug(db: Session, *, document: GeneratedDocument, plaintext: dict | None) -> None:
+    if document.mdt_patient_source_snapshot_id is not None:
+        plaintext = None
     document.hallucination_check_debug_json_encrypted = (
         encrypt_json_for_owner(
             db,
@@ -4773,12 +4815,35 @@ def _initial_generation_reservation_strings(
     *,
     document: GeneratedDocument,
     transcript: Transcript,
+    mdt_snapshot_source_text: str | None = None,
 ) -> list[str]:
     """Return transient queue-time source/prompt strings for quota estimation.
 
     These values are already part of the document/transcript snapshots.  They
     are intentionally neither logged nor persisted by quota accounting.
     """
+    if document.mdt_patient_source_snapshot_id is not None:
+        if (document.transcript_version_id is not None or not isinstance(mdt_snapshot_source_text, str)
+                or not mdt_snapshot_source_text.strip()):
+            raise AppError(409, "mdt_snapshot_source_missing", "Saved MDT patient source is unavailable")
+        from app.models_mdt_snapshots import MDTPatientSourceSnapshot
+        snapshot = db.get(MDTPatientSourceSnapshot, document.mdt_patient_source_snapshot_id)
+        if (snapshot is None or snapshot.transcript_id != document.transcript_id
+                or snapshot.meeting_id is None):
+            raise AppError(409, "mdt_snapshot_source_missing", "Saved MDT patient source is unavailable")
+        from app.services.mdt_snapshots import read_mdt_patient_source_snapshot
+        saved_source = read_mdt_patient_source_snapshot(
+            db, actor_user_id=document.owner_user_id, transcript_id=document.transcript_id,
+            meeting_id=snapshot.meeting_id, snapshot_id=snapshot.id,
+        )
+        if saved_source["text"] != mdt_snapshot_source_text:
+            raise AppError(409, "mdt_snapshot_source_mismatch", "Saved MDT patient source is unavailable")
+        # MDT reservations use only the exact saved patient input and prompt.
+        # They never fall through to transcript, working note, dictation or
+        # ordinary generation source helpers.
+        return [mdt_snapshot_source_text, _prompt_snapshot_text_for_document(db, document=document)]
+    if mdt_snapshot_source_text is not None:
+        raise AppError(409, "mdt_snapshot_source_mismatch", "Saved MDT patient source is unavailable")
     transcript_version = db.get(TranscriptVersion, document.transcript_version_id)
     source_text = transcript_version_text(db, transcript_version=transcript_version) if transcript_version is not None else ""
     strings = [source_text, _prompt_snapshot_text_for_document(db, document=document)]
@@ -4808,6 +4873,7 @@ def _flush_generated_document_with_quota(
     document: GeneratedDocument,
     transcript: Transcript,
     config: TeamLlmConfig,
+    mdt_snapshot_source_text: str | None = None,
 ) -> tuple[GeneratedDocument, UUID]:
     """Flush ordinary generation, reservation, and outbox without committing.
 
@@ -4825,7 +4891,10 @@ def _flush_generated_document_with_quota(
         nominal_cap=nominal_output_cap,
     )
     reserved_units = estimate_token_reservation(
-        _initial_generation_reservation_strings(db, document=document, transcript=transcript),
+        _initial_generation_reservation_strings(
+            db, document=document, transcript=transcript,
+            mdt_snapshot_source_text=mdt_snapshot_source_text,
+        ),
         max_completion_tokens=output_cap,
     )
     now = utcnow()
@@ -5018,7 +5087,8 @@ def _new_ordinary_generated_document(
     return generated_document
 
 
-def _main_generation_attempt(db: Session, *, document_id: UUID, lock: bool = False) -> ProviderAttempt | None:
+def _main_generation_attempt(db: Session, *, document_id: UUID, lock: bool = False,
+                             refresh: bool = False) -> ProviderAttempt | None:
     statement = select(ProviderAttempt).where(
         ProviderAttempt.correlation_id == document_id,
         ProviderAttempt.attempt_kind == AttemptKind.llm_generation,
@@ -5027,6 +5097,8 @@ def _main_generation_attempt(db: Session, *, document_id: UUID, lock: bool = Fal
         ProviderAttempt.attempt_number.desc(),
     ).limit(1)
     if lock:
+        if refresh:
+            statement = statement.execution_options(populate_existing=True)
         statement = statement.with_for_update()
     return db.scalar(statement)
 
@@ -5949,6 +6021,54 @@ def _redacted_working_note_text_for_document(
     return ""
 
 
+def _lock_and_validate_mdt_claim_source(
+    db: Session, *, identity: GeneratedDocument, owner: User, transcript: Transcript,
+    snapshot_id: UUID, source_fingerprint: str | None,
+) -> None:
+    from app.services.mdt_generation_preparation import lock_mdt_patient_source_for_claim
+    from app.services.mdt_rooms import _meeting_scope
+    from app.services.mdt_snapshots import read_mdt_patient_source_snapshot
+
+    root, meeting = _meeting_scope(db, owner=owner, transcript_id=transcript.id, lock=True)
+    if (not root.is_mdt or root.owner_user_id != owner.id or root.team_id != owner.team_id
+            or identity.owner_user_id != owner.id or identity.team_id != root.team_id
+            or identity.transcript_id != root.id or identity.retention_expires_at != root.retention_expires_at
+            or identity.mdt_patient_source_snapshot_id != snapshot_id):
+        raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+    lock_mdt_patient_source_for_claim(
+        db, snapshot_id=snapshot_id, transcript_id=root.id, meeting_id=meeting.id,
+    )
+    source = read_mdt_patient_source_snapshot(
+        db, actor_user_id=owner.id, transcript_id=root.id,
+        meeting_id=meeting.id, snapshot_id=snapshot_id,
+    )
+    if source.get("source_fingerprint") != source_fingerprint:
+        raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+
+
+def _mdt_claim_binding(document: GeneratedDocument, attempt: ProviderAttempt) -> tuple[object, ...]:
+    return (
+        tuple((column.key, getattr(document, column.key)) for column in document.__table__.columns),
+        tuple((column.key, getattr(attempt, column.key)) for column in attempt.__table__.columns),
+    )
+
+
+def _assert_mdt_claim_live(db: Session, *, owner: User, transcript: Transcript,
+                           document: GeneratedDocument, attempt: ProviderAttempt) -> None:
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+
+    now = utcnow()
+    if (owner.is_system_admin or owner.status.value != "active"
+            or owner.team_id != transcript.team_id or document.team_id != transcript.team_id
+            or transcript.retention_expires_at <= now or document.retention_expires_at <= now
+            or attempt.status is not AttemptStatus.reserved
+            or attempt.reservation_valid_until <= now):
+        raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+    assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+
+
 def _claim_generated_document_for_dispatch(
     db: Session,
     *,
@@ -5957,6 +6077,10 @@ def _claim_generated_document_for_dispatch(
     system_message: str,
     user_message: str,
     output_token_cap: int | None,
+    mdt_snapshot_id: UUID | None = None,
+    mdt_source_fingerprint: str | None = None,
+    mdt_attempt_id: UUID | None = None,
+    mdt_claim_binding: tuple[object, ...] | None = None,
 ) -> GeneratedDocument | None:
     """Atomically claim queued main generation after reversible preparation."""
     # Match root-deletion lock order.  Read identity first only to discover
@@ -5965,37 +6089,82 @@ def _claim_generated_document_for_dispatch(
     if identity is None:
         db.rollback()
         return None
-    owner = db.scalar(select(User).where(User.id == identity.owner_user_id).with_for_update())
+    owner_statement = select(User).where(User.id == identity.owner_user_id)
+    if mdt_snapshot_id is not None:
+        owner_statement = owner_statement.execution_options(populate_existing=True)
+    owner = db.scalar(owner_statement.with_for_update())
     if owner is None:
         db.rollback()
         return None
-    transcript = db.scalar(select(Transcript).where(Transcript.id == identity.transcript_id).with_for_update())
+    transcript_statement = select(Transcript).where(Transcript.id == identity.transcript_id)
+    if mdt_snapshot_id is not None:
+        transcript_statement = transcript_statement.execution_options(populate_existing=True)
+    transcript = db.scalar(transcript_statement.with_for_update())
     if transcript is None:
         db.rollback()
         return None
-    document = db.scalar(select(GeneratedDocument).where(GeneratedDocument.id == document_id).with_for_update())
+    if mdt_snapshot_id is not None:
+        try:
+            _lock_and_validate_mdt_claim_source(
+                db, identity=identity, owner=owner, transcript=transcript,
+                snapshot_id=mdt_snapshot_id, source_fingerprint=mdt_source_fingerprint,
+            )
+        except Exception:
+            db.rollback()
+            raise
+    document_statement = select(GeneratedDocument).where(GeneratedDocument.id == document_id)
+    if mdt_snapshot_id is not None:
+        document_statement = document_statement.execution_options(populate_existing=True)
+    document = db.scalar(document_statement.with_for_update())
     if document is None or document.status is not GeneratedDocumentStatus.queued:
         db.rollback()
         return None
     if document.owner_user_id != owner.id or document.transcript_id != transcript.id:
         db.rollback()
         return None
-    cap = output_token_cap or NOTE_GENERATION_LENGTH_TOKEN_CAPS[DEFAULT_NOTE_GENERATION_LENGTH]
-    required_units = estimate_token_reservation((system_message, user_message), max_completion_tokens=cap)
+    if mdt_snapshot_id is not None and (
+        document.team_id != transcript.team_id
+        or document.retention_expires_at != transcript.retention_expires_at
+    ):
+        db.rollback()
+        raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+    if mdt_snapshot_id is not None:
+        snapshot = document.generation_snapshot_json
+        if (not transcript.is_mdt or document.mdt_patient_source_snapshot_id != mdt_snapshot_id
+                or document.transcript_version_id is not None
+                or not isinstance(snapshot, dict)
+                or snapshot.get("mdt_patient_source_fingerprint") != mdt_source_fingerprint):
+            db.rollback()
+            raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
     try:
         # This helper re-locks owner then locks attempt, preserving User ->
         # Transcript -> Document -> ProviderAttempt order.
-        attempt_identity = _main_generation_attempt(db, document_id=document_id)
+        attempt_identity = _main_generation_attempt(
+            db, document_id=document_id, lock=True, refresh=mdt_snapshot_id is not None,
+        )
         if attempt_identity is None or attempt_identity.status is not AttemptStatus.reserved:
             db.rollback()
             return None
+        if mdt_snapshot_id is not None and (
+            mdt_attempt_id != attempt_identity.id
+            or attempt_identity.reservation_valid_until <= utcnow()
+            or mdt_claim_binding is None
+            or _mdt_claim_binding(document, attempt_identity) != mdt_claim_binding
+        ):
+            db.rollback()
+            raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+        cap = output_token_cap or NOTE_GENERATION_LENGTH_TOKEN_CAPS[DEFAULT_NOTE_GENERATION_LENGTH]
+        required_units = estimate_token_reservation((system_message, user_message), max_completion_tokens=cap)
         attempt = increase_provider_attempt_reservation(db, attempt_id=attempt_identity.id, required_units=required_units)
     except Exception:
         db.rollback()
         raise
     require_supported_execution_context()
     now = utcnow()
-    set_generated_document_llm_request_payload(db, document=document, plaintext=llm_request_payload)
+    set_generated_document_llm_request_payload(
+        db, document=document,
+        plaintext=None if mdt_snapshot_id is not None else llm_request_payload,
+    )
     document.status = GeneratedDocumentStatus.processing
     document.validated_draft_at = None
     document.started_at = document.started_at or now
@@ -6010,6 +6179,13 @@ def _claim_generated_document_for_dispatch(
     document.estimated_cost_usd = None
     document.duration_ms = None
     document.provider_duration_ms = None
+    if mdt_snapshot_id is not None:
+        try:
+            _assert_mdt_claim_live(db, owner=owner, transcript=transcript,
+                                   document=document, attempt=attempt)
+        except Exception:
+            db.rollback()
+            raise
     mark_provider_attempt_submitted(
         db,
         attempt_id=attempt.id,
@@ -6026,6 +6202,10 @@ def _claim_generated_document_for_preflight_backup(
     db: Session, *, document_id: UUID, backup_config: TeamLlmConfig,
     backup_adapter: LlmAdapterKind, backup_base_url: str, backup_provider_config: dict[str, object],
     backup_request: dict[str, object],
+    mdt_snapshot_id: UUID | None = None,
+    mdt_source_fingerprint: str | None = None,
+    mdt_attempt_id: UUID | None = None,
+    mdt_claim_binding: tuple[object, ...] | None = None,
 ) -> tuple[GeneratedDocument | None, UUID | None]:
     """Switch an unsubmitted primary reservation to one preflighted backup."""
     # Fail before cancelling/replacing reservations if this worker cannot run
@@ -6036,19 +6216,56 @@ def _claim_generated_document_for_preflight_backup(
     if identity is None:
         db.rollback()
         return None, None
-    owner = db.scalar(select(User).where(User.id == identity.owner_user_id).with_for_update())
-    transcript = db.scalar(select(Transcript).where(Transcript.id == identity.transcript_id).with_for_update())
-    document = db.scalar(select(GeneratedDocument).where(GeneratedDocument.id == document_id).with_for_update())
+    owner_statement = select(User).where(User.id == identity.owner_user_id)
+    transcript_statement = select(Transcript).where(Transcript.id == identity.transcript_id)
+    if mdt_snapshot_id is not None:
+        owner_statement = owner_statement.execution_options(populate_existing=True)
+        transcript_statement = transcript_statement.execution_options(populate_existing=True)
+    owner = db.scalar(owner_statement.with_for_update())
+    transcript = db.scalar(transcript_statement.with_for_update())
+    if owner is not None and transcript is not None and mdt_snapshot_id is not None:
+        try:
+            _lock_and_validate_mdt_claim_source(
+                db, identity=identity, owner=owner, transcript=transcript,
+                snapshot_id=mdt_snapshot_id, source_fingerprint=mdt_source_fingerprint,
+            )
+        except Exception:
+            db.rollback()
+            raise
+    document_statement = select(GeneratedDocument).where(GeneratedDocument.id == document_id)
+    if mdt_snapshot_id is not None:
+        document_statement = document_statement.execution_options(populate_existing=True)
+    document = db.scalar(document_statement.with_for_update())
     if (owner is None or transcript is None or document is None
         or document.status is not GeneratedDocumentStatus.queued
         or transcript.owner_user_id != document.owner_user_id
-        or transcript.retention_expires_at <= utcnow()):
+        or transcript.retention_expires_at <= utcnow()
+        or (mdt_snapshot_id is not None and (
+            document.team_id != transcript.team_id
+            or document.retention_expires_at != transcript.retention_expires_at
+        ))):
         db.rollback()
         return None, None
-    primary = _main_generation_attempt(db, document_id=document.id, lock=True)
+    if mdt_snapshot_id is not None:
+        snapshot = document.generation_snapshot_json
+        if (document.mdt_patient_source_snapshot_id != mdt_snapshot_id
+                or not isinstance(snapshot, dict)
+                or snapshot.get("mdt_patient_source_fingerprint") != mdt_source_fingerprint):
+            db.rollback()
+            raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+    primary = _main_generation_attempt(
+        db, document_id=document.id, lock=True, refresh=mdt_snapshot_id is not None,
+    )
     if primary is None or primary.status is not AttemptStatus.reserved:
         db.rollback()
         return None, None
+    if mdt_snapshot_id is not None and (
+        mdt_attempt_id != primary.id or primary.reservation_valid_until <= utcnow()
+        or mdt_claim_binding is None
+        or _mdt_claim_binding(document, primary) != mdt_claim_binding
+    ):
+        db.rollback()
+        raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
     cap = _request_output_token_cap(backup_request) or NOTE_GENERATION_LENGTH_TOKEN_CAPS[DEFAULT_NOTE_GENERATION_LENGTH]
     if isinstance(backup_request.get("messages"), list):
         texts = tuple(str(item.get("content", "")) for item in backup_request["messages"] if isinstance(item, dict))
@@ -6083,6 +6300,13 @@ def _claim_generated_document_for_preflight_backup(
     document.status = GeneratedDocumentStatus.processing
     document.started_at = document.started_at or now
     document.completed_at = None
+    if mdt_snapshot_id is not None:
+        try:
+            _assert_mdt_claim_live(db, owner=owner, transcript=transcript,
+                                   document=document, attempt=child)
+        except Exception:
+            db.rollback()
+            raise
     mark_provider_attempt_submitted(
         db, attempt_id=child.id,
         deadline_at=now + timedelta(seconds=GENERATION_PROVIDER_DEADLINE_SECONDS), now=now,
@@ -6187,7 +6411,8 @@ def _checkpoint_validated_structured_draft(db: Session, *, document: GeneratedDo
     text = _render_structured_sections_text(restored_sections)
     set_generated_document_text(db, document=document, field="original_output_text_encrypted", plaintext=text)
     set_generated_document_text(db, document=document, field="edited_output_text_encrypted", plaintext=text)
-    document.title = reidentify_text(title, phi_index=phi_index)[:255]
+    if document.mdt_patient_source_snapshot_id is None:
+        document.title = reidentify_text(title, phi_index=phi_index)[:255]
     for existing in list(document.sections):
         db.delete(existing)
     db.flush()
@@ -6229,7 +6454,9 @@ def _fail_generated_document_after_submit(
     document.provider_error_code = (exc.details or {}).get("provider_error_code") if exc is not None else None
     if include_provider_http_status:
         document.provider_http_status = (exc.details or {}).get("provider_http_status") if exc is not None else None
-    if output_redacted is not None:
+    if document.mdt_patient_source_snapshot_id is not None:
+        document.failed_provider_output_redacted_encrypted = None
+    elif output_redacted is not None:
         set_generated_document_text(
             db,
             document=document,
@@ -6929,242 +7156,292 @@ def _process_generated_document_impl(db: Session, *, document_id: UUID) -> Gener
     if document is None:
         raise AppError(404, "not_found", "Generated document not found", {"resource": "generated_document", "generated_document_id": str(document_id)})
     live_transcript = db.get(Transcript, document.transcript_id)
+    if live_transcript is not None and (
+        live_transcript.is_mdt or document.mdt_patient_source_snapshot_id is not None
+    ):
+        document = db.scalar(select(GeneratedDocument).where(
+            GeneratedDocument.id == document_id,
+        ).execution_options(populate_existing=True))
+        if document is None:
+            raise AppError(404, "not_found", "Generated document not found", {"resource": "generated_document", "generated_document_id": str(document_id)})
+        live_transcript = db.scalar(select(Transcript).where(
+            Transcript.id == document.transcript_id,
+        ).execution_options(populate_existing=True))
     if live_transcript is None or transcript_is_expired(live_transcript):
         raise AppError(404, "not_found", "Transcript not found", {"resource": "transcript", "transcript_id": str(document.transcript_id)})
     if document.status in {GeneratedDocumentStatus.ready, GeneratedDocumentStatus.failed}:
         return document
-    if _split_regeneration_metadata(document) is not None:
-        return _process_split_regenerated_document(db, document=document)
-    failed_document = _refresh_document_transcript_snapshot_when_ready(db, document=document)
-    if failed_document is not None:
-        return failed_document
+    if live_transcript.is_mdt != (document.mdt_patient_source_snapshot_id is not None):
+        raise AppError(409, "mdt_generation_worker_unavailable", "MDT draft processing is not enabled")
+    mdt_snapshot_id = None
+    mdt_source_fingerprint = None
+    if live_transcript.is_mdt:
+        if (document.mdt_patient_source_snapshot_id is None
+                or document.transcript_version_id is not None
+                or document.generator_type is not GeneratedDocumentGeneratorType.template):
+            raise AppError(409, "mdt_generation_worker_unavailable", "MDT draft processing is not enabled")
+        from app.services.mdt_generation_preparation import prepare_mdt_generation_messages
 
-    config = _resolve_runtime_llm_config(db, document=document)
-    transcript_version = db.get(TranscriptVersion, document.transcript_version_id)
-    if transcript_version is None:
-        raise AppError(422, "business_rule_violation", "Transcript snapshot is missing for this generated document")
-    if not document.model_used:
-        raise AppError(422, "business_rule_violation", "No resolved LLM model is stored for this generated document")
-    redaction_run = ensure_redaction_run_for_transcript_version(
-        db, transcript_version=transcript_version, serialize_flat_redaction=True,
-    )
-    document.redaction_run_id = redaction_run.id
-    dictation_text = _dictation_text_for_generated_document(
-        db,
-        document=document,
-        transcript=live_transcript,
-    )
-    transcript_text, dictation_text, extra_phi_index, base_phi_index = _redacted_generation_source_texts(
-        db,
-        transcript_version=transcript_version,
-        redaction_run=redaction_run,
-        dictation_text=dictation_text,
-    )
-    transcript_text, dictation_text, manual_phi_index = _apply_manual_pii_redaction(
-        db,
-        transcript_id=document.transcript_id,
-        owner_user_id=document.owner_user_id,
-        transcript_text=transcript_text,
-        dictation_text=dictation_text,
-        start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
-    )
-    extra_phi_index.extend(manual_phi_index)
-
-    diarised_transcript = False
-    if transcript_version.structured_turns_encrypted is not None:
-        diarised_text = render_redacted_diarised_transcript(
-            db,
-            version=transcript_version,
-            redacted_text=transcript_text,
-            phi_index=[
-                item
-                for item in [*base_phi_index, *manual_phi_index]
-                if isinstance(item.get("placeholder"), str)
-                and item["placeholder"] in transcript_text
-            ],
+        prepared = prepare_mdt_generation_messages(
+            db, actor_user_id=document.owner_user_id, document_id=document.id,
         )
-        if diarised_text is None:
-            raise AppError(409, "diarised_redaction_mapping_failed", "Speaker labels could not be safely mapped through redaction")
-        transcript_text = diarised_text
-        diarised_transcript = True
-
-    adapter_kind = LlmAdapterKind(document.llm_adapter_kind or config.adapter_kind.value)
-    output_token_cap: int | None = None
-    response_json_schema: dict[str, object] | None = None
-    if document.generator_type is GeneratedDocumentGeneratorType.template:
+        fresh_document = db.scalar(select(GeneratedDocument).where(
+            GeneratedDocument.id == document.id,
+        ).execution_options(populate_existing=True))
+        fresh_attempt = db.scalar(select(ProviderAttempt).where(
+            ProviderAttempt.id == prepared.attempt_id,
+        ).execution_options(populate_existing=True))
+        if (fresh_document is None or fresh_attempt is None
+                or _mdt_claim_binding(fresh_document, fresh_attempt) != prepared.claim_binding):
+            raise AppError(409, "mdt_generation_claim_changed", "MDT draft preparation must be retried")
+        document = fresh_document
+        config = _resolve_runtime_llm_config(db, document=document)
+        mdt_snapshot_id = prepared.snapshot_id
+        mdt_source_fingerprint = prepared.source_fingerprint
+        transcript_text = prepared.redacted_source
+        dictation_text = ""
+        working_note_text = ""
+        base_phi_index = []
+        extra_phi_index = prepared.phi_index
         note_generation_options = _note_generation_options_from_document(db, document=document)
         output_token_cap = _note_generation_output_token_cap(note_generation_options)
-        detail_guidance = _note_generation_detail_guidance(note_generation_options)
-        working_note_text = _redacted_working_note_text_for_document(
+        response_json_schema = prepared.response_json_schema
+        adapter_kind = LlmAdapterKind(document.llm_adapter_kind or config.adapter_kind.value)
+        system_message = prepared.system_message
+        user_message = prepared.user_message
+    else:
+        if _split_regeneration_metadata(document) is not None:
+            return _process_split_regenerated_document(db, document=document)
+        failed_document = _refresh_document_transcript_snapshot_when_ready(db, document=document)
+        if failed_document is not None:
+            return failed_document
+
+        config = _resolve_runtime_llm_config(db, document=document)
+        transcript_version = db.get(TranscriptVersion, document.transcript_version_id)
+        if transcript_version is None:
+            raise AppError(422, "business_rule_violation", "Transcript snapshot is missing for this generated document")
+        if not document.model_used:
+            raise AppError(422, "business_rule_violation", "No resolved LLM model is stored for this generated document")
+        redaction_run = ensure_redaction_run_for_transcript_version(
+            db, transcript_version=transcript_version, serialize_flat_redaction=True,
+        )
+        document.redaction_run_id = redaction_run.id
+        dictation_text = _dictation_text_for_generated_document(
             db,
             document=document,
-            redaction_run=redaction_run,
-            extra_phi_index=extra_phi_index,
+            transcript=live_transcript,
         )
-        previous_note_text = _redacted_regeneration_source_output(
+        transcript_text, dictation_text, extra_phi_index, base_phi_index = _redacted_generation_source_texts(
             db,
-            document=document,
+            transcript_version=transcript_version,
             redaction_run=redaction_run,
-            extra_phi_index=extra_phi_index,
+            dictation_text=dictation_text,
         )
-        steering_text = _redacted_generation_steering(
-            db,
-            document=document,
-            redaction_run=redaction_run,
-            extra_phi_index=extra_phi_index,
-        )
-        prompt_text = _prompt_snapshot_text_for_document(db, document=document)
-        if not prompt_text:
-            raise AppError(422, "business_rule_violation", "Template snapshot is missing for this generated document")
-        template_config = _document_template_config(db, document=document)
-        structured_context_json = generated_document_structured_context(db, document=document)
-        if document.document_mode is TemplateMode.structured:
-            if template_config is None:
-                raise AppError(422, "business_rule_violation", "Structured template config is missing for this generated document")
-            response_json_schema = _structured_note_response_json_schema(
-                template_config,
-                enterprise_compatible=adapter_kind is LlmAdapterKind.gemini_enterprise,
-            )
-            redacted_structured_context, structured_phi_index = _redact_dynamic_prompt_value(
-                db,
-                structured_context_json,
-                team_id=document.team_id,
-                start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
-            )
-            extra_phi_index.extend(structured_phi_index)
-            if not isinstance(redacted_structured_context, dict):
-                raise AppError(500, "redaction_failed", "Structured context redaction changed shape")
-            context_lines: list[str] = []
-            for section in sorted(template_config.sections, key=lambda item: item.section_order):
-                raw_prefill_value = redacted_structured_context.get(section.section_key, [])
-                if isinstance(raw_prefill_value, list):
-                    prefill_lines = [str(item).strip() for item in raw_prefill_value if isinstance(item, str) and item.strip()]
-                elif isinstance(raw_prefill_value, str) and raw_prefill_value.strip():
-                    prefill_lines = [raw_prefill_value.strip()]
-                else:
-                    prefill_lines = []
-                if prefill_lines:
-                    prefill_text = "\n".join(prefill_lines)
-                    prefill_text, _, manual_prefill_phi_index = _apply_manual_pii_redaction(
-                        db,
-                        transcript_id=document.transcript_id,
-                        owner_user_id=document.owner_user_id,
-                        transcript_text=prefill_text,
-                        dictation_text="",
-                        start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
-                    )
-                    extra_phi_index.extend(manual_prefill_phi_index)
-                    context_lines.append(f'- "{section.section_key}": {prefill_text}')
-            context_block = "\n".join(context_lines).strip()
-            prompt_with_context = prompt_text
-            if context_block:
-                prompt_with_context = f"{prompt_with_context}\n\nExisting section context to preserve or refine:\n{context_block}"
-            system_message, user_message = _build_structured_template_generation_messages(
-                template_name=document.source_template_name,
-                global_instruction=prompt_with_context,
-                transcript_text=transcript_text,
-                dictation_text=dictation_text,
-                template_config=template_config,
-                working_note_text=working_note_text,
-                detail_guidance=detail_guidance,
-                schema_driven=adapter_kind is LlmAdapterKind.gemini_enterprise,
-                previous_note_text=previous_note_text,
-                steering_text=steering_text,
-                diarised_transcript=diarised_transcript,
-            )
-        else:
-            response_json_schema = _freeform_note_response_json_schema()
-            system_message, user_message = _build_template_generation_messages(
-                template_name=document.source_template_name,
-                prompt_text=prompt_text,
-                transcript_text=transcript_text,
-                dictation_text=dictation_text,
-                working_note_text=working_note_text,
-                detail_guidance=detail_guidance,
-                previous_note_text=previous_note_text,
-                steering_text=steering_text,
-                diarised_transcript=diarised_transcript,
-            )
-    elif document.generator_type is GeneratedDocumentGeneratorType.followup:
-        working_note_text = _redacted_working_note_text_for_document(
-            db,
-            document=document,
-            redaction_run=redaction_run,
-            extra_phi_index=extra_phi_index,
-        )
-        follow_up_prompt_text = generated_document_text(db, document=document, field="follow_up_prompt_text").strip()
-        if not follow_up_prompt_text:
-            raise AppError(422, "business_rule_violation", "Follow-up prompt text is missing for this generated document")
-        redacted_follow_up_prompt_text, follow_up_phi_index = _redact_dynamic_prompt_text(
-            db,
-            follow_up_prompt_text,
-            team_id=document.team_id,
-            start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
-        )
-        extra_phi_index.extend(follow_up_phi_index)
-        prompt_text_redacted, _, manual_prompt_phi_index = _apply_manual_pii_redaction(
+        transcript_text, dictation_text, manual_phi_index = _apply_manual_pii_redaction(
             db,
             transcript_id=document.transcript_id,
             owner_user_id=document.owner_user_id,
-            transcript_text=redacted_follow_up_prompt_text or "",
-            dictation_text="",
+            transcript_text=transcript_text,
+            dictation_text=dictation_text,
             start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
         )
-        extra_phi_index.extend(manual_prompt_phi_index)
-        steering_text_redacted = _redacted_generation_steering(
-            db,
-            document=document,
-            redaction_run=redaction_run,
-            extra_phi_index=extra_phi_index,
-        )
-        if steering_text_redacted:
-            prompt_text_redacted = (
-                f"{prompt_text_redacted}{GENERATION_STEERING_MARKER}"
-                f"{steering_text_redacted}"
+        extra_phi_index.extend(manual_phi_index)
+
+        diarised_transcript = False
+        if transcript_version.structured_turns_encrypted is not None:
+            diarised_text = render_redacted_diarised_transcript(
+                db,
+                version=transcript_version,
+                redacted_text=transcript_text,
+                phi_index=[
+                    item
+                    for item in [*base_phi_index, *manual_phi_index]
+                    if isinstance(item.get("placeholder"), str)
+                    and item["placeholder"] in transcript_text
+                ],
             )
-        system_message, user_message = _build_followup_generation_messages(
-            transcript_text=transcript_text,
-            follow_up_prompt_text=prompt_text_redacted,
-            dictation_text=dictation_text,
-            working_note_text=working_note_text,
-            diarised_transcript=diarised_transcript,
-        )
-    elif document.generator_type is GeneratedDocumentGeneratorType.quick_action:
-        working_note_text = _redacted_working_note_text_for_document(
-            db,
-            document=document,
-            redaction_run=redaction_run,
-            extra_phi_index=extra_phi_index,
-        )
-        prompt_text = _prompt_snapshot_text_for_document(db, document=document)
-        if not prompt_text:
-            raise AppError(422, "business_rule_violation", "Quick action snapshot is missing for this generated document")
-        quick_action_prompt_text = prompt_text
-        quick_action_context_text = ""
-        if QUICK_ACTION_CONTEXT_MARKER in prompt_text:
-            quick_action_prompt_text, quick_action_context_text = prompt_text.split(QUICK_ACTION_CONTEXT_MARKER, 1)
-        prompt_text_redacted = quick_action_prompt_text
-        steering_text_redacted = _redacted_generation_steering(
-            db,
-            document=document,
-            redaction_run=redaction_run,
-            extra_phi_index=extra_phi_index,
-            legacy_text=quick_action_context_text,
-        )
-        if steering_text_redacted:
-            prompt_text_redacted = (
-                f"{prompt_text_redacted}{GENERATION_STEERING_MARKER}"
-                f"{steering_text_redacted}"
+            if diarised_text is None:
+                raise AppError(409, "diarised_redaction_mapping_failed", "Speaker labels could not be safely mapped through redaction")
+            transcript_text = diarised_text
+            diarised_transcript = True
+
+        adapter_kind = LlmAdapterKind(document.llm_adapter_kind or config.adapter_kind.value)
+        output_token_cap: int | None = None
+        response_json_schema: dict[str, object] | None = None
+        if document.generator_type is GeneratedDocumentGeneratorType.template:
+            note_generation_options = _note_generation_options_from_document(db, document=document)
+            output_token_cap = _note_generation_output_token_cap(note_generation_options)
+            detail_guidance = _note_generation_detail_guidance(note_generation_options)
+            working_note_text = _redacted_working_note_text_for_document(
+                db,
+                document=document,
+                redaction_run=redaction_run,
+                extra_phi_index=extra_phi_index,
             )
-        system_message, user_message = _build_quick_action_generation_messages(
-            transcript_text=transcript_text,
-            quick_action_text=prompt_text_redacted,
-            dictation_text=dictation_text,
-            working_note_text=working_note_text,
-            diarised_transcript=diarised_transcript,
-        )
-    else:  # pragma: no cover
-        raise AppError(422, "business_rule_violation", "Unsupported generated document type", {"generator_type": document.generator_type.value})
+            previous_note_text = _redacted_regeneration_source_output(
+                db,
+                document=document,
+                redaction_run=redaction_run,
+                extra_phi_index=extra_phi_index,
+            )
+            steering_text = _redacted_generation_steering(
+                db,
+                document=document,
+                redaction_run=redaction_run,
+                extra_phi_index=extra_phi_index,
+            )
+            prompt_text = _prompt_snapshot_text_for_document(db, document=document)
+            if not prompt_text:
+                raise AppError(422, "business_rule_violation", "Template snapshot is missing for this generated document")
+            template_config = _document_template_config(db, document=document)
+            structured_context_json = generated_document_structured_context(db, document=document)
+            if document.document_mode is TemplateMode.structured:
+                if template_config is None:
+                    raise AppError(422, "business_rule_violation", "Structured template config is missing for this generated document")
+                response_json_schema = _structured_note_response_json_schema(
+                    template_config,
+                    enterprise_compatible=adapter_kind is LlmAdapterKind.gemini_enterprise,
+                )
+                redacted_structured_context, structured_phi_index = _redact_dynamic_prompt_value(
+                    db,
+                    structured_context_json,
+                    team_id=document.team_id,
+                    start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
+                )
+                extra_phi_index.extend(structured_phi_index)
+                if not isinstance(redacted_structured_context, dict):
+                    raise AppError(500, "redaction_failed", "Structured context redaction changed shape")
+                context_lines: list[str] = []
+                for section in sorted(template_config.sections, key=lambda item: item.section_order):
+                    raw_prefill_value = redacted_structured_context.get(section.section_key, [])
+                    if isinstance(raw_prefill_value, list):
+                        prefill_lines = [str(item).strip() for item in raw_prefill_value if isinstance(item, str) and item.strip()]
+                    elif isinstance(raw_prefill_value, str) and raw_prefill_value.strip():
+                        prefill_lines = [raw_prefill_value.strip()]
+                    else:
+                        prefill_lines = []
+                    if prefill_lines:
+                        prefill_text = "\n".join(prefill_lines)
+                        prefill_text, _, manual_prefill_phi_index = _apply_manual_pii_redaction(
+                            db,
+                            transcript_id=document.transcript_id,
+                            owner_user_id=document.owner_user_id,
+                            transcript_text=prefill_text,
+                            dictation_text="",
+                            start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
+                        )
+                        extra_phi_index.extend(manual_prefill_phi_index)
+                        context_lines.append(f'- "{section.section_key}": {prefill_text}')
+                context_block = "\n".join(context_lines).strip()
+                prompt_with_context = prompt_text
+                if context_block:
+                    prompt_with_context = f"{prompt_with_context}\n\nExisting section context to preserve or refine:\n{context_block}"
+                system_message, user_message = _build_structured_template_generation_messages(
+                    template_name=document.source_template_name,
+                    global_instruction=prompt_with_context,
+                    transcript_text=transcript_text,
+                    dictation_text=dictation_text,
+                    template_config=template_config,
+                    working_note_text=working_note_text,
+                    detail_guidance=detail_guidance,
+                    schema_driven=adapter_kind is LlmAdapterKind.gemini_enterprise,
+                    previous_note_text=previous_note_text,
+                    steering_text=steering_text,
+                    diarised_transcript=diarised_transcript,
+                )
+            else:
+                response_json_schema = _freeform_note_response_json_schema()
+                system_message, user_message = _build_template_generation_messages(
+                    template_name=document.source_template_name,
+                    prompt_text=prompt_text,
+                    transcript_text=transcript_text,
+                    dictation_text=dictation_text,
+                    working_note_text=working_note_text,
+                    detail_guidance=detail_guidance,
+                    previous_note_text=previous_note_text,
+                    steering_text=steering_text,
+                    diarised_transcript=diarised_transcript,
+                )
+        elif document.generator_type is GeneratedDocumentGeneratorType.followup:
+            working_note_text = _redacted_working_note_text_for_document(
+                db,
+                document=document,
+                redaction_run=redaction_run,
+                extra_phi_index=extra_phi_index,
+            )
+            follow_up_prompt_text = generated_document_text(db, document=document, field="follow_up_prompt_text").strip()
+            if not follow_up_prompt_text:
+                raise AppError(422, "business_rule_violation", "Follow-up prompt text is missing for this generated document")
+            redacted_follow_up_prompt_text, follow_up_phi_index = _redact_dynamic_prompt_text(
+                db,
+                follow_up_prompt_text,
+                team_id=document.team_id,
+                start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
+            )
+            extra_phi_index.extend(follow_up_phi_index)
+            prompt_text_redacted, _, manual_prompt_phi_index = _apply_manual_pii_redaction(
+                db,
+                transcript_id=document.transcript_id,
+                owner_user_id=document.owner_user_id,
+                transcript_text=redacted_follow_up_prompt_text or "",
+                dictation_text="",
+                start_index=next_placeholder_index(redaction_run) + len(extra_phi_index),
+            )
+            extra_phi_index.extend(manual_prompt_phi_index)
+            steering_text_redacted = _redacted_generation_steering(
+                db,
+                document=document,
+                redaction_run=redaction_run,
+                extra_phi_index=extra_phi_index,
+            )
+            if steering_text_redacted:
+                prompt_text_redacted = (
+                    f"{prompt_text_redacted}{GENERATION_STEERING_MARKER}"
+                    f"{steering_text_redacted}"
+                )
+            system_message, user_message = _build_followup_generation_messages(
+                transcript_text=transcript_text,
+                follow_up_prompt_text=prompt_text_redacted,
+                dictation_text=dictation_text,
+                working_note_text=working_note_text,
+                diarised_transcript=diarised_transcript,
+            )
+        elif document.generator_type is GeneratedDocumentGeneratorType.quick_action:
+            working_note_text = _redacted_working_note_text_for_document(
+                db,
+                document=document,
+                redaction_run=redaction_run,
+                extra_phi_index=extra_phi_index,
+            )
+            prompt_text = _prompt_snapshot_text_for_document(db, document=document)
+            if not prompt_text:
+                raise AppError(422, "business_rule_violation", "Quick action snapshot is missing for this generated document")
+            quick_action_prompt_text = prompt_text
+            quick_action_context_text = ""
+            if QUICK_ACTION_CONTEXT_MARKER in prompt_text:
+                quick_action_prompt_text, quick_action_context_text = prompt_text.split(QUICK_ACTION_CONTEXT_MARKER, 1)
+            prompt_text_redacted = quick_action_prompt_text
+            steering_text_redacted = _redacted_generation_steering(
+                db,
+                document=document,
+                redaction_run=redaction_run,
+                extra_phi_index=extra_phi_index,
+                legacy_text=quick_action_context_text,
+            )
+            if steering_text_redacted:
+                prompt_text_redacted = (
+                    f"{prompt_text_redacted}{GENERATION_STEERING_MARKER}"
+                    f"{steering_text_redacted}"
+                )
+            system_message, user_message = _build_quick_action_generation_messages(
+                transcript_text=transcript_text,
+                quick_action_text=prompt_text_redacted,
+                dictation_text=dictation_text,
+                working_note_text=working_note_text,
+                diarised_transcript=diarised_transcript,
+            )
+        else:  # pragma: no cover
+            raise AppError(422, "business_rule_violation", "Unsupported generated document type", {"generator_type": document.generator_type.value})
 
     base_url = document.llm_base_url or config.base_url
     llm_request_payload = _generation_request_snapshot(
@@ -7191,21 +7468,32 @@ def _process_generated_document_impl(db: Session, *, document_id: UUID) -> Gener
         if preflight_backup is None:
             raise _GeneratedDocumentPreclaimError(credential_error) from credential_error
         config, adapter_kind, base_url, llm_request_payload, backup_provider_config, runtime_credential = preflight_backup
-        document.llm_adapter_kind = adapter_kind.value
-        document.llm_base_url = base_url
-        document.llm_provider_config_json = dict(backup_provider_config)
-        document.model_used = str(llm_request_payload.get("model") or document.model_used)
+        if mdt_snapshot_id is None:
+            document.llm_adapter_kind = adapter_kind.value
+            document.llm_base_url = base_url
+            document.llm_provider_config_json = dict(backup_provider_config)
+            document.model_used = str(llm_request_payload.get("model") or document.model_used)
         provider_output_token_cap = _request_output_token_cap(llm_request_payload)
     if preflight_backup is None:
         try:
-            claimed_document = _claim_generated_document_for_dispatch(
-                db,
-                document_id=document.id,
-                llm_request_payload=llm_request_payload,
-                system_message=system_message,
-                user_message=user_message,
-                output_token_cap=provider_output_token_cap,
-            )
+            if mdt_snapshot_id is not None:
+                from app.services.team_transfer_scope import provider_scope_guard
+                with provider_scope_guard(db, owner_user_id=document.owner_user_id):
+                    claimed_document = _claim_generated_document_for_dispatch(
+                        db, document_id=document.id, llm_request_payload=llm_request_payload,
+                        system_message=system_message, user_message=user_message,
+                        output_token_cap=provider_output_token_cap,
+                        mdt_snapshot_id=mdt_snapshot_id,
+                        mdt_source_fingerprint=mdt_source_fingerprint,
+                        mdt_attempt_id=prepared.attempt_id if mdt_snapshot_id is not None else None,
+                        mdt_claim_binding=prepared.claim_binding if mdt_snapshot_id is not None else None,
+                    )
+            else:
+                claimed_document = _claim_generated_document_for_dispatch(
+                    db, document_id=document.id, llm_request_payload=llm_request_payload,
+                    system_message=system_message, user_message=user_message,
+                    output_token_cap=provider_output_token_cap,
+                )
         except AppError as exc:
             # Exact reservation expansion is still pre-dispatch.  Fail/cancel as a
             # single terminal transition rather than leaving stranded queued work.
@@ -7222,11 +7510,24 @@ def _process_generated_document_impl(db: Session, *, document_id: UUID) -> Gener
     else:
         backup_config, backup_adapter, backup_base_url, _, backup_provider_config, _ = preflight_backup
         try:
-            claimed_document, preflight_attempt_id = _claim_generated_document_for_preflight_backup(
-                db, document_id=document.id, backup_config=backup_config, backup_adapter=backup_adapter,
-                backup_base_url=backup_base_url, backup_provider_config=backup_provider_config,
-                backup_request=llm_request_payload,
-            )
+            if mdt_snapshot_id is not None:
+                from app.services.team_transfer_scope import provider_scope_guard
+                with provider_scope_guard(db, owner_user_id=document.owner_user_id):
+                    claimed_document, preflight_attempt_id = _claim_generated_document_for_preflight_backup(
+                        db, document_id=document.id, backup_config=backup_config,
+                        backup_adapter=backup_adapter, backup_base_url=backup_base_url,
+                        backup_provider_config=backup_provider_config,
+                        backup_request=llm_request_payload, mdt_snapshot_id=mdt_snapshot_id,
+                        mdt_source_fingerprint=mdt_source_fingerprint,
+                        mdt_attempt_id=prepared.attempt_id if mdt_snapshot_id is not None else None,
+                        mdt_claim_binding=prepared.claim_binding if mdt_snapshot_id is not None else None,
+                    )
+            else:
+                claimed_document, preflight_attempt_id = _claim_generated_document_for_preflight_backup(
+                    db, document_id=document.id, backup_config=backup_config,
+                    backup_adapter=backup_adapter, backup_base_url=backup_base_url,
+                    backup_provider_config=backup_provider_config, backup_request=llm_request_payload,
+                )
         except AppError as exc:
             raise _GeneratedDocumentPreclaimError(exc) from exc
         if claimed_document is None or preflight_attempt_id is None:
@@ -7437,7 +7738,7 @@ def _process_generated_document_impl(db: Session, *, document_id: UUID) -> Gener
                 plaintext=str(section["text"]),
             )
             db.add(section_record)
-    if restored_title is not None:
+    if restored_title is not None and document.mdt_patient_source_snapshot_id is None:
         document.title = restored_title[:255]
         transcript = db.get(Transcript, document.transcript_id)
         if transcript is not None and _transcript_title_can_be_auto_filled(transcript.title):

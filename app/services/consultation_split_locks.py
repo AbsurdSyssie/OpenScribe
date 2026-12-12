@@ -101,6 +101,11 @@ def lock_consultation_split_source_scope(
     )
     if transcript is None:
         return None
+    # This lock scope is specific to ordinary consultation source snapshots.
+    # MDT roots have separate room and access services and must never enter a
+    # generic split-generation writer, even when called below an API route.
+    if transcript.is_mdt:
+        return None
     dictations = tuple(
         db.scalars(
             select(PostConsultationDictation)

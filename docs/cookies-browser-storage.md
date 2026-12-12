@@ -21,6 +21,12 @@ Telehealth uses IndexedDB for temporary recovery windows. It stores WAV bytes on
 | `openscribe_oidc_state` | One-time random value binding an OIDC callback to the browser, provider, and server-side authorization request. | Up to 10 minutes | Essential only while OIDC sign-in/linking is in progress | `HttpOnly`, provider-specific callback path; `SameSite=None; Secure` for production `form_post`, or `SameSite=Lax` for local query mode; deleted on callback |
 | `openscribe_oidc_verifier` | One-time PKCE verifier. The database stores only its SHA-256 digest. | Up to 10 minutes | Essential only while OIDC sign-in/linking is in progress | Same provider-specific callback protection and deletion rule as `openscribe_oidc_state` |
 
+| `openscribe_mdt_waiting` | Meeting-scoped waiting credential issued after an invitation exchange. | Up to 12 hours and bounded by transcript expiry | Essential while awaiting MDT admission | `HttpOnly`, `SameSite=Lax`, the meeting's guest API path. Uses the deployment's secure-cookie policy. |
+| `openscribe_mdt_guest` | Revocable meeting-scoped guest credential issued after host approval. | Up to 12 hours and bounded by transcript expiry | Essential for admitted MDT guest access | Same meeting-scoped cookie protection. |
+| `openscribe_mdt_browser` | Opaque nonce binding waiting or guest credentials to the browser that received them. | As long as the associated waiting or guest credential | Essential for MDT admission security | Same meeting-scoped cookie protection. |
+
+MDT guest credentials and the browser-binding nonce are verified using owner-keyed digests. The guest client keeps the invitation secret in memory during exchange and removes it from the URL fragment. It uses the existing CSRF bootstrap, with no MDT invitation or patient details written to local or session storage.
+
 Published `/privacy`, `/cookies`, `/terms`, and `/accessibility` pages, public metadata routes, and static assets do not issue OpenScribe CSRF cookies. Public account-request and sign-in pages do issue anonymous CSRF cookies because they contain state-changing forms.
 
 ## Application local storage

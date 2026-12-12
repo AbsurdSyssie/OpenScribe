@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>MDT meetings · OpenScribe</title>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/mdt-host.css">
+  <link rel="stylesheet" href="/static/css/mdt-review.css">
+  <script src="/static/js/mdt-review.js" defer></script>
+  <script src="/static/js/mdt-host.js" defer></script>
+</head>
+<body>
+  <div class="host-app" id="mdt-host-app" data-transcript-id="{{ transcript_id }}" data-meeting-id="{{ meeting_id }}">
+    <header class="host-header">
+      <a class="brand" href="/workspace?open_recent=1">OpenScribe</a>
+      <a class="back-link" href="/workspace?open_recent=1">Back to Scribe</a>
+    </header>
+    <main>
+      <section class="page-intro" aria-labelledby="page-title">
+        <div>
+          <h1 id="page-title">MDT meetings</h1>
+          <p class="intro-copy">Prepare the agenda and manage access to a meeting room.</p>
+        </div>
+        <button class="button button-primary" id="create-toggle" type="button" aria-expanded="false" aria-controls="create-meeting-panel">Create meeting</button>
+      </section>
+
+      <section class="create-panel" id="create-meeting-panel" aria-labelledby="create-heading" hidden>
+        <h2 id="create-heading">New meeting</h2>
+        <div class="field-grid meeting-fields">
+          <div class="field"><label for="meeting-name">Meeting name</label><input id="meeting-name" type="text" maxlength="255" autocomplete="off"></div>
+          <div class="field"><label for="meeting-date">Meeting date</label><input id="meeting-date" type="date"></div>
+        </div>
+        <div class="actions"><button class="button button-primary" id="create-meeting" type="button">Create meeting</button><button class="button button-secondary" id="cancel-create" type="button">Cancel</button></div>
+      </section>
+
+      <p class="status" id="host-status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <div class="workspace-grid">
+        <aside class="meeting-rail" aria-labelledby="meetings-heading">
+          <div class="section-heading"><h2 id="meetings-heading">Your meetings</h2><button class="text-button" id="refresh-meetings" type="button">Refresh</button></div>
+          <p class="empty-copy" id="meetings-empty" hidden>No MDT meetings yet. Create one to prepare an agenda.</p>
+          <ul class="meeting-list" id="meeting-list" aria-label="Meetings"></ul>
+        </aside>
+
+        <div class="detail-column">
+          <section class="empty-state" id="select-prompt" aria-labelledby="select-heading">
+            <h2 id="select-heading">Choose a meeting</h2>
+            <p>Select a meeting from the list, or create one to begin.</p>
+          </section>
+
+          <section id="meeting-detail" hidden aria-labelledby="meeting-heading">
+            <header class="meeting-summary">
+              <div><p class="meeting-date" id="detail-date"></p><h2 id="meeting-heading"></h2></div>
+              <span class="state-badge" id="meeting-state"></span>
+            </header>
+            <section class="control-panel" aria-labelledby="control-heading">
+              <div class="section-heading"><div><h3 id="control-heading">Host control</h3><p class="section-copy" id="connection-copy">Connect to manage room access.</p></div><button class="button button-secondary" id="connect-host" type="button">Open host control</button></div>
+              <p class="capture-state" id="capture-state"></p>
+              <div class="capture-controls" aria-label="Host capture controls">
+                <div class="field capture-source-field">
+                  <label for="host-source-label">Microphone source label</label>
+                  <input id="host-source-label" type="text" maxlength="120" value="Host microphone" autocomplete="off" disabled>
+                </div>
+                <p class="capture-source-state" id="host-source-state">Connect host control to manage the microphone.</p>
+                <div class="actions">
+                  <button class="button button-primary" id="capture-start" type="button" disabled>Start recording</button>
+                  <button class="button button-primary" id="capture-resume" type="button" disabled hidden>Resume recording</button>
+                  <button class="button button-secondary" id="capture-connect" type="button" disabled hidden>Connect microphone</button>
+                  <button class="button button-secondary" id="capture-pause" type="button" disabled hidden>Pause</button>
+                  <button class="button button-secondary" id="capture-stop" type="button" disabled hidden>Stop recording</button>
+                  <button class="button button-secondary" id="capture-mute" type="button" disabled hidden>Mute microphone</button>
+                </div>
+                <p class="capture-help" id="capture-help">Recording starts only when you choose Start or Resume. A microphone permission request will appear in your browser.</p>
+                <div class="section-heading">
+                  <h4>Participant microphones</h4>
+                  <button class="text-button" id="refresh-microphones" type="button" disabled>Refresh microphones</button>
+                </div>
+                <p class="section-copy" id="participant-microphones-status"></p>
+                <ul class="roster-list" id="participant-microphones" aria-label="Participant microphones"></ul>
+              </div>
+            </section>
+
+            <section class="content-section" aria-labelledby="agenda-heading">
+              <div class="section-heading"><div><h3 id="agenda-heading">Patient agenda</h3><p class="section-copy">Add each person individually. Identifier fields are optional.</p></div><button class="text-button" id="mdt-default-template" type="button" disabled>Meeting default template</button></div>
+              <div class="discussion-selection surface-inset">
+                <p id="discussion-selection" aria-live="polite"></p>
+                <button class="text-button" id="select-no-patient" type="button" disabled>No patient selected</button>
+              </div>
+              <div class="agenda-add surface-inset">
+                <div class="field-grid patient-fields">
+                  <div class="field"><label for="patient-name">Patient name</label><input id="patient-name" type="text" maxlength="255" autocomplete="off"></div>
+                  <div class="field"><label for="hospital-id">Hospital ID</label><input id="hospital-id" type="text" maxlength="128" autocomplete="off"></div>
+                  <div class="field"><label for="nhs-number">NHS number</label><input id="nhs-number" type="text" maxlength="32" inputmode="numeric" autocomplete="off"></div>
+                  <div class="field"><label for="patient-dob">Date of birth</label><input id="patient-dob" type="date"></div>
+                </div>
+                <div class="actions"><button class="button button-secondary" id="add-patient" type="button">Add to agenda</button></div>
+              </div>
+              <p class="empty-copy" id="agenda-empty" hidden>No patients on the agenda yet.</p>
+              <ol class="agenda-list" id="agenda-list" aria-label="Patient agenda"></ol>
+            </section>
+
+            {% include "_mdt_host_drafts.html" %}
+            {% include "_mdt_host_generation.html" %}
+            <div id="mdt-review-mount"></div>
+            <template id="mdt-review-template">{% include "_mdt_transcript_review.html" %}</template>
+
+            <section class="content-section access-section" aria-labelledby="access-heading">
+              <div class="section-heading"><div><h3 id="access-heading">Room access</h3><p class="section-copy">An invitation lets someone request entry. You decide who is admitted.</p></div></div>
+              <div class="invite-actions"><button class="button button-secondary" id="create-invite" type="button" disabled>Create invitation link</button><button class="button button-secondary" id="copy-invite" type="button" hidden>Copy link</button><button class="text-button" id="clear-invite" type="button" hidden>Clear link</button></div>
+              <label class="invite-field" id="invite-field" hidden for="invite-link">Invitation link, shown only in this page</label>
+              <input class="invite-input" id="invite-link" type="text" readonly hidden autocomplete="off" spellcheck="false">
+              <div class="admission-notice" id="admission-notice"><strong>Before admitting</strong><p>Approved participants can view patient identifiers and draft versions for every patient on this agenda, including entries added later.</p></div>
+              <div class="section-heading waiting-heading"><div><h4>Waiting for admission</h4><p class="section-copy">Requests appear here while the host is connected.</p></div><button class="text-button" id="refresh-waiting" type="button" disabled>Refresh</button></div>
+              <p class="empty-copy" id="waiting-empty">Connect to host control to check for requests.</p>
+              <ul class="waiting-list" id="waiting-list" aria-label="Waiting participants"></ul>
+              <div class="roster-panel">
+                <div class="section-heading roster-heading"><div><h4>Participant roster</h4><p class="section-copy">Admitted status reflects a live room credential. A roster name does not identify who spoke on a microphone.</p></div><button class="text-button" id="refresh-roster" type="button" disabled>Refresh</button></div>
+                <p class="empty-copy" id="roster-empty">Connect to host control to load participants.</p>
+                <ul class="roster-list" id="roster-list" aria-label="Meeting participant roster"></ul>
+                <button class="button button-secondary" id="roster-more" type="button" hidden>Show more participants</button>
+              </div>
+            </section>
+
+            <section class="close-panel" aria-labelledby="close-heading">
+              <div><h3 id="close-heading">Close meeting</h3><p>Closing ends guest access and cannot be undone.</p></div>
+              <button class="button button-danger" id="close-meeting" type="button" disabled>Close meeting</button>
+            </section>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+  {% include "_csrf_script.html" %}
+</body>
+</html>

@@ -250,7 +250,7 @@ def _lock_owner_transcript(
             Transcript.owner_user_id == owner.id,
         ).execution_options(populate_existing=True).with_for_update()
     )
-    if transcript is None or transcript.team_id != owner.team_id or transcript.retention_expires_at <= now:
+    if transcript is None or transcript.team_id != owner.team_id or transcript.is_mdt or transcript.retention_expires_at <= now:
         raise AppError(404, "not_found", "Transcript not found")
     return owner, transcript
 

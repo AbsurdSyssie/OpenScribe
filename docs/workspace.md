@@ -31,6 +31,14 @@ Recent consultation transcript-content checks use nullable metadata on current d
 
 Migration `7ca9e231d4b0` adds owner-keyed, transcript-scoped digests to new transcript versions for PII freshness checks. Flat digest-bearing versions are matched without reading saved transcript plaintext; structured versions also validate the encrypted canonical projection and turns. Versions created before that migration retain the earlier owner-only exact-match fallback, including when a user returns to an older reviewed revision; they can therefore require legacy snapshot decryption until a normal writer replaces or reuses them.
 
+## MDT meetings
+
+Saved drafts show when their patient source changes. **Patient assignment changed** identifies versions that used speech later assigned to another patient.
+
+**MDT meetings** in the workspace sidebar opens `/mdt` for an eligible signed-in host who has accepted Scribe Terms. It provides meeting creation, manual patient agenda entry and identifiers, host control, invitations and waiting-room admission. Invited participants use a separate guest page. The host can close the room to end participant access and still open the saved meeting until its retention deadline. With host control connected, **Discuss** selects an agenda entry and **No patient selected** clears the discussion selection. The same patient can be selected again later. The roster shows waiting, admitted and former participants. The connected host can rename a participant or remove their room access. A roster name identifies a participant in the room. Shared-microphone speaker identity is independent of the roster.
+
+**Transcript review** opens the host's saved speech. Select a whole turn or highlight exact characters to assign them, mark them as needing assignment, or exclude them from patient notes. During active discussion, edits are limited to the selected patient. Guests can see the discussion selection and agenda. Transcript review requires the host account.
+
 ## Consultation return behavior
 
 Browser `sessionStorage` remembers only the active transcript UUID under `openscribe.workspace.lastTranscriptId`. Back-to-Scribe and brand links submit that UUID as an untrusted query hint. Server-side transcript ownership and retention checks remain authoritative. Non-Scribe pages never replace the remembered UUID.

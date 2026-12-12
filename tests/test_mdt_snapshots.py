@@ -1,0 +1,227 @@
+from pathlib import Path
+import inspect
+import runpy
+from uuid import uuid4
+
+import pytest
+
+from app.models import GeneratedDocument, Transcript, TranscriptVersion, utcnow
+from app.errors import AppError
+from app.models_mdt_results import MDTTranscriptionResult
+from app.models_mdt_snapshots import (
+    MDTPatientSourceSnapshot, MDTPatientSnapshotPayload, MDTPatientSnapshotSegment,
+)
+from app.models_mdt import MDTMeeting
+from app.models_mdt_assignments import MDTResultAssignmentRevision
+
+
+def _constraint(table, name):
+    return next(item for item in table.constraints if item.name == name)
+
+
+def test_snapshot_migration_follows_assignments_and_has_safe_downgrade():
+    path = Path(__file__).parents[1] / "alembic/versions/mdt20261211i_add_patient_source_snapshots.py"
+    migration = runpy.run_path(str(path))
+    assert migration["revision"] == "mdt20261211i"
+    assert migration["down_revision"] == "mdt20261211h"
+    assert "Cannot downgrade MDT source snapshots" in inspect.getsource(migration["downgrade"])
+    downgrade = inspect.getsource(migration["downgrade"])
+    assert "ACCESS EXCLUSIVE MODE" in downgrade
+
+
+def test_generated_documents_have_exactly_one_root_bound_source():
+    check = _constraint(GeneratedDocument.__table__, "ck_generated_documents_exactly_one_source")
+    assert "transcript_version_id IS NOT NULL" in str(check.sqltext)
+    assert "mdt_patient_source_snapshot_id IS NOT NULL" in str(check.sqltext)
+    ordinary = _constraint(GeneratedDocument.__table__, "fk_generated_documents_transcript_version_root")
+    mdt = _constraint(GeneratedDocument.__table__, "fk_generated_documents_mdt_snapshot_root")
+    assert {element.parent.name for element in ordinary.elements} == {"transcript_version_id", "transcript_id"}
+    assert {element.parent.name for element in mdt.elements} == {"mdt_patient_source_snapshot_id", "transcript_id"}
+    assert TranscriptVersion.__table__.c.transcript_id.nullable is False
+    assert GeneratedDocument.__table__.c.transcript_version_id.nullable is True
+    assert GeneratedDocument.__table__.c.mdt_patient_source_snapshot_id.nullable is True
+
+
+def test_snapshot_header_and_segment_enforce_same_root_meeting_source_and_patient():
+    header = MDTPatientSourceSnapshot.__table__
+    assert _constraint(header, "fk_mdt_patient_snapshot_meeting_root") is not None
+    assert _constraint(header, "fk_mdt_patient_snapshot_patient_meeting") is not None
+    assert {tuple(column.name for column in c.columns) for c in MDTMeeting.__table__.constraints if c.name == "uq_mdt_meetings_id_transcript"} == {
+        ("id", "transcript_id"),
+    }
+    segment = MDTPatientSnapshotSegment.__table__
+    assert _constraint(segment, "fk_mdt_patient_snapshot_segment_snapshot_scope") is not None
+    assert _constraint(segment, "fk_mdt_patient_snapshot_segment_result_scope") is not None
+    assert _constraint(segment, "fk_mdt_patient_snapshot_segment_source_scope") is not None
+    assert any(
+        tuple(column.name for column in c.columns) == ("id", "transcript_id", "meeting_id", "source_id")
+        for c in MDTTranscriptionResult.__table__.constraints if c.name == "uq_mdt_transcription_results_scope_source"
+    )
+
+
+def test_result_removal_cascades_only_private_segment_payload():
+    segment_fk = _constraint(MDTPatientSnapshotSegment.__table__, "fk_mdt_patient_snapshot_segment_result_scope")
+    payload_fk = next(fk for fk in MDTPatientSnapshotPayload.__table__.foreign_keys if fk.parent.name == "segment_id")
+    assert segment_fk.ondelete == "CASCADE"
+    assert payload_fk.ondelete == "CASCADE"
+    assert "payload_encrypted" in MDTPatientSnapshotPayload.__table__.c
+    assert "source_fingerprint" in MDTPatientSourceSnapshot.__table__.c
+    assert "source_segment_fingerprint" in MDTPatientSnapshotSegment.__table__.c
+    assert "text" not in MDTPatientSnapshotSegment.__table__.c
+    assert _constraint(MDTPatientSnapshotSegment.__table__, "ck_mdt_patient_snapshot_segment_order_bounded") is not None
+    assert _constraint(MDTPatientSnapshotSegment.__table__, "ck_mdt_patient_snapshot_segment_offsets") is not None
+
+
+def test_result_delete_removes_snapshot_payload_but_keeps_ready_document_and_patient_header(
+    db_session, make_user, make_generated_document,
+):
+    from app.models import GeneratedDocumentStatus
+    from app.models_mdt_snapshots import MDTPatientSourceSnapshot, MDTPatientSnapshotPayload, MDTPatientSnapshotSegment
+    from app.services.content_crypto import encrypt_text_for_owner
+    from app.services.mdt_results import persist_mdt_transcription_result
+    from app.services.mdt_rooms import add_mdt_patient, create_mdt_meeting
+    from app.services.quotas import settle_provider_attempt_audio
+    from app.models import AttemptOutcome
+    from tests.test_mdt_results import _accepted_receipt, _persist_args
+
+    owner = make_user(email=f"mdt-snapshot-cascade-{uuid4()}@example.com")
+    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)
+    result, _ = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job, result="Synthetic assigned phrase."),
+    )
+    settle_provider_attempt_audio(
+        db_session, attempt_id=attempt.id,
+        measured_audio_seconds=attempt.measured_audio_seconds, outcome=AttemptOutcome.succeeded,
+    )
+    patient_id = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic patient",
+    )["id"]
+    snapshot_id = uuid4()
+    segment_id = uuid4()
+    db_session.add(MDTPatientSourceSnapshot(
+        id=snapshot_id, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        patient_id=patient_id, source_revision=1, source_fingerprint="a" * 64,
+    ))
+    db_session.flush()
+    db_session.add(MDTPatientSnapshotSegment(
+        id=segment_id, snapshot_id=snapshot_id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], result_id=result.id, source_id=source.id,
+        segment_order=0, start_offset=0, end_offset=26, assignment_revision=1,
+        source_segment_fingerprint="b" * 64,
+    ))
+    db_session.flush()
+    db_session.add(MDTPatientSnapshotPayload(
+        segment_id=segment_id,
+        payload_encrypted=encrypt_text_for_owner(
+            db_session, owner_user_id=owner.id, table="mdt_patient_snapshot_payloads",
+            field="payload_encrypted", record_id=segment_id, plaintext="Synthetic assigned phrase.",
+        ),
+    ))
+    transcript = db_session.get(Transcript, room["transcript_id"])
+    version_id = uuid4()
+    version = TranscriptVersion(
+        id=version_id,
+        transcript_id=transcript.id, version_no=1,
+        text_encrypted=encrypt_text_for_owner(
+            db_session, owner_user_id=owner.id, table="transcript_versions", field="text_encrypted",
+            record_id=version_id, plaintext="Synthetic source.",
+        ),
+        created_at=utcnow(),
+    )
+    db_session.add(version)
+    db_session.commit()
+
+    document = make_generated_document(owner=owner, transcript=transcript, transcript_version=version)
+    document.transcript_version_id = None
+    document.mdt_patient_source_snapshot_id = snapshot_id
+    db_session.commit()
+    assert document.status is GeneratedDocumentStatus.ready
+
+    db_session.delete(result)
+    db_session.commit()
+    assert db_session.get(MDTPatientSnapshotPayload, segment_id) is None
+    assert db_session.get(MDTPatientSnapshotSegment, segment_id) is None
+    header = db_session.get(MDTPatientSourceSnapshot, snapshot_id)
+    assert header is not None and header.patient_id == patient_id
+    surviving_document = db_session.get(GeneratedDocument, document.id)
+    assert surviving_document is not None
+    assert surviving_document.status is GeneratedDocumentStatus.ready
+    assert surviving_document.mdt_patient_source_snapshot_id == snapshot_id
+    from app.services.mdt_snapshots import read_mdt_patient_source_snapshot
+    import pytest
+    with pytest.raises(AppError) as incomplete:
+        read_mdt_patient_source_snapshot(
+            db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], snapshot_id=snapshot_id,
+        )
+    assert incomplete.value.code == "mdt_snapshot_source_incomplete"
+
+
+def test_snapshot_materialization_encrypts_each_assigned_segment_and_keeps_transaction(db_session, make_user):
+    from app.models import AttemptOutcome
+    from app.models_mdt_snapshots import MDTPatientSourceSnapshot, MDTPatientSnapshotPayload, MDTPatientSnapshotSegment
+    from app.services.content_crypto import is_encrypted_envelope
+    from app.services.mdt_assignments import reassign_mdt_text_range
+    from app.services.mdt_control import acquire_host_controller
+    from app.services.mdt_results import persist_mdt_transcription_result
+    from app.services.mdt_rooms import add_mdt_patient
+    from app.services.mdt_snapshots import create_mdt_patient_source_snapshot, read_mdt_patient_source_snapshot
+    from app.services.quotas import settle_provider_attempt_audio
+    from tests.test_mdt_results import _accepted_receipt, _persist_args
+
+    owner = make_user(email=f"mdt-snapshot-materialize-{uuid4()}@example.com")
+    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)
+    speech = "Synthetic patient source."
+    result, _ = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job, result=speech),
+    )
+    settle_provider_attempt_audio(
+        db_session, attempt_id=attempt.id,
+        measured_audio_seconds=attempt.measured_audio_seconds, outcome=AttemptOutcome.succeeded,
+    )
+    db_session.commit()
+    patient_id = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic patient",
+    )["id"]
+    empty_patient_id = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic empty patient",
+    )["id"]
+    controller_epoch = acquire_host_controller(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], now=utcnow(),
+    )["controller_epoch"]
+    reassign_mdt_text_range(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], result_id=result.id,
+        controller_epoch=controller_epoch, start=0, end=len(speech),
+        new_label=patient_id, expected_revision=0,
+    )
+    transaction_before = db_session.get_transaction()
+    snapshot = create_mdt_patient_source_snapshot(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], patient_id=patient_id,
+    )
+    assert db_session.get_transaction() is transaction_before
+    assert snapshot["text"] == speech
+    assert snapshot["source_revision"] == 1
+    header = db_session.get(MDTPatientSourceSnapshot, snapshot["id"])
+    segment = db_session.query(MDTPatientSnapshotSegment).filter_by(snapshot_id=snapshot["id"]).one()
+    payload = db_session.get(MDTPatientSnapshotPayload, segment.id)
+    assert header is not None
+    assert segment.assignment_revision == 1
+    assert is_encrypted_envelope(payload.payload_encrypted)
+    assert speech not in payload.payload_encrypted
+    restored = read_mdt_patient_source_snapshot(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], snapshot_id=snapshot["id"],
+    )
+    assert restored["text"] == speech
+    from sqlalchemy import select, func
+    before_empty = db_session.scalar(select(func.count()).select_from(MDTPatientSourceSnapshot))
+    with pytest.raises(AppError) as empty_source:
+        create_mdt_patient_source_snapshot(
+            db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], patient_id=empty_patient_id,
+        )
+    assert empty_source.value.code == "mdt_snapshot_source_empty"
+    assert db_session.scalar(select(func.count()).select_from(MDTPatientSourceSnapshot)) == before_empty

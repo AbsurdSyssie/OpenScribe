@@ -619,6 +619,7 @@ def _create_transcript_row(
     commit: bool = True,
     is_example: bool = False,
     transcript_id: UUID | None = None,
+    is_mdt_root: bool = False,
 ) -> Transcript:
     # Serialize ordinary consultation creation with first-run example creation.
     owner = db.scalar(
@@ -645,6 +646,7 @@ def _create_transcript_row(
         owner_user_id=owner.id,
         team_id=owner.team_id,
         title=title,
+        is_mdt=is_mdt_root,
         is_example=is_example,
         current_draft_has_content=bool((current_draft_text_encrypted or "").strip()),
         current_draft_text_encrypted=(
@@ -683,7 +685,7 @@ def _create_transcript_row(
     if (current_draft_text_encrypted or "").strip() or normalized_structured_context is not None:
         transcript.created_at = transcript.first_content_at = utcnow()
     db.add(transcript)
-    if not is_example:
+    if not is_example and not is_mdt_root:
         owner.example_consultation_pending = False
         db.add(owner)
     if commit:
@@ -735,6 +737,7 @@ def start_transcript(
         existing = db.scalar(select(Transcript).where(
             Transcript.owner_user_id == owner.id,
             Transcript.draft_start_operation_id == payload.operation_id,
+            Transcript.is_mdt.is_(False),
         ))
         if existing is not None:
             if transcript_is_expired(existing):
@@ -1587,7 +1590,7 @@ def next_live_chunk_sequence_no_for_transcript(db: Session, *, transcript_id: UU
 def _latest_owner_transcript(db: Session, owner: User) -> Transcript | None:
     return db.scalar(
         select(Transcript)
-        .where(Transcript.owner_user_id == owner.id, active_transcript_condition())
+        .where(Transcript.owner_user_id == owner.id, Transcript.is_mdt.is_(False), active_transcript_condition())
         .order_by(Transcript.created_at.desc())
         .limit(1)
     )
@@ -1664,7 +1667,7 @@ def _get_owner_transcript_for_ingestion(db: Session, owner: User, *, transcript_
         raise AppError(404, "not_found", "Transcript not found", {"resource": "transcript", "transcript_id": str(transcript_id)})
     if transcript.owner_user_id != owner.id:
         raise AppError(403, "forbidden", "Transcript access is restricted to the owning user")
-    if transcript_is_expired(transcript):
+    if transcript.is_mdt or transcript_is_expired(transcript):
         raise AppError(404, "not_found", "Transcript not found", {"resource": "transcript", "transcript_id": str(transcript_id)})
     return transcript
 
@@ -3900,6 +3903,28 @@ def process_transcript_ingestion_job(
     legacy_audio_bytes: bytes | None = None,
     dispatch_sequence: int | None = None,
 ) -> TranscriptIngestionJob | None:
+    # MDT receipts have a separate source-bound result publisher. Until that
+    # worker branch is installed, acknowledge the durable outbox delivery but
+    # leave the job queued; never let its text append to the ordinary flat root.
+    # Fence by the durable transcript root first. Receipt rows can disappear
+    # with a source cascade; no MDT-root job may enter ordinary flat append.
+    root_job = db.get(TranscriptIngestionJob, job_id)
+    if root_job is not None:
+        root_transcript = db.get(Transcript, root_job.transcript_id)
+        if root_transcript is not None and root_transcript.is_mdt:
+            from app.services.mdt_ingestion_worker import process_mdt_ingestion_job
+            return process_mdt_ingestion_job(
+                db, job_id=job_id, legacy_audio_bytes=legacy_audio_bytes,
+                dispatch_sequence=dispatch_sequence,
+            )
+
+    from app.models_mdt_capture import MDTAudioReceipt
+
+    if db.scalar(select(MDTAudioReceipt.id).where(
+        MDTAudioReceipt.ingestion_job_id == job_id,
+    ).limit(1)) is not None:
+        return db.get(TranscriptIngestionJob, job_id)
+
     stage = "job_lookup"
     try:
         preparation_job = _queued_ingestion_job_for_preparation(db, job_id=job_id)

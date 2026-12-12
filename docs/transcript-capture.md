@@ -35,6 +35,10 @@ MDT microphone capture requires an explicit browser choice. A participant can ch
 
 Each source generation now has a content-free capture window under the same transcript root. New browser receipts bind to that exact window, source, meeting and epoch. Pause, stop, reconnect, mute, lease expiry, source-owner revocation and room closure preserve an explicit terminal boundary. A clock regression preserves the actual timestamps with an uncertainty flag. Exact completion fences new intake without cancelling previously accepted transcription work. Legacy meetings and window-less connections retain unknown recording history; reconnect does not promote them to tracked history. Transient speech activity is separate from this evidence.
 
+MDT recording gaps are derived from canonical accepted spans and their authenticated timing evidence. A sequence skip alone does not establish a missing duration. Within a connection, an explicit frame discontinuity must also have separated conservative UTC boundary envelopes. Across a permitted reconnect, each connection's clock is verified independently; frame numbers from different connections are not compared. Intervening empty connections and intentional mute or pause boundaries remain part of that assessment. Another microphone's audio does not cancel a source's gap.
+
+Patient draft warnings are separate metadata tied to the snapshot's creation time and the patient's recorded discussion intervals. A known gap can affect two separate intervals when the discussion returns to the same patient. No-patient intervals are excluded. Later evidence can add a relevant historical warning while unrelated later discussion leaves the saved version's assessment unchanged. Unconfirmed tails and unplaceable uncertainty remain source warnings; pending or failed STT is reported separately. Coverage does not block generation or alter the saved source sent through redaction.
+
 ## Implemented ingestion modes
 
 The persisted `TranscriptIngestionMode` values are:

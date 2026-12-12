@@ -133,6 +133,83 @@ def _span_json(chunk: MDTCaptureChunk) -> list[dict[str, int]]:
     return [asdict(span) for span in chunk.spans]
 
 
+def _coverage_timing_hints(
+    db: Session, *, owner_user_id: UUID, transcript_id: UUID, meeting_id: UUID,
+    source_id: UUID, capture_epoch: int, chunk: MDTCaptureChunk,
+    anchors: tuple[MDTClockAnchor, ...], intake_at: datetime,
+    predecessor: MDTAudioReceipt | None,
+) -> tuple[datetime, datetime, datetime | None]:
+    """Recompute conservative one-sample UTC bounds for indexed selection only."""
+    from app.services.mdt_coverage_evidence import recompute_capture_boundary_envelope
+
+    recording_end_frame = max(span.timeline_end_frame for span in chunk.spans)
+    first_span, last_span = chunk.spans[0], chunk.spans[-1]
+    first = recompute_capture_boundary_envelope(
+        source_id=source_id, capture_epoch=capture_epoch, anchors=anchors,
+        frame=first_span.timeline_start_frame, recording_end_frame=recording_end_frame,
+        intake_at=intake_at,
+    )
+    last_frame = last_span.timeline_end_frame - 1
+    last = recompute_capture_boundary_envelope(
+        source_id=source_id, capture_epoch=capture_epoch, anchors=anchors,
+        frame=last_frame, recording_end_frame=recording_end_frame,
+        intake_at=intake_at,
+    )
+    predecessor_latest = None
+    if (predecessor is not None and predecessor.source_id == source_id
+            and predecessor.meeting_id == meeting_id and predecessor.capture_epoch == capture_epoch
+            and predecessor.capture_window_id is not None
+            and _is_verified_timing_evidence_shape(predecessor.timing_evidence_json)
+            and _verify_timing_evidence_fingerprint(db, owner_user_id=owner_user_id,
+                                                  receipt=predecessor)):
+        # Timing hints are selectors only. Bind actual persisted span positions
+        # to their sealed counterparts before using even one predecessor sample.
+        # Imports stay local: the pure verifier uses this module's shape check.
+        from app.models_mdt_coverage import MDTCaptureWindow
+        from app.services.mdt_coverage_evidence import (
+            CaptureWindowEvidence, ReceiptSpan, ReceiptTiming, _boundary, _verified_receipt,
+        )
+        window = db.scalar(select(MDTCaptureWindow).where(
+            MDTCaptureWindow.id == predecessor.capture_window_id,
+            MDTCaptureWindow.transcript_id == transcript_id,
+            MDTCaptureWindow.meeting_id == meeting_id,
+            MDTCaptureWindow.source_id == source_id,
+            MDTCaptureWindow.capture_epoch == capture_epoch,
+        ).execution_options(populate_existing=True))
+        if window is not None:
+            try:
+                spans = tuple(ReceiptSpan(
+                    file_start_sample=span["file_start_sample"],
+                    file_end_sample=span["file_end_sample"],
+                    frame_start=span["timeline_start_frame"],
+                    frame_end=span["timeline_end_frame"],
+                ) for span in predecessor.timing_spans_json)
+                timing = ReceiptTiming(
+                    receipt_id=predecessor.id, transcript_id=transcript_id,
+                    meeting_id=meeting_id, source_id=source_id, capture_epoch=capture_epoch,
+                    generation_id=window.id, capture_window_id=window.id,
+                    sequence_no=predecessor.sequence_no,
+                    first_sample_offset=predecessor.first_sample_offset,
+                    sample_count=predecessor.sample_count, spans=spans,
+                    timing_evidence=predecessor.timing_evidence_json, timing_seal_valid=True,
+                )
+                scope = CaptureWindowEvidence(
+                    window_id=window.id, transcript_id=window.transcript_id,
+                    meeting_id=window.meeting_id, source_id=window.source_id,
+                    capture_epoch=window.capture_epoch, authorized_at=window.authorized_at,
+                )
+                last_index = len(spans) - 1
+                verified = (_verified_receipt(timing, scope,
+                    selected_span_indices=frozenset({last_index})) if spans else None)
+                if verified is not None:
+                    predecessor_latest = _boundary(verified, last_index, first=False)
+            except (KeyError, TypeError, ValueError, IndexError, AppError):
+                # Unverifiable historical input does not block new acceptance;
+                # its absent hint leaves recording coverage explicitly unknown.
+                predecessor_latest = None
+    return first.earliest, last.latest, predecessor_latest
+
+
 def _iso_utc(value: datetime) -> str:
     return _now(value).isoformat().replace("+00:00", "Z")
 
@@ -648,6 +725,14 @@ def accept_mdt_audio_chunk(
                 source_id=source.id, capture_epoch=capture_epoch, chunk=chunk,
                 anchors=timing_anchors, recording_started_at=recording_started_at,
                 source_updated_at=source.updated_at, intake_at=commit_time, **timing_scope,
+            )
+            (receipt.coverage_first_earliest_at,
+             receipt.coverage_last_latest_at,
+             receipt.coverage_predecessor_latest_at) = _coverage_timing_hints(
+                db, owner_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
+                source_id=source.id, capture_epoch=capture_epoch, chunk=chunk,
+                anchors=timing_anchors, intake_at=commit_time,
+                predecessor=previous_in_epoch,
             )
         receipt.timing_evidence_fingerprint = _timing_evidence_fingerprint(
             db, owner_user_id=owner.id, receipt_id=receipt.id, ingestion_job_id=job.id,

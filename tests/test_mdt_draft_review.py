@@ -71,6 +71,7 @@ def test_mdt_draft_readers_only_receive_ready_versions_for_the_requested_patient
     assert set(detail) == {
         "id", "version", "completed_at", "edited_at", "removed_participant_source",
         "source_changed", "patient_assignment_changed", "source_status_unknown", "contribution_deleted", "text", "sections",
+        "recording_coverage_status_unknown", "recording_coverage_warnings", "recording_coverage_warnings_truncated",
     }
     for forbidden in (b1, queued):
         with pytest.raises(AppError) as denied:

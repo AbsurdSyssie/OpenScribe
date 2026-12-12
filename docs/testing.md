@@ -125,12 +125,24 @@ connections. Browser completion checks keep microphone flush, acknowledged
 drain and the exact completion request within the existing three-second
 deadline; absence of an accepted final part cannot report clean completion.
 
+Coverage checks use synthetic accepted spans and sealed clock evidence. They
+distinguish known within-part and between-part gaps from sequence-only skips,
+overlapping clock envelopes and invalid seals. Reconnect cases use independent
+clock calibrations, retain empty intervening windows, and exclude intentional
+mute/pause barriers. Patient overlap checks cover A → B → A, no-patient
+intervals, exact snapshot cutoffs, late discovery and unrelated later capture.
+Storage and API cases verify idempotent warning reconciliation, bounded
+history and output, legacy unknown markers, retained revoked-source evidence,
+processing/erasure separation, owner/guest authorization and root cleanup.
+Migration checks cover the additive warning schema and guarded downgrade in
+`mdt20261212u`. Browser checks cover warning presentation, stale responses and
+refreshing a saved version when warning metadata changes, while preserving
+copying and generation.
+
 A successful workflow verifies the automated checks at its commit. It does not
 replace the two-browser, real-device, Teams, transcription-latency, and patient
-boundary checks in the [MDT release plan](../plans/mdt-mode.md). The
-two-browser, real-device, Teams, transcription-latency, and patient-boundary
-release checks have not yet been performed and remain required before clinical
-use.
+boundary checks in the [MDT release plan](../plans/mdt-mode.md). Those release
+checks have not yet been performed and remain required before clinical use.
 
 ## On-demand synthetic performance comparison
 

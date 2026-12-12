@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  let coverageModule = null;
+
   const root = document.getElementById("mdt-host-app");
   if (!root) return;
 
@@ -18,6 +20,7 @@
     discussionSelection: $("discussion-selection"), noPatient: $("select-no-patient"),
     sourceLabel: $("host-source-label"), sourceState: $("host-source-state"),
     sourceActivity: $("host-source-activity"),
+    recordingCoverage: $("recording-coverage-status"),
     sourceDiarization: $("host-source-diarization"),
     captureStart: $("capture-start"), captureResume: $("capture-resume"),
     captureConnect: $("capture-connect"), capturePause: $("capture-pause"),
@@ -78,6 +81,36 @@
   let hostDrafts = null;
   let hostGeneration = null;
   let noteViewOperation = 0;
+  let coverageRequest = null;
+
+  function clearRecordingCoverage() {
+    coverageRequest?.abort();
+    coverageRequest = null;
+    nodes.recordingCoverage.replaceChildren();
+    nodes.recordingCoverage.textContent = "Recording coverage is not loaded.";
+  }
+
+  async function refreshRecordingCoverage(ticket, transcript, meeting) {
+    if (!current(ticket, transcript, meeting) || coverageRequest) return;
+    const controller = new AbortController();
+    coverageRequest = controller;
+    try {
+      const { data } = await request(`/api/v1/mdt/meetings/${encodeURIComponent(transcript)}/${encodeURIComponent(meeting)}/recording-coverage`, {
+        signal: controller.signal, deferTerminal: true,
+      });
+      if (!current(ticket, transcript, meeting) || coverageRequest !== controller) return;
+      coverageModule ||= import("/static/js/mdt-coverage-presentation.js");
+      const { renderMdtCoverage } = await coverageModule;
+      if (!current(ticket, transcript, meeting) || coverageRequest !== controller) return;
+      renderMdtCoverage(nodes.recordingCoverage, data);
+    } catch {
+      if (current(ticket, transcript, meeting) && coverageRequest === controller) {
+        nodes.recordingCoverage.textContent = "Recording coverage is currently unavailable.";
+      }
+    } finally {
+      if (coverageRequest === controller) coverageRequest = null;
+    }
+  }
 
   function current(ticket, transcript = transcriptId, meeting = meetingId) {
     return pageActive && ticket === generation && transcript === transcriptId && meeting === meetingId;
@@ -609,6 +642,7 @@
   }
 
   function clearHostState() {
+    clearRecordingCoverage();
     clearTranscriptReview();
     captureState = null;
     captureEpoch = 0;
@@ -667,6 +701,7 @@
     updateControllerControls();
     nodes.connect.disabled = !isRoomOpen();
     updateCaptureControls();
+    void refreshRecordingCoverage(ticket, transcript, meetingKey);
     return true;
   }
 
@@ -1982,7 +2017,10 @@
       const applied = updateCaptureProjection(data, {
         source: "heartbeat", projectionGeneration, requestId,
       });
-      if (applied) void refreshParticipantMicrophones();
+      if (applied) {
+        void refreshParticipantMicrophones();
+        void refreshRecordingCoverage(ticket, transcript, meeting);
+      }
     } catch (error) {
       if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch) return;
       if (error.code === "mdt_host_controller_stale") { loseController(error.message); return; }
@@ -2037,9 +2075,11 @@
       if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) return;
       if (data.meeting_id !== meeting) throw new Error("The close response did not match this meeting. Refresh before continuing.");
       generation += 1;
+      const closedGeneration = generation;
       invalidateParticipantViews();
       participantMutationPending = false;
       abortActiveRequests();
+      clearRecordingCoverage();
       nodes.state.dataset.open = "false";
       nodes.state.textContent = "Closed";
       nodes.state.classList.add("is-closed");
@@ -2054,6 +2094,7 @@
       nodes.waitingEmpty.textContent = "This meeting is closed.";
       nodes.connection.textContent = data.closed_at ? `Closed ${new Date(data.closed_at).toLocaleString()}. Guest access has ended.` : "This meeting is closed. Guest access has ended.";
       setStatus("Meeting closed. Guest access has ended.", "success");
+      void refreshRecordingCoverage(closedGeneration, transcript, meeting);
       await loadMeetings();
       renderMeetingsCurrent();
     } catch (error) {

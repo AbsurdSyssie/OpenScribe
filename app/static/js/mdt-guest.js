@@ -1,5 +1,8 @@
+import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentation.js";
+
 (() => {
   "use strict";
+
 
   const root = document.getElementById("mdt-guest-app");
   if (!root) return;
@@ -20,6 +23,7 @@
   const draftVersion = document.getElementById("draft-version");
   const draftStatus = document.getElementById("draft-review-status");
   const draftDocument = document.getElementById("draft-document");
+  const draftCoverage = document.getElementById("guest-draft-coverage");
   const olderDrafts = document.getElementById("older-drafts");
   const retryLeaveButton = document.getElementById("retry-leave");
   const microphoneButton = document.getElementById("guest-microphone-button");
@@ -122,6 +126,7 @@
     draftVersion.replaceChildren();
     draftVersion.hidden = true;
     draftDocument.replaceChildren();
+    draftCoverage.replaceChildren();
     olderDrafts.hidden = true;
     draftPanel.hidden = true;
   }
@@ -166,13 +171,14 @@
     draftBodyRequest = null;
     loadedDraft = null;
     draftDocument.replaceChildren();
+    draftCoverage.replaceChildren();
   }
 
   function draftVersionKey(version) {
     return [version.id, version.edited_at || "", version.removed_participant_source === true,
       version.source_changed === true, version.patient_assignment_changed === true,
       version.contribution_deleted === true,
-      version.source_status_unknown === true].join("/");
+      version.source_status_unknown === true, mdtCoverageIdentity(version)].join("/");
   }
 
   async function refreshDraftVersions({ older = false } = {}) {
@@ -261,6 +267,7 @@
     draftBodyRequest = controller;
     loadedDraft = null;
     draftDocument.replaceChildren();
+    draftCoverage.replaceChildren();
     draftStatus.textContent = "Loading draft…";
     try {
       const { response, data } = await draftRequest(`${versionPath(draftPatient)}/${encodeURIComponent(version.id)}`, controller);
@@ -280,6 +287,12 @@
           || data.sections.some((section) => typeof section?.label !== "string" || typeof section.text !== "string")) {
         throw new Error("Draft could not be loaded.");
       }
+      if (!isCurrentDraft(ticket) || draftBodyRequest !== controller || draftVersion.value !== version.id) return;
+      renderMdtCoverage(draftCoverage, {
+        recording_coverage_warnings: data.recording_coverage_warnings,
+        recording_coverage_status_unknown: data.recording_coverage_status_unknown,
+        recording_coverage_warnings_truncated: data.recording_coverage_warnings_truncated,
+      }, { draft: true });
       const warnings = [];
       if (data.removed_participant_source === true) warnings.push("A removed participant’s microphone contributed to this draft.");
       if (data.patient_assignment_changed === true) warnings.push("Patient assignment changed.");
@@ -314,6 +327,7 @@
     } catch {
       if (!isCurrentDraft(ticket) || draftBodyRequest !== controller) return;
       draftDocument.replaceChildren();
+      draftCoverage.replaceChildren();
       draftStatus.textContent = "Draft unavailable. The room will retry.";
     } finally {
       if (draftBodyRequest === controller) draftBodyRequest = null;

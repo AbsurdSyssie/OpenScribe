@@ -66,7 +66,7 @@
       .button-primary { forced-color-adjust: auto; }
     }
   </style>
-  <script src="/static/js/mdt-guest.js" defer></script>
+  <script src="/static/js/mdt-guest.js" type="module"></script>
 </head>
 <body>
   <div class="guest-shell" id="mdt-guest-app"
@@ -130,6 +130,7 @@
             <button class="button button-secondary" id="close-draft-review" type="button">Close drafts</button>
           </div>
           <p id="draft-review-status" role="status" aria-live="polite"></p>
+          <div class="section-copy" id="guest-draft-coverage"></div>
           <article id="draft-document" aria-label="Saved draft"></article>
         </section>
         <div class="actions"><button class="button button-secondary" type="button" data-leave>Leave room</button></div>

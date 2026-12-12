@@ -111,21 +111,37 @@ while windows, nonnull coverage markers or bound receipts remain.
 
 Migration `mdt20261212u` adds a nullable recording-coverage version to patient
 snapshot headers and content-free `mdt_patient_coverage_warnings`. Existing
-snapshots keep a null version. Each warning belongs to one immutable snapshot
-and source in the same meeting/root scope, with a unique snapshot/evidence
-identity. Rows hold opaque IDs, a warning kind, conservative interval and
-confidence. Source labels remain in the existing owner-encrypted source
-record. Snapshot/root deletion cascades the warnings.
+snapshots remain unmarked and report unknown history. Each warning belongs to
+one immutable snapshot and source in the same meeting/root scope. Its stable
+evidence identity preserves distinct patient discussion overlaps and makes
+reconciliation idempotent. Rows contain opaque identifiers, a warning kind,
+conservative interval and confidence; source labels stay in the existing
+owner-encrypted source record. Snapshot/root deletion cascades the warnings.
+Downgrade refuses to discard populated coverage evidence.
 
-The migration also adds nullable UTC selection hints for a receipt's first
-boundary, last boundary and canonical predecessor's last boundary. Window,
-source and meeting indexes support bounded candidate selection, including
-untracked legacy history. These hints are query aids, not authenticated timing
-proof. The additive schema prepares recording-coverage reconciliation and its
-projections; those runtime paths are a subsequent integration slice. No
-existing receipt is backfilled or promoted to complete history. Downgrade
-checks warning rows, snapshot markers and all three hint columns under
-exclusive locks before dropping any schema, and refuses populated evidence.
+The same migration adds nullable, content-free UTC selection hints to audio
+receipts for the first captured boundary, last captured boundary and canonical
+predecessor's last boundary. Verified intake computes them under the existing
+capture locks. Partial indexes use those hints to select relevant candidates
+before applying the evaluation budget. They are query aids, not timing proof:
+warning evaluation still authenticates and recomputes the selected receipts'
+sealed evidence. Old receipts without usable hints retain unknown history;
+the migration does not infer complete coverage for existing data.
+
+Each public coverage read shares a budget of 256 distinct receipt bodies and
+8,192 spans, including a page of up to 50 draft versions. Candidate selection
+uses each snapshot's capture-time cutoff before consuming that budget. A page
+evaluates its oldest cutoff first and shares verified proof only within the
+request. Exhausting a later evaluation does not change an earlier result.
+
+Coverage reconciliation uses accepted receipt spans, authenticated timing
+evidence and capture windows. It does not change snapshot source text,
+fingerprints, patient assignments, provider inputs or quota/outbox state. The
+snapshot's immutable creation time bounds patient relevance. Later evidence
+may add a previously undiscovered warning within that prefix. Pending or
+failed transcription is projected from current processing metadata and is not
+stored as recording loss. Contribution erasure retains capture metadata while
+its existing deletion warnings identify deliberate source removal separately.
 
 ### Configuration is not content
 

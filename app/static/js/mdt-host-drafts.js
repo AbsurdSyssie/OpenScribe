@@ -1,4 +1,5 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { renderMdtCoverage } from "./mdt-coverage-presentation.js";
 
 export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, onControllerLost }) {
   const heading = panel.querySelector("[data-draft-heading]");
@@ -12,6 +13,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
   const assignmentChanged = panel.querySelector("[data-draft-assignment-changed]");
   const contributionDeleted = panel.querySelector("[data-draft-contribution-deleted]");
   const sourceUnknown = panel.querySelector("[data-draft-source-unknown]");
+  const coverage = panel.querySelector("[data-draft-coverage]");
   const edit = panel.querySelector("[data-draft-edit]");
   const editor = panel.querySelector("[data-draft-editor]");
   const fields = panel.querySelector("[data-draft-fields]");
@@ -53,6 +55,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     copy.disabled = true;
     edit.disabled = true;
     output.replaceChildren();
+    coverage?.replaceChildren();
     renderWarnings();
   }
 
@@ -88,6 +91,14 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     assignmentChanged.hidden = draft.patient_assignment_changed !== true;
     if (contributionDeleted) contributionDeleted.hidden = draft.contribution_deleted !== true;
     sourceUnknown.hidden = draft.source_status_unknown !== true;
+    if (coverage && (typeof draft.recording_coverage_status_unknown === "boolean"
+        || Array.isArray(draft.recording_coverage_warnings))) {
+      renderMdtCoverage(coverage, {
+        recording_coverage_warnings: draft.recording_coverage_warnings,
+        recording_coverage_status_unknown: draft.recording_coverage_status_unknown,
+        recording_coverage_warnings_truncated: draft.recording_coverage_warnings_truncated,
+      }, { draft: true });
+    } else coverage?.replaceChildren();
   }
 
   async function checkWarnings() {

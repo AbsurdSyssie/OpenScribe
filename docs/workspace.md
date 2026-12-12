@@ -46,8 +46,8 @@ Quiet requires continuing microphone frames; a stalled or disconnected source
 shows activity as unavailable. Mute, pause and page exit clear the indicator.
 Several microphones can show speech at once, and a shared microphone does not
 identify which roster member is speaking. The indicator does not confirm that
-audio was saved or transcribed. Patient-relevant coverage-gap reporting remains
-separate work.
+audio was saved or transcribed. Recording coverage is evaluated separately
+from accepted audio and the microphone's connection history.
 
 **Stop recording** gives the host microphone up to three seconds to flush its
 remaining audio, receive acknowledgement and confirm the exact final accepted
@@ -56,6 +56,21 @@ warning about the final audio. A saved receipt confirms intake; transcription
 can finish later. Guest microphone teardown and an interrupted or muted source
 do not establish a clean final tail. Reconnecting preserves accepted progress
 and starts a fresh microphone connection.
+
+The host's recording-coverage view shows known gaps by microphone, unconfirmed
+capture or final audio, and unavailable or uncertain source history. A quiet
+indicator is not evidence of complete recording. Another microphone recording
+at the same time does not clear a source's warning. Transcription that is still
+processing, or has failed, is shown separately from missing audio.
+
+Saved draft versions show a recording-gap warning only when its established
+interval overlaps that patient's discussion before the version was created.
+Admitted guests see the same patient-relevant warnings on the saved drafts.
+A later receipt can reveal an earlier gap; unrelated later discussion does not
+extend an old draft's assessment. A recap or regeneration does not erase
+warnings on earlier versions. Old or incomplete evidence is shown as unknown,
+and bounded lists indicate when more warnings exist. Draft generation and
+copying remain available for clinician review.
 
 In transcript review, the host can map an anonymous speaker label to an attendee listed on that microphone. Add a missing attendee name to the microphone's roster, then explicitly choose it for the label. The mapping applies only to matching labels in the current saved audio part; another part requires its own mapping. An individual-turn override takes precedence, including for a turn without a provider label. Clearing an override restores the label mapping. Original labels remain visible beside the host's attribution. These choices help review speech and do not change its text or patient assignment. Deleting speech removes its attribution while preserving attribution on surviving turn fragments.
 

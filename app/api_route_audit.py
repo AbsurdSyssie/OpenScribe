@@ -91,6 +91,7 @@ def _file(name: str = "sample.wav") -> dict[str, tuple[str, bytes, str]]:
 
 
 ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
+    AuditCase("GET", MDT_GENERATION_PATH + "/recording-coverage", AccessTier.full),
     AuditCase("GET", MDT_GENERATION_PATH + "/generation-preferences", AccessTier.full),
     AuditCase("PATCH", MDT_GENERATION_PATH + "/generation-preferences", AccessTier.full,
               json_body=_json(template_id=None)),

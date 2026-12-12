@@ -8,7 +8,7 @@ The branch contains host-owned agenda and room access, separate host and guest m
 
 Hosts can now request speaker labels per source and change the preference outside recording. Enabling checks the selected batch provider's eligibility; each capture epoch retains the provider contract frozen at its first receipt. Valid anonymous labels survive result persistence and appear on the host's whole-turn review controls within one receipt's scope. Invalid attribution keeps the canonical text, and previous results are not relabelled. The host can add a source roster choice, map a label within one receipt, and override an individual turn while preserving its original label. These choices are encrypted separately from canonical speech and do not change patient assignment or provider input. Contribution deletion preserves attribution only on surviving original intervals.
 
-The host and admitted guests can now see optional transient speech activity for each microphone, including one shared-source indicator beside its roster. Publishing remains independent of audio uploads. Quiet requires continuing frames; missing frames, stale responses, mute, pause and disconnect make activity unavailable. The activity cache is disabled by default and requires a separate nonpersistent Redis instance with a three-second key lifetime. It stores no activity history. Patient coverage-gap reporting remains separate work. The dedicated branch workflow runs the MDT, migration and authorization checks with isolated PostgreSQL and Redis services, including actual activity-cache Lua checks on a separate volatile Redis instance.
+The host and admitted guests can now see optional transient speech activity for each microphone, including one shared-source indicator beside its roster. Publishing remains independent of audio uploads. Quiet requires continuing frames; missing frames, stale responses, mute, pause and disconnect make activity unavailable. The activity cache is disabled by default and requires a separate nonpersistent Redis instance with a three-second key lifetime. It stores no activity history. Recording coverage uses separate durable evidence. The dedicated branch workflow runs the MDT, migration and authorization checks with isolated PostgreSQL and Redis services, including actual activity-cache Lua checks on a separate volatile Redis instance.
 
 Capture generations now retain content-free window history and accepted receipt
 positions. Lifecycle transitions close the affected windows; lease expiry
@@ -16,16 +16,28 @@ keeps its boundary separate from detection time, and backward clock steps stay
 explicitly uncertain. Host Stop confirms the actual final accepted receipt
 after bounded flush and drain. Completion rejects a stale tail and fences new
 intake without stopping already accepted transcription work. Existing meetings
-and window-less legacy generations retain unknown coverage history. The
-patient warning calculation and its host/guest projections remain the next
-coverage slice.
+and window-less legacy generations retain unknown coverage history.
+
+Recording-coverage evaluation now authenticates accepted timing evidence,
+recomputes conservative boundary envelopes and preserves independent clocks
+across reconnects. The host can see current source gaps, unconfirmed capture
+and final audio, and pending or failed transcription separately. Each saved
+draft exposes only gaps intersecting that patient's discussion before its
+immutable snapshot cutoff. Late receipts may reveal an earlier gap; later
+unrelated discussion cannot extend the old assessment. Host and admitted-guest
+draft views show these warnings while keeping generation and copying available.
+Source labels remain encrypted, warning provenance follows the retention root,
+and legacy or incomplete evidence stays explicitly unknown.
 
 Contribution deletion now removes exact Unicode selections from encrypted results and superseded assignment payloads, preserves surviving original-coordinate provenance, invalidates the exact private snapshots touched, and queues retained audio cleanup durably. Whole-microphone removal requires the host to affirm that only that participant used it; known additional roster members block that path. Shared or uncertain capture uses host-selected ranges. Whole retained audio parts need a separate scope confirmation. Host and guest drafts show an exact contribution-deletion warning while their saved text remains available.
 
 Provider admission checks cover redaction, generation, internal HTTP retries, repairs, backups and checking; a previously admitted valid response can finish within its original bounds. Receipt fences prevent replay, unsubmitted STT calls and late transcription results from restoring deleted content. Opaque deletion-to-cleanup links keep repeated requests' cleanup status accurate until the existing cleanup worker succeeds. These automated paths still need the deployment and device release checks below.
 
-1. Add patient-relevant coverage gaps from durable capture evidence. Verify overlapping microphones, reconnects, and concurrent source or role changes. Preserve explicit warnings for unconfirmed capture and a missing recording tail.
-2. Run end-to-end release checks with two independent browser sessions, real target devices and the intended Teams configurations. Measure time to committed text and sample-to-patient boundary accuracy before clinical use.
+The remaining release gate is end-to-end verification with two independent
+browser sessions, real target devices and the intended Teams configurations.
+Measure time to committed text and sample-to-patient boundary accuracy before
+clinical use. The automated workflow does not establish those device or
+provider measurements.
 
 ## Source-change warnings
 
@@ -35,8 +47,8 @@ When speech moves to a different patient, compare the original half-open range w
 
 ## Recording coverage evidence contract
 
-The remaining coverage work uses durable capture evidence independently of
-transient speech indicators. Add one content-free window for each source
+Recording coverage uses durable capture evidence independently of transient
+speech indicators. Keep one content-free window for each source
 generation, bound to the same transcript, meeting, source and capture epoch.
 Record authorization activation, accepted receipt positions, an authoritative
 terminal boundary and its observation time, and explicit finalization outcome.

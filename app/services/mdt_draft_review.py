@@ -19,6 +19,7 @@ from app.services.mdt_control import enforce_mdt_room_liveness
 from app.services.mdt_rooms import _agenda_item_response, _meeting_scope
 from app.services.mdt_timeline import read_mdt_selection
 from app.services.templates import generated_document_section_text, generated_document_text
+from app.services.mdt_recording_coverage import draft_recording_coverage
 
 
 def _review_scope(db: Session, *, transcript_id: UUID, meeting_id: UUID, patient_id: UUID,
@@ -129,13 +130,18 @@ def _source_change_warnings(
 
 def _summary(
     document: GeneratedDocument, version: int, removed_microphones: set[UUID],
-    source_warnings: dict[UUID, dict[str, object]],
+    source_warnings: dict[UUID, dict[str, object]], coverage_warnings: dict[UUID, dict[str, object]],
 ) -> dict[str, object]:
     source_warning = source_warnings.get(document.mdt_patient_source_snapshot_id, {
         "source_changed": None,
         "source_status_unknown": True,
         "patient_assignment_changed": False,
         "contribution_deleted": False,
+    })
+    coverage = coverage_warnings.get(document.mdt_patient_source_snapshot_id, {
+        "recording_coverage_status_unknown": True,
+        "recording_coverage_warnings": [],
+        "recording_coverage_warnings_truncated": False,
     })
     return {
         "id": document.id,
@@ -144,6 +150,7 @@ def _summary(
         "edited_at": document.last_edited_at,
         "removed_participant_source": document.mdt_patient_source_snapshot_id in removed_microphones,
         **source_warning,
+        **coverage,
     }
 
 
@@ -169,8 +176,9 @@ def list_ready_mdt_patient_drafts(
     snapshot_ids = [document.mdt_patient_source_snapshot_id for document, _ in selected]
     removed = _removed_microphone_snapshots(db, snapshot_ids=snapshot_ids)
     warnings = _source_change_warnings(db, snapshot_ids=snapshot_ids)
+    coverage = draft_recording_coverage(db, owner_id=root.owner_user_id, snapshot_ids=snapshot_ids)
     return {
-        "items": [_summary(document, version, removed, warnings) for document, version in selected],
+        "items": [_summary(document, version, removed, warnings, coverage) for document, version in selected],
         "next_cursor": selected[-1][0].id if len(rows) > limit else None,
     }
 
@@ -197,7 +205,9 @@ def read_ready_mdt_patient_draft(
     warnings = _source_change_warnings(
         db, snapshot_ids=[document.mdt_patient_source_snapshot_id],
     )
-    output = _summary(document, version, removed, warnings)
+    coverage = draft_recording_coverage(db, owner_id=root.owner_user_id,
+                                        snapshot_ids=[document.mdt_patient_source_snapshot_id])
+    output = _summary(document, version, removed, warnings, coverage)
     sections: list[dict[str, str]] = []
     content = None
     if document.document_mode is TemplateMode.structured:

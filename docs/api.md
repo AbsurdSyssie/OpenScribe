@@ -412,6 +412,34 @@ tail. Each new connection creates a content-free window; at 4,096 windows per
 meeting, admission returns `409 mdt_capture_window_limit` without deleting
 history. Existing meetings retain unknown coverage history after reconnect.
 
+The owner can read `GET /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/recording-coverage`
+without acquiring the host controller, including for a closed room while its
+root remains available. It returns bounded `warnings`, `status_unknown`,
+`warnings_truncated`, and content-free `unknown_reasons`. Warning entries
+contain `evidence_id`, `source_id`, `source_label`, `kind`, `interval_start`,
+`interval_end` and `confidence`. Kinds distinguish `recording_gap`,
+`source_unavailable`, `capture_unconfirmed`, `unconfirmed_tail`, and
+`coverage_unknown`; confidence is `certain` or `unknown`. Unplaceable source
+warnings do not assert a missing patient interval. Warning lists contain at
+most 64 entries; their truncation flag reports omitted warnings.
+
+Ready draft summary and detail responses add
+`recording_coverage_status_unknown`, `recording_coverage_warnings`, and
+`recording_coverage_warnings_truncated`. Host and admitted-guest draft routes
+use the same bounded warning fields, but only patient discussion overlap
+before the snapshot's immutable creation time can create a patient gap
+warning. Legacy snapshots retain unknown history. Later evidence can reveal
+an earlier gap without changing saved draft text or provider input.
+
+The owner coverage endpoint's `processing` field reports bounded per-source
+`pending_count` and `failed_count` alongside source IDs and labels;
+`processing_truncated` indicates an incomplete list. These are current room
+processing counts and are not attached to saved draft versions. They remain
+separate from recording gaps and intentional contribution deletion. The list
+contains at most 64 sources with pending or failed work. Responses are
+`no-store`; they expose no audio, raw transcript, timing payloads, provider
+errors or credentials. There is no standalone guest coverage endpoint.
+
 Host source creation accepts the strict boolean `diarization_enabled` (default `false`). The host can change an existing source's preference with `PATCH /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/sources/{source_id}/diarization`, sending `diarization_enabled` and the active `X-MDT-Controller-Epoch`. This host-only change is rejected while recording; pause first. Enabling it, including during host source creation, requires the team's currently selected STT configuration to support batch diarisation. The preference is frozen for each capture epoch on its first accepted audio receipt. Changes while paused apply after an explicit resume starts a new epoch; accepted receipts and retries keep their original provider snapshot. Audio intake rechecks capability when freezing that contract.
 
 When the source's frozen setting is enabled and the selected provider returns valid labels, `GET /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/transcript-results/{result_id}` includes anonymous `speaker_turns` alongside canonical text offsets and a `speaker_scope` identifying the source, receipt and capture epoch. These labels identify provider turns only. They do not resolve to roster members and continuity is limited to that receipt. Legacy receipts and their saved results are not relabelled or backfilled.

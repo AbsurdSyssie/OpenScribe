@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
@@ -30,6 +31,19 @@ class MDTDraftVersion(BaseModel):
     source_status_unknown: bool
     patient_assignment_changed: bool
     contribution_deleted: bool = False
+    recording_coverage_status_unknown: bool = True
+    recording_coverage_warnings: list["MDTDraftCoverageWarning"] = Field(default_factory=list, max_length=64)
+    recording_coverage_warnings_truncated: bool = False
+
+
+class MDTDraftCoverageWarning(BaseModel):
+    evidence_id: UUID
+    source_id: UUID
+    source_label: str = Field(max_length=255)
+    kind: Literal["recording_gap", "source_unavailable", "capture_unconfirmed", "unconfirmed_tail", "coverage_unknown"]
+    interval_start: datetime | None
+    interval_end: datetime | None
+    confidence: Literal["certain", "unknown"]
 
 
 class MDTDraftPage(BaseModel):

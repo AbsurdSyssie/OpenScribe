@@ -130,6 +130,8 @@ def create_mdt_patient_source_snapshot(
     ).execution_options(populate_existing=True))
     if agenda_entry is None:
         raise AppError(404, "mdt_patient_not_found", "Patient was not found")
+    from app.models_mdt import MDTMeeting
+    meeting_row = db.get(MDTMeeting, meeting_id)
 
     snapshot_id = uuid4()
     # The ordinal is per patient and room, independent of source assignment
@@ -144,6 +146,7 @@ def create_mdt_patient_source_snapshot(
         patient_id=patient_id, source_revision=source_revision,
         source_fingerprint=fingerprint,
         patient_source_change_revision=agenda_entry.source_change_revision,
+        recording_coverage_version=meeting_row.capture_coverage_version if meeting_row else None,
         created_at=utcnow(),
     )
     db.add(header)
@@ -178,6 +181,10 @@ def create_mdt_patient_source_snapshot(
             created_at=utcnow(),
         ))
     db.flush()
+    # Coverage evidence is reconciled for this immutable cutoff while the
+    # canonical room lock and caller transaction still protect the snapshot.
+    from app.services.mdt_recording_coverage import reconcile_snapshot_recording_coverage
+    reconcile_snapshot_recording_coverage(db, owner_id=owner.id, header=header)
     return {
         "id": snapshot_id, "transcript_id": transcript_id, "meeting_id": meeting_id,
         "patient_id": patient_id, "source_revision": source_revision,

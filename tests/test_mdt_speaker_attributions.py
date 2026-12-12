@@ -16,7 +16,7 @@ from app.services.mdt_speaker_attributions import (
     project_attribution_state_for_erasure, update_mdt_speaker_attribution,
 )
 from app.services.mdt_capture import MDTRosterInput, append_mdt_source_roster_entry, create_mdt_source
-from app.services.mdt_access import revoke_participant
+from app.services.mdt_access import authorize_guest, revoke_participant
 from app.services.quotas import settle_provider_attempt_audio
 from app.services.stt import SttSpeakerTurn, SttTranscriptResult
 from tests.test_mdt_results import _accepted_receipt, _persist_args
@@ -360,8 +360,13 @@ def test_host_can_append_roster_to_historical_participant_source(db_session, mak
     room, _host_source, _receipt, _job, _attempt = _accepted_receipt(db_session, owner)
     scope = {key: room[key] for key in ("transcript_id", "meeting_id")}
     epoch = acquire_host_controller(db_session, actor_user_id=owner.id, **scope)["controller_epoch"]
-    waiting, guest = _admit_guest(
-        db_session, owner, room, display_name="Former guest", browser=f"roster-{uuid4()}",
+    browser = f"roster-{uuid4()}"
+    waiting, grant = _admit_guest(
+        db_session, owner, room, display_name="Former guest", browser=browser,
+    )
+    guest = authorize_guest(
+        db_session, **scope, selector=grant.selector, token=grant.token,
+        browser_binding=browser,
     )
     created = create_mdt_source(
         db_session, **scope, source_kind="participant", source_label="Former guest microphone",

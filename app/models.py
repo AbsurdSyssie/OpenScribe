@@ -3424,6 +3424,7 @@ from .models_mdt_results import MDTTranscriptionResult  # noqa: E402,F401
 from .models_mdt_speaker_attribution import MDTResultSpeakerAttribution  # noqa: E402,F401
 from .models_mdt_assignments import MDTResultAssignmentRevision  # noqa: E402,F401
 from .models_mdt_snapshots import MDTPatientSourceSnapshot, MDTPatientSnapshotSegment, MDTPatientSnapshotPayload  # noqa: E402,F401
+from .models_mdt_coverage_warnings import MDTPatientCoverageWarning  # noqa: E402,F401
 from .models_mdt_clock import MDTClockChallenge  # noqa: E402,F401
 from .models_mdt_source_connection import MDTSourceConnection  # noqa: E402,F401
 from .models_mdt_generation_preferences import MDTMeetingTemplatePreference, MDTPatientTemplatePreference  # noqa: E402,F401

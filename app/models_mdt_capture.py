@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, BigInteger, CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -112,6 +112,11 @@ class MDTAudioReceipt(Base):
         ),
         Index("ix_mdt_audio_receipts_meeting_created", "meeting_id", "created_at"),
         Index("ix_mdt_audio_receipts_source_epoch", "source_id", "capture_epoch", "sequence_no"),
+        Index("ix_mdt_audio_receipts_window_scope", "capture_window_id", "source_id", "capture_epoch", "sequence_no"),
+        Index("ix_mdt_audio_receipts_window_first_utc", "capture_window_id", "coverage_first_earliest_at", "sequence_no", postgresql_where=text("json_array_length(timing_spans_json) > 1")),
+        Index("ix_mdt_audio_receipts_window_gap_predecessor_utc", "capture_window_id", "coverage_predecessor_latest_at", "sequence_no", postgresql_where=text("json_typeof(gap_json) = 'object'")),
+        Index("ix_mdt_audio_receipts_source_first_utc", "source_id", "capture_epoch", "coverage_first_earliest_at", "sequence_no"),
+        Index("ix_mdt_audio_receipts_meeting_untracked_coverage", "meeting_id", "created_at", postgresql_where=text("capture_window_id IS NULL OR coverage_first_earliest_at IS NULL OR coverage_last_latest_at IS NULL OR (json_typeof(gap_json) = 'object' AND coverage_predecessor_latest_at IS NULL)")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -126,6 +131,9 @@ class MDTAudioReceipt(Base):
     timing_spans_json: Mapped[list[dict[str, int]]] = mapped_column(JSON, nullable=False)
     timing_evidence_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
     timing_evidence_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    coverage_first_earliest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    coverage_last_latest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    coverage_predecessor_latest_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     gap_json: Mapped[dict[str, int | None] | None] = mapped_column(JSON, nullable=True)
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     source_audio_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -21,6 +21,7 @@ class MDTPatientSourceSnapshot(Base):
     __tablename__ = "mdt_patient_source_snapshots"
     __table_args__ = (
         CheckConstraint("source_revision >= 0", name="ck_mdt_patient_source_snapshot_revision_nonnegative"),
+        CheckConstraint("recording_coverage_version IS NULL OR recording_coverage_version = 1", name="ck_mdt_patient_snapshot_coverage_version"),
         CheckConstraint(
             "patient_source_change_revision IS NULL OR patient_source_change_revision >= 0",
             name="ck_mdt_patient_source_snapshot_change_revision_nonnegative",
@@ -47,6 +48,7 @@ class MDTPatientSourceSnapshot(Base):
     source_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
     patient_source_change_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     patient_assignment_changed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    recording_coverage_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     source_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 

@@ -109,6 +109,24 @@ transcription complete. Contribution erasure retains this capture evidence;
 root deletion cascades it. Downgrade takes exclusive table locks and refuses
 while windows, nonnull coverage markers or bound receipts remain.
 
+Migration `mdt20261212u` adds a nullable recording-coverage version to patient
+snapshot headers and content-free `mdt_patient_coverage_warnings`. Existing
+snapshots keep a null version. Each warning belongs to one immutable snapshot
+and source in the same meeting/root scope, with a unique snapshot/evidence
+identity. Rows hold opaque IDs, a warning kind, conservative interval and
+confidence. Source labels remain in the existing owner-encrypted source
+record. Snapshot/root deletion cascades the warnings.
+
+The migration also adds nullable UTC selection hints for a receipt's first
+boundary, last boundary and canonical predecessor's last boundary. Window,
+source and meeting indexes support bounded candidate selection, including
+untracked legacy history. These hints are query aids, not authenticated timing
+proof. The additive schema prepares recording-coverage reconciliation and its
+projections; those runtime paths are a subsequent integration slice. No
+existing receipt is backfilled or promoted to complete history. Downgrade
+checks warning rows, snapshot markers and all three hint columns under
+exclusive locks before dropping any schema, and refuses populated evidence.
+
 ### Configuration is not content
 
 Reusable/configuration domains include:

@@ -450,6 +450,7 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "mdt_patient_source_snapshots",
         "mdt_patient_snapshot_segments",
         "mdt_patient_snapshot_payloads",
+        "mdt_patient_coverage_warnings",
         "mdt_capture_clock_anchors",
         "mdt_source_connections",
         "mdt_capture_windows",
@@ -4714,6 +4715,7 @@ def test_capture_window_migration_preserves_unknown_legacy_meetings_and_guards_d
             WHERE id = '00000000-0000-0000-0000-000000009206'
         """)).scalar_one()
         assert coverage_version is None
+    with engine.begin() as connection:
         connection.execute(text("""
             UPDATE mdt_meetings SET capture_coverage_version = 1
             WHERE id = '00000000-0000-0000-0000-000000009206'
@@ -4721,3 +4723,165 @@ def test_capture_window_migration_preserves_unknown_legacy_meetings_and_guards_d
 
     with pytest.raises(RuntimeError, match="Refusing to drop populated MDT capture-window evidence"):
         command.downgrade(config, "mdt20261212s")
+
+
+@pytest.mark.migration
+def test_recording_coverage_migration_preserves_legacy_rows_and_guards_each_evidence_kind():
+    reset_public_schema()
+    config = alembic_config()
+    command.upgrade(config, "mdt20261212t")
+    with engine.begin() as connection:
+        ids = _seed_problem_plan_owner(connection)
+        ids.update({
+            "meeting": "00000000-0000-0000-0000-000000009206",
+            "patient": "00000000-0000-0000-0000-000000009207",
+            "source": "00000000-0000-0000-0000-000000009208",
+            "snapshot": "00000000-0000-0000-0000-000000009209",
+            "receipt": "00000000-0000-0000-0000-000000009210",
+            "warning": "00000000-0000-0000-0000-000000009211",
+            "evidence": "00000000-0000-0000-0000-000000009212",
+            "fingerprint": "a" * 64,
+        })
+        connection.execute(text("UPDATE transcripts SET is_mdt = true WHERE id = :transcript"), ids)
+        connection.execute(text("""
+            INSERT INTO mdt_meetings (
+                id, transcript_id, name_encrypted, date_encrypted, status, created_at, updated_at
+            ) VALUES (
+                :meeting, :transcript, 'synthetic encrypted name', 'synthetic encrypted date',
+                'open', NOW(), NOW()
+            )
+        """), ids)
+        connection.execute(text("""
+            INSERT INTO mdt_patient_agenda_entries (
+                id, meeting_id, position, patient_name_encrypted, created_at, updated_at
+            ) VALUES (:patient, :meeting, 0, 'synthetic encrypted patient', NOW(), NOW())
+        """), ids)
+        connection.execute(text("""
+            INSERT INTO mdt_sources (
+                id, meeting_id, source_kind, label_encrypted, created_at, updated_at
+            ) VALUES (:source, :meeting, 'host', 'synthetic encrypted source', NOW(), NOW())
+        """), ids)
+        connection.execute(text("""
+            INSERT INTO mdt_patient_source_snapshots (
+                id, transcript_id, meeting_id, patient_id, source_revision,
+                source_fingerprint, created_at
+            ) VALUES (:snapshot, :transcript, :meeting, :patient, 3, :fingerprint, NOW())
+        """), ids)
+        connection.execute(text("""
+            INSERT INTO mdt_audio_receipts (
+                id, meeting_id, source_id, capture_epoch, sequence_no,
+                first_sample_offset, sample_count, timeline_sample_rate,
+                timing_spans_json, timing_evidence_json, request_fingerprint,
+                source_audio_size_bytes, source_audio_duration_seconds, created_at
+            ) VALUES (
+                :receipt, :meeting, :source, 1, 0, 0, 8000, 16000, '[]'::json,
+                '{"status":"unknown"}'::json, :fingerprint, 16000, 0.5, NOW()
+            )
+        """), ids)
+        legacy_snapshot = connection.execute(text("""
+            SELECT source_revision, source_fingerprint, created_at
+            FROM mdt_patient_source_snapshots WHERE id = :snapshot
+        """), ids).one()
+
+    command.upgrade(config, "mdt20261212u")
+    inspector = inspect(engine)
+    marker = next(column for column in inspector.get_columns("mdt_patient_source_snapshots")
+                  if column["name"] == "recording_coverage_version")
+    assert marker["nullable"] is True and marker["default"] is None
+    warning_uniques = {tuple(item["column_names"])
+                       for item in inspector.get_unique_constraints("mdt_patient_coverage_warnings")}
+    assert ("snapshot_id", "evidence_id") in warning_uniques
+    warning_fks = {item["name"]: item
+                   for item in inspector.get_foreign_keys("mdt_patient_coverage_warnings")}
+    assert warning_fks["fk_mdt_patient_coverage_warning_snapshot"]["constrained_columns"] == [
+        "snapshot_id", "transcript_id", "meeting_id",
+    ]
+    assert warning_fks["fk_mdt_patient_coverage_warning_source"]["constrained_columns"] == [
+        "source_id", "meeting_id",
+    ]
+    assert all(fk["options"]["ondelete"] == "CASCADE" for fk in warning_fks.values())
+    hint_columns = ("coverage_first_earliest_at", "coverage_last_latest_at", "coverage_predecessor_latest_at")
+    receipt_columns = {column["name"]: column for column in inspector.get_columns("mdt_audio_receipts")}
+    assert all(receipt_columns[column]["nullable"] and receipt_columns[column]["default"] is None
+               for column in hint_columns)
+    indexes = {index["name"]: index for index in inspector.get_indexes("mdt_audio_receipts")}
+    assert indexes["ix_mdt_audio_receipts_window_first_utc"]["column_names"] == [
+        "capture_window_id", "coverage_first_earliest_at", "sequence_no",
+    ]
+    assert "json_array_length" in indexes["ix_mdt_audio_receipts_window_first_utc"]["dialect_options"]["postgresql_where"]
+    assert "json_typeof" in indexes["ix_mdt_audio_receipts_window_gap_predecessor_utc"]["dialect_options"]["postgresql_where"]
+    assert indexes["ix_mdt_audio_receipts_meeting_untracked_coverage"]["column_names"] == [
+        "meeting_id", "created_at",
+    ]
+    assert "capture_window_id IS NULL" in indexes["ix_mdt_audio_receipts_meeting_untracked_coverage"]["dialect_options"]["postgresql_where"]
+    with engine.begin() as connection:
+        upgraded = connection.execute(text("""
+            SELECT source_revision, source_fingerprint, created_at, recording_coverage_version
+            FROM mdt_patient_source_snapshots WHERE id = :snapshot
+        """), ids).one()
+        assert upgraded[:3] == tuple(legacy_snapshot)
+        assert upgraded.recording_coverage_version is None
+        assert connection.execute(text("""
+            SELECT coverage_first_earliest_at, coverage_last_latest_at, coverage_predecessor_latest_at
+            FROM mdt_audio_receipts WHERE id = :receipt
+        """), ids).one() == (None, None, None)
+        _assert_integrity_error(
+            connection,
+            "UPDATE mdt_patient_source_snapshots SET recording_coverage_version = 2 WHERE id = :snapshot",
+            ids, expected_constraint="ck_mdt_patient_snapshot_coverage_version",
+        )
+
+    # Existing unknown rows survive both directions while no new evidence exists.
+    command.downgrade(config, "mdt20261212t")
+    assert "mdt_patient_coverage_warnings" not in current_tables()
+    with engine.connect() as connection:
+        assert connection.execute(text("""
+            SELECT source_revision, source_fingerprint, created_at
+            FROM mdt_patient_source_snapshots WHERE id = :snapshot
+        """), ids).one() == legacy_snapshot
+    command.upgrade(config, "mdt20261212u")
+
+    with engine.begin() as connection:
+        connection.execute(text("""
+            UPDATE mdt_patient_source_snapshots SET recording_coverage_version = 1 WHERE id = :snapshot
+        """), ids)
+    with pytest.raises(RuntimeError, match="Refusing to drop populated MDT recording coverage evidence"):
+        command.downgrade(config, "mdt20261212t")
+    with engine.begin() as connection:
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "mdt20261212u"
+        connection.execute(text("""
+            UPDATE mdt_patient_source_snapshots SET recording_coverage_version = NULL WHERE id = :snapshot
+        """), ids)
+
+    # Each hint is independently durable evidence; a rejection must preserve
+    # every new column/index, including when the first populated hint is last.
+    for column in hint_columns:
+        with engine.begin() as connection:
+            connection.execute(text(f"UPDATE mdt_audio_receipts SET {column} = NOW() WHERE id = :receipt"), ids)
+        with pytest.raises(RuntimeError, match="Refusing to drop populated MDT"):
+            command.downgrade(config, "mdt20261212t")
+        assert set(hint_columns) <= {item["name"] for item in inspect(engine).get_columns("mdt_audio_receipts")}
+        assert "ix_mdt_audio_receipts_window_first_utc" in {
+            item["name"] for item in inspect(engine).get_indexes("mdt_audio_receipts")
+        }
+        with engine.begin() as connection:
+            connection.execute(text(f"UPDATE mdt_audio_receipts SET {column} = NULL WHERE id = :receipt"), ids)
+
+    with engine.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO mdt_patient_coverage_warnings (
+                id, snapshot_id, transcript_id, meeting_id, source_id, evidence_id,
+                kind, interval_start, interval_end, confidence, created_at
+            ) VALUES (
+                :warning, :snapshot, :transcript, :meeting, :source, :evidence,
+                'recording_gap', NOW(), NOW() + INTERVAL '1 second', 'certain', NOW()
+            )
+        """), ids)
+    with pytest.raises(RuntimeError, match="Refusing to drop populated MDT recording coverage evidence"):
+        command.downgrade(config, "mdt20261212t")
+    with engine.begin() as connection:
+        assert connection.scalar(text("SELECT count(*) FROM mdt_patient_coverage_warnings")) == 1
+        connection.execute(text("DELETE FROM transcripts WHERE id = :transcript"), ids)
+        assert connection.scalar(text("SELECT count(*) FROM mdt_patient_coverage_warnings")) == 0
+    command.downgrade(config, "mdt20261212t")
+    command.upgrade(config, "head")

@@ -49,6 +49,14 @@ identify which roster member is speaking. The indicator does not confirm that
 audio was saved or transcribed. Patient-relevant coverage-gap reporting remains
 separate work.
 
+**Stop recording** gives the host microphone up to three seconds to flush its
+remaining audio, receive acknowledgement and confirm the exact final accepted
+part. If that cannot be confirmed, recording still stops and the host sees a
+warning about the final audio. A saved receipt confirms intake; transcription
+can finish later. Guest microphone teardown and an interrupted or muted source
+do not establish a clean final tail. Reconnecting preserves accepted progress
+and starts a fresh microphone connection.
+
 In transcript review, the host can map an anonymous speaker label to an attendee listed on that microphone. Add a missing attendee name to the microphone's roster, then explicitly choose it for the label. The mapping applies only to matching labels in the current saved audio part; another part requires its own mapping. An individual-turn override takes precedence, including for a turn without a provider label. Clearing an override restores the label mapping. Original labels remain visible beside the host's attribution. These choices help review speech and do not change its text or patient assignment. Deleting speech removes its attribution while preserving attribution on surviving turn fragments.
 
 **Transcript review** opens the host's saved speech. Select a whole turn or highlight exact characters to assign them, mark them as needing assignment, or exclude them from patient notes. During active discussion, edits are limited to the selected patient. Guests can see the discussion selection and agenda. Transcript review requires the host account.

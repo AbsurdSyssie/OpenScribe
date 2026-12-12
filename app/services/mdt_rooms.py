@@ -99,6 +99,7 @@ def create_mdt_meeting(db: Session, owner: User, *, name: str, meeting_date: dat
             id=meeting_id, transcript_id=transcript.id,
             name_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_meetings", field="name_encrypted", record_id=meeting_id, plaintext=normalized_name),
             date_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_meetings", field="date_encrypted", record_id=meeting_id, plaintext=meeting_date.isoformat()),
+            capture_coverage_version=1,
         )
         db.add(meeting)
         result = {"transcript_id": transcript.id, "meeting_id": meeting_id, "name": normalized_name, "meeting_date": meeting_date, "status": "open"}

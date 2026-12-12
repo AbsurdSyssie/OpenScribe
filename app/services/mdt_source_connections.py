@@ -19,6 +19,9 @@ from app.models_mdt_control import MDTControlState
 from app.models_mdt_source_connection import MDTSourceConnection
 from app.services.mdt_access import AuthorizedGuest
 from app.services.mdt_capture import MDT_MAX_SAMPLE_OFFSET, assert_mdt_source_capture_allowed
+from app.services.mdt_capture_windows import close_capture_windows, create_capture_window, ensure_window_capacity
+from app.services.mdt_capture_windows import window_for_generation
+from app.models_mdt import MDTMeeting
 
 
 def _now(value: datetime | None) -> datetime:
@@ -98,6 +101,16 @@ def open_mdt_source_connection(
         MDTSourceConnection.source_id == source_id,
         MDTSourceConnection.meeting_id == meeting_id,
     ).with_for_update().execution_options(populate_existing=True))
+    # The row lock may have waited behind replacement/control work. Recheck
+    # authorization and its lease using a fresh clock after acquiring it.
+    current = _now(now)
+    _source_gate(
+        db, transcript_id=transcript_id, meeting_id=meeting_id, source_id=source_id,
+        capture_epoch=capture_epoch, actor_user_id=actor_user_id,
+        controller_epoch=controller_epoch, guest=guest, now=current,
+    )
+    if current < max(_now(value) for value in barriers):
+        raise AppError(409, "mdt_clock_regression", "Capture source clock moved backwards")
     if row is not None and current < row.activated_at:
         raise AppError(409, "mdt_clock_regression", "Capture source clock moved backwards")
 
@@ -143,6 +156,21 @@ def open_mdt_source_connection(
         raise AppError(409, "mdt_capture_range_invalid", "Capture source clock is unavailable")
 
     generation_id = uuid4()
+    # Preserve every prior generation as bounded content-free history. The
+    # gate above holds the same room/source locks used by receipt acceptance.
+    meeting = db.scalar(select(MDTMeeting).where(MDTMeeting.id == meeting_id))
+    if meeting is None:
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    ensure_window_capacity(db, meeting_id=meeting_id)
+    close_capture_windows(
+        db, meeting_id=meeting_id, source_id=source_id, reason="reconnected",
+        ended_at=current, observed_at=current,
+    )
+    window = create_capture_window(
+        db, transcript_id=transcript_id, meeting_id=meeting_id,
+        source_id=source_id, capture_epoch=capture_epoch, authorized_at=current,
+    )
+    generation_id = window.id
     previous_activation = row.activated_at if row is not None else None
     if row is None:
         row = MDTSourceConnection(source_id=source_id, meeting_id=meeting_id)
@@ -155,6 +183,14 @@ def open_mdt_source_connection(
     row.next_sequence_no = next_sequence_no
     row.next_sample_offset = next_sample_offset
     db.flush()
+    final_now = _now(now)
+    _source_gate(
+        db, transcript_id=transcript_id, meeting_id=meeting_id, source_id=source_id,
+        capture_epoch=capture_epoch, actor_user_id=actor_user_id,
+        controller_epoch=controller_epoch, guest=guest, now=final_now,
+    )
+    if final_now < current or final_now < row.activated_at:
+        raise AppError(409, "mdt_clock_regression", "Capture source clock moved backwards")
     return _projection(row)
 
 
@@ -186,5 +222,15 @@ def assert_mdt_source_connection(
     ).with_for_update().execution_options(populate_existing=True))
     if (row is None or row.generation_id != generation_id
             or row.capture_epoch != capture_epoch or current < row.activated_at):
+        raise AppError(409, "mdt_source_generation_stale", "Capture source connection is no longer current")
+    window = window_for_generation(db, generation_id=generation_id, source_id=source_id, meeting_id=meeting_id)
+    if window is None:
+        meeting = db.scalar(select(MDTMeeting).where(MDTMeeting.id == meeting_id))
+        if meeting is None or meeting.capture_coverage_version is not None:
+            raise AppError(409, "mdt_source_generation_stale", "Capture source connection is no longer current")
+        # Pre-upgrade meetings remain explicitly unknown. Preserve an existing
+        # generation without inventing its missing historical boundary.
+        return row
+    if window.ended_at is not None or window.terminal_reason is not None or window.clock_regressed:
         raise AppError(409, "mdt_source_generation_stale", "Capture source connection is no longer current")
     return row

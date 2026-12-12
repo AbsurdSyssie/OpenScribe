@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.errors import AppError
 from app.models import Transcript, User
 from app.models_mdt_control import MDTControlState
+from app.services.mdt_capture_windows import close_capture_windows
 from app.services.mdt_rooms import _meeting_scope
 from app.services.team_transfer import assert_owner_transfer_admission_open
 
@@ -89,7 +90,7 @@ def _close_for_abandonment(meeting: object, state: MDTControlState, now: datetim
         state.updated_at = max(_now(state.updated_at), now)
 
 
-def _detect_disconnect(meeting: object, state: MDTControlState, now: datetime) -> bool:
+def _detect_disconnect(db: Session, meeting: object, state: MDTControlState, now: datetime) -> bool:
     changed = False
     lease = state.host_lease_expires_at
     if lease is not None and lease <= now:
@@ -97,6 +98,10 @@ def _detect_disconnect(meeting: object, state: MDTControlState, now: datetime) -
         state.host_disconnected_at = lease
         if state.capture_state == "recording":
             state.capture_state = "paused"
+        close_capture_windows(
+            db, meeting_id=meeting.id, reason="lease_expired",
+            ended_at=lease, observed_at=now,
+        )
         state.updated_at = max(_now(state.updated_at), now)
         changed = True
     old_status = meeting.status
@@ -131,13 +136,14 @@ def acquire_host_controller(db: Session, *, actor_user_id: UUID, transcript_id: 
         state = _state(db, meeting.id, locked_now)
         current = _now(now) if now is not None else _now()
         current = _effective_phase_now(state, current)
-        _detect_disconnect(meeting, state, current)
+        _detect_disconnect(db, meeting, state, current)
         if meeting.status != "open" or root.retention_expires_at <= current:
             db.commit()
             raise AppError(404, "mdt_room_not_found", "Meeting was not found")
         # A new controller always starts from an acknowledged paused state if
         # capture had been active; transport must synchronize before resume.
         if state.capture_state == "recording":
+            close_capture_windows(db, meeting_id=meeting.id, reason="paused", ended_at=current)
             state.capture_state = "paused"
         state.controller_epoch += 1
         state.host_last_seen_at = current
@@ -165,7 +171,7 @@ def _controller_scope(db: Session, *, actor_user_id: UUID, transcript_id: UUID, 
     if reject_phase_clock_regression and wall_current < baseline:
         raise AppError(409, "mdt_clock_regression", "Capture control clock moved backwards")
     current = max(wall_current, baseline)
-    disconnected = _detect_disconnect(meeting, state, current)
+    disconnected = _detect_disconnect(db, meeting, state, current)
     if meeting.status != "open" or root.retention_expires_at <= current:
         if commit_disconnect and (disconnected or meeting.status != "open"):
             db.commit()
@@ -239,6 +245,12 @@ def transition_capture(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
             state.capture_epoch += 1
             state.recording_started_at = current
         state.capture_state = target
+        if action in {"pause", "stop"}:
+            close_capture_windows(
+                db, meeting_id=meeting.id,
+                reason="paused" if action == "pause" else "stopped",
+                ended_at=current,
+            )
         state.host_last_seen_at = current
         state.host_lease_expires_at = min(root.retention_expires_at, current + HOST_LEASE)
         state.host_disconnected_at = None
@@ -268,7 +280,7 @@ def close_mdt_meeting(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
             result = _projection(meeting, state)
             db.commit()
             return result
-        disconnected = _detect_disconnect(meeting, state, current)
+        disconnected = _detect_disconnect(db, meeting, state, current)
         if meeting.status == "closed":
             result = _projection(meeting, state)
             db.commit()
@@ -285,6 +297,7 @@ def close_mdt_meeting(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
             meeting.closed_at = current
             meeting.updated_at = current
         state.capture_state = "stopped"
+        close_capture_windows(db, meeting_id=meeting.id, reason="closed", ended_at=current)
         if was_open or needs_repair:
             state.controller_epoch += 1
             state.host_lease_expires_at = None
@@ -320,7 +333,7 @@ def enforce_mdt_room_liveness(db: Session, *, transcript_id: UUID, meeting_id: U
     current = _effective_phase_now(state, current)
     if root.retention_expires_at <= current:
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
-    _detect_disconnect(meeting, state, current)
+    _detect_disconnect(db, meeting, state, current)
     result = _projection(meeting, state)
     result["host_connected"] = state.host_lease_expires_at is not None and state.host_lease_expires_at > current
     return result
@@ -349,7 +362,7 @@ def assert_mdt_capture_acceptance(db: Session, *, transcript_id: UUID, meeting_i
     state = _state(db, meeting.id, _now(now))
     current = _now(now) if now is not None else _now()
     current = _effective_phase_now(state, current)
-    disconnected = _detect_disconnect(meeting, state, current)
+    disconnected = _detect_disconnect(db, meeting, state, current)
     if (root.retention_expires_at <= current or meeting.status != "open"
             or capture_epoch != state.capture_epoch
             or state.host_lease_expires_at is None or state.host_lease_expires_at <= current

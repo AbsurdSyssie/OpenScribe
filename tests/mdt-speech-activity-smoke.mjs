@@ -89,13 +89,15 @@ test("invalid or reversing clocks clear activity and prevent reactivation", () =
   assert.equal(events.length, 2);
 });
 
-async function connectMockCapture({ onActivity, microphoneOverrides = {}, signal, activityPath = null } = {}) {
+async function connectMockCapture({ onActivity, microphoneOverrides = {}, signal, activityPath = null,
+  completionResponse, completionRequest, audioResponse } = {}) {
   const sourceId = "11111111-1111-4111-8111-111111111111";
   const generationId = "22222222-2222-4222-8222-222222222222";
   const challengeId = "33333333-3333-4333-8333-333333333333";
   let onFrames = null;
   let onStopped = null;
   const uploaded = [];
+  const completions = [];
   const sharedActivity = [];
   const request = async (path, options = {}) => {
     if (path.endsWith("/connection")) return { data: { source_id: sourceId, capture_epoch: 1,
@@ -113,9 +115,17 @@ async function connectMockCapture({ onActivity, microphoneOverrides = {}, signal
       uploaded.push(metadata);
       const spans = metadata.spans;
       const sampleCount = spans.reduce((count, span) => count + span.file_end_sample - span.file_start_sample, 0);
+      if (audioResponse) return audioResponse({ path, options, metadata, sampleCount });
       return { data: { capture_epoch: 1, sequence_no: metadata.sequence_no,
         next_sample_offset: metadata.first_sample_offset + sampleCount,
         receipt_id: "44444444-4444-4444-8444-444444444444" } };
+    }
+    if (path.endsWith("/completion")) {
+      const body = JSON.parse(options.body);
+      completions.push({ path, body });
+      if (completionRequest) return completionRequest({ path, options, body });
+      if (completionResponse) return { data: completionResponse };
+      return { data: { source_generation_id: generationId, finalization_outcome: "confirmed", duplicate: false } };
     }
     return { data: {} };
   };
@@ -132,14 +142,14 @@ async function connectMockCapture({ onActivity, microphoneOverrides = {}, signal
   return { client, frame: (samples) => {
     onFrames({ firstFrame: nextFrame, samples });
     nextFrame += samples.length;
-  }, fail: (message) => onStopped(message), uploaded, sharedActivity };
+  }, fail: (message) => onStopped(message), uploaded, completions, sharedActivity };
 }
 
 test("finish clears activity immediately while final PCM still reaches audio draining", async () => {
   const events = [];
   let resolveMicFinish;
   const pendingFinish = new Promise((resolve) => { resolveMicFinish = resolve; });
-  const { client, frame, uploaded } = await connectMockCapture({ onActivity: (event) => events.push(event),
+  const { client, frame, uploaded, completions } = await connectMockCapture({ onActivity: (event) => events.push(event),
     microphoneOverrides: { finish: () => pendingFinish } });
   frame(new Float32Array(128).fill(0.2));
   assert.equal(events.at(-1).active, true);
@@ -151,6 +161,71 @@ test("finish clears activity immediately while final PCM still reaches audio dra
   resolveMicFinish(true);
   await finish;
   assert.equal(uploaded.length, 1, "final microphone PCM still drained to the receipt path");
+  assert.deepEqual(completions[0].body, { capture_epoch: 1,
+    source_generation_id: "22222222-2222-4222-8222-222222222222",
+    last_receipt_id: "44444444-4444-4444-8444-444444444444", sequence_no: 0,
+    source_sample_end: 256, final_frame: 256 });
+  await client.finish();
+  assert.equal(completions.length, 1, "idempotent finish confirms the tail once");
+});
+
+test("empty capture and invalid completion never report a confirmed tail", async () => {
+  const empty = await connectMockCapture();
+  await assert.rejects(empty.client.finish(), /final microphone audio could not be confirmed/);
+  assert.equal(empty.completions.length, 0, "empty capture does not fabricate completion");
+
+  const invalid = await connectMockCapture({ completionResponse: { source_generation_id: "99999999-9999-4999-8999-999999999999",
+    finalization_outcome: "confirmed", duplicate: false } });
+  invalid.frame(new Float32Array(64).fill(0.2));
+  await assert.rejects(invalid.client.finish(), /final microphone audio could not be confirmed/);
+  assert.equal(invalid.completions.length, 1);
+});
+
+test("failed audio acknowledgement prevents completion", async () => {
+  const failed = await connectMockCapture({ audioResponse: () => ({ data: {
+    capture_epoch: 1, sequence_no: 0, next_sample_offset: 1,
+    receipt_id: "44444444-4444-4444-8444-444444444444",
+  } }) });
+  failed.frame(new Float32Array(64).fill(0.2));
+  await assert.rejects(failed.client.finish(), /final microphone audio could not be confirmed/);
+  assert.equal(failed.completions.length, 0);
+});
+
+test("completion shares the finish deadline and cancellation suppresses late completion results", async () => {
+  let completeStarted;
+  const started = new Promise((resolve) => { completeStarted = resolve; });
+  const timed = await connectMockCapture({ completionRequest: ({ options }) => {
+    completeStarted();
+    return new Promise((resolve, reject) => {
+      // The capture lifetime signal enforces the one shared finish deadline.
+      options.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+    });
+  } });
+  timed.frame(new Float32Array(64).fill(0.2));
+  const startTime = Date.now();
+  await assert.rejects(timed.client.finish(), /final microphone audio could not be confirmed/);
+  await started;
+  assert(Date.now() - startTime < 3_800, "completion remains within the shared three second stop deadline");
+
+  const controller = new AbortController();
+  let lateResolve;
+  let completionSignal;
+  const cancelledCapture = await connectMockCapture({ signal: controller.signal, completionRequest: ({ options }) => {
+    completionSignal = options.signal;
+    return new Promise((resolve, reject) => {
+      lateResolve = resolve;
+      options.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+    });
+  } });
+  cancelledCapture.frame(new Float32Array(64).fill(0.2));
+  const finishing = cancelledCapture.client.finish();
+  while (!lateResolve) await new Promise((resolve) => setTimeout(resolve, 0));
+  controller.abort();
+  await assert.rejects(finishing);
+  assert.equal(completionSignal.aborted, true);
+  lateResolve({ data: { source_generation_id: "22222222-2222-4222-8222-222222222222",
+    finalization_outcome: "confirmed", duplicate: false } });
+  assert.equal(cancelledCapture.completions.length, 1, "late response cannot trigger another completion");
 });
 
 test("abort and microphone failure clear activity and stale frames cannot reactivate", async () => {

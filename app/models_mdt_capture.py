@@ -99,6 +99,12 @@ class MDTAudioReceipt(Base):
         ),
         UniqueConstraint("source_id", "capture_epoch", "sequence_no", name="uq_mdt_audio_receipts_source_epoch_sequence"),
         UniqueConstraint("id", "source_id", "meeting_id", name="uq_mdt_audio_receipts_id_source_meeting"),
+        ForeignKeyConstraint(
+            ["capture_window_id", "source_id", "meeting_id", "capture_epoch"],
+            ["mdt_capture_windows.id", "mdt_capture_windows.source_id", "mdt_capture_windows.meeting_id", "mdt_capture_windows.capture_epoch"],
+            ondelete="CASCADE",
+            name="fk_mdt_audio_receipts_window_scope",
+        ),
         UniqueConstraint("ingestion_job_id", name="uq_mdt_audio_receipts_ingestion_job"),
         ForeignKeyConstraint(
             ["source_id", "meeting_id"], ["mdt_sources.id", "mdt_sources.meeting_id"],
@@ -109,6 +115,7 @@ class MDTAudioReceipt(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    capture_window_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     meeting_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("mdt_meetings.id", ondelete="CASCADE"), nullable=False)
     source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     capture_epoch: Mapped[int] = mapped_column(BigInteger, nullable=False)

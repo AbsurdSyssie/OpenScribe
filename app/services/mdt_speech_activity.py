@@ -17,6 +17,7 @@ from app.models import Transcript
 from app.models_mdt_access import MDTRoomCredential, MDTWaitingEntry
 from app.models_mdt_capture import MDTSource
 from app.models_mdt_control import MDTControlState
+from app.models_mdt_coverage import MDTCaptureWindow
 from app.models_mdt_source_connection import MDTSourceConnection
 from app.services.mdt_access import AuthorizedGuest
 from app.services.mdt_control import enforce_mdt_room_liveness
@@ -266,6 +267,25 @@ def read_mdt_speech_activity_projection(
                 "capture_epoch": connection.capture_epoch,
                 "source_generation": connection.generation_id,
             })
+    # Completion can end one source while the room remains recording. Load
+    # at most the current sixteen windows without consulting activity history.
+    # Existing window-less legacy connections retain their capture contract.
+    if connection_rows:
+        windows = {window.id: window for window in db.scalars(select(MDTCaptureWindow).where(
+            MDTCaptureWindow.id.in_([connection.generation_id for connection in connection_rows.values()]),
+        ).with_for_update().execution_options(populate_existing=True))}
+        for source_id, connection in tuple(connection_rows.items()):
+            window = windows.get(connection.generation_id)
+            window_live = (
+                meeting.capture_coverage_version is None if window is None else
+                window.transcript_id == transcript_id and window.meeting_id == meeting_id
+                and window.source_id == source_id and window.capture_epoch == connection.capture_epoch
+                and window.ended_at is None and window.terminal_reason is None
+                and not window.clock_regressed
+            )
+            if not window_live:
+                del connection_rows[source_id]
+        eligible_rows = [scope for scope in eligible_rows if scope["source_id"] in connection_rows]
     readings = active_cache.read_many(scopes=eligible_rows) if eligible_rows else []
     by_source = {scope["source_id"]: read for scope, read in zip(eligible_rows, readings)}
     final_now = _utc()

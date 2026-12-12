@@ -104,6 +104,11 @@ test("capture calibrates, sends the worklet tail, and waits for its durable ackn
         assert.deepEqual(JSON.parse(body), { capture_epoch: 3, source_generation_id: generation, frame: 200 });
         return { data: {} };
       }
+      if (path.endsWith("/completion")) {
+        assert.deepEqual(JSON.parse(body), { capture_epoch: 3, source_generation_id: generation,
+          last_receipt_id: challengeId, sequence_no: 12, source_sample_end: 1602, final_frame: 302 });
+        return { data: { source_generation_id: generation, finalization_outcome: "confirmed", duplicate: false } };
+      }
       assert.equal(signal.aborted, false);
       assert.deepEqual(JSON.parse(body.get("metadata")), {
         capture_epoch: 3, source_generation_id: generation, sequence_no: 12, first_sample_offset: 1600,
@@ -135,4 +140,5 @@ test("capture calibrates, sends the worklet tail, and waits for its durable ackn
   finishCapture({ data: { capture_epoch: 3, sequence_no: 12, next_sample_offset: 1602, receipt_id: challengeId } });
   await finishing;
   assert.equal(receipts.length, 1);
+  assert.equal(paths.at(-1), "/source/completion", "completion follows the final durable audio acknowledgement");
 });

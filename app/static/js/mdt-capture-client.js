@@ -43,6 +43,8 @@ export async function connectMdtCapture({
   const clockLifetime = new AbortController();
   let activity = null;
   let activityPublisher = null;
+  let lastAcceptedAudio = null;
+  let lastCapturedFrame = null;
 
   function stopActivity() {
     activity?.stop();
@@ -96,6 +98,10 @@ export async function connectMdtCapture({
         if (lifetime.signal.aborted) return;
         activity?.observe(packet?.samples);
         activityPublisher?.frame();
+        if (packet?.samples instanceof Float32Array && Number.isSafeInteger(packet.firstFrame)
+            && packet.samples.length > 0 && Number.isSafeInteger(packet.firstFrame + packet.samples.length)) {
+          lastCapturedFrame = packet.firstFrame + packet.samples.length;
+        }
         chunks?.push(packet);
       }, onStopped: fail,
     });
@@ -151,6 +157,9 @@ export async function connectMdtCapture({
             || data.next_sample_offset !== part.firstSampleOffset + part.sampleCount || !UUID.test(data.receipt_id)) {
           throw new Error("The server did not confirm this audio part.");
         }
+        lastAcceptedAudio = { last_receipt_id: data.receipt_id, sequence_no: data.sequence_no,
+          source_sample_end: data.next_sample_offset,
+          final_frame: part.spans.at(-1)?.timeline_end_frame };
         onReceipt?.(data);
       },
       onStopped: fail,
@@ -164,11 +173,25 @@ export async function connectMdtCapture({
         finishPromise = (async () => {
           clearTimeout(clockTimer);
           clockLifetime.abort();
-          const deadline = setTimeout(stop, STOP_DEADLINE_MS);
+          let finishTimedOut = false;
+          const deadline = setTimeout(() => { finishTimedOut = true; stop(); }, STOP_DEADLINE_MS);
           try {
             if (lifetime.signal.aborted || !await microphone.finish() || !await chunks.drain()) {
               throw new Error("The final microphone audio could not be confirmed as saved.");
             }
+            if (!lastAcceptedAudio || !Number.isSafeInteger(lastCapturedFrame)
+                || lastAcceptedAudio.final_frame !== lastCapturedFrame) {
+              throw new Error("The final microphone audio could not be confirmed as saved.");
+            }
+            const completion = { ...scope, ...lastAcceptedAudio };
+            const { data } = await post(`${sourcePath}/completion`, completion);
+            if (lifetime.signal.aborted || data?.source_generation_id !== scope.source_generation_id
+                || data.finalization_outcome !== "confirmed" || typeof data.duplicate !== "boolean") {
+              throw new Error("The final microphone audio could not be confirmed as saved.");
+            }
+          } catch (error) {
+            if (finishTimedOut) throw new Error("The final microphone audio could not be confirmed as saved.");
+            throw error;
           } finally {
             clearTimeout(deadline);
             stop();

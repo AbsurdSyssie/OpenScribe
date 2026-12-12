@@ -452,6 +452,7 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "mdt_patient_snapshot_payloads",
         "mdt_capture_clock_anchors",
         "mdt_source_connections",
+        "mdt_capture_windows",
         "mdt_meeting_template_preferences",
         "mdt_patient_template_preferences",
         "mdt_contribution_deletions",
@@ -541,6 +542,26 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
     for table, parent in (("mdt_meetings", "transcripts"), ("mdt_patient_agenda_entries", "mdt_meetings")):
         root_fk = next(fk for fk in inspector.get_foreign_keys(table) if fk["referred_table"] == parent)
         assert root_fk["options"]["ondelete"] == "CASCADE"
+    capture_window_columns = {column["name"]: column for column in inspector.get_columns("mdt_capture_windows")}
+    assert capture_window_columns["capture_epoch"]["nullable"] is False
+    assert capture_window_columns["clock_regressed"]["nullable"] is False
+    assert capture_window_columns["clock_regressed"]["default"] == "false"
+    assert capture_window_columns["finalization_outcome"]["nullable"] is True
+    coverage_marker = next(column for column in inspector.get_columns("mdt_meetings")
+                           if column["name"] == "capture_coverage_version")
+    assert coverage_marker["nullable"] is True and coverage_marker["default"] is None
+    for constraint_name, parent in (
+        ("fk_mdt_capture_windows_meeting_root", "mdt_meetings"),
+        ("fk_mdt_capture_windows_source_room", "mdt_sources"),
+        ("fk_mdt_capture_windows_transcript", "transcripts"),
+    ):
+        window_fk = next(fk for fk in inspector.get_foreign_keys("mdt_capture_windows") if fk["name"] == constraint_name)
+        assert window_fk["referred_table"] == parent
+        assert window_fk["options"]["ondelete"] == "CASCADE"
+    receipt_window_fk = next(fk for fk in inspector.get_foreign_keys("mdt_audio_receipts")
+                             if fk["name"] == "fk_mdt_audio_receipts_window_scope")
+    assert receipt_window_fk["constrained_columns"] == ["capture_window_id", "source_id", "meeting_id", "capture_epoch"]
+    assert receipt_window_fk["referred_columns"] == ["id", "source_id", "meeting_id", "capture_epoch"]
     assert "generation_trace_enabled" in {column["name"] for column in inspector.get_columns("users")}
     trace_checks = {item["name"] for item in inspector.get_check_constraints("generation_trace_events")}
     assert {"ck_generation_trace_state", "ck_generation_trace_lifetime", "ck_generation_trace_ordinal"} <= trace_checks
@@ -4668,3 +4689,35 @@ def test_first_run_example_migration_only_marks_provably_unused_legacy_users():
     command.downgrade(config, "d3e4f5a6b7c8")
     assert "example_consultation_pending" not in {column["name"] for column in inspect(engine).get_columns("users")}
     assert "is_example" not in {column["name"] for column in inspect(engine).get_columns("transcripts")}
+
+
+@pytest.mark.migration
+def test_capture_window_migration_preserves_unknown_legacy_meetings_and_guards_downgrade():
+    reset_public_schema()
+    config = alembic_config()
+    command.upgrade(config, "mdt20261212s")
+    with engine.begin() as connection:
+        ids = _seed_problem_plan_owner(connection)
+        connection.execute(text("""
+            INSERT INTO mdt_meetings (
+                id, transcript_id, name_encrypted, date_encrypted, status, closed_at, created_at, updated_at
+            ) VALUES (
+                '00000000-0000-0000-0000-000000009206', :transcript_id,
+                'synthetic encrypted name', 'synthetic encrypted date', 'open', NULL, NOW(), NOW()
+            )
+        """), {"transcript_id": ids["transcript"]})
+
+    command.upgrade(config, "mdt20261212t")
+    with engine.begin() as connection:
+        coverage_version = connection.execute(text("""
+            SELECT capture_coverage_version FROM mdt_meetings
+            WHERE id = '00000000-0000-0000-0000-000000009206'
+        """)).scalar_one()
+        assert coverage_version is None
+        connection.execute(text("""
+            UPDATE mdt_meetings SET capture_coverage_version = 1
+            WHERE id = '00000000-0000-0000-0000-000000009206'
+        """))
+
+    with pytest.raises(RuntimeError, match="Refusing to drop populated MDT capture-window evidence"):
+        command.downgrade(config, "mdt20261212s")

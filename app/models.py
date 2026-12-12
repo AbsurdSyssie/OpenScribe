@@ -3415,6 +3415,7 @@ def transcript_expiry(days: int) -> datetime:
 # Keep these new capture tables independent of legacy ingestion-job ordering.
 from .models_telehealth import TelehealthCaptureSession, TelehealthCapturePart  # noqa: E402,F401
 from .models_mdt import MDTMeeting, MDTPatientAgendaEntry  # noqa: E402,F401
+from .models_mdt_coverage import MDTCaptureWindow  # noqa: E402,F401
 from .models_mdt_access import MDTInvitation, MDTRoomCredential, MDTWaitingEntry  # noqa: E402,F401
 from .models_mdt_control import MDTControlState  # noqa: E402,F401
 from .models_mdt_capture import MDTAudioReceipt, MDTSource, MDTSourceRosterEntry  # noqa: E402,F401

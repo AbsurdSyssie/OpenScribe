@@ -10,6 +10,16 @@ Hosts can now request speaker labels per source and change the preference outsid
 
 The host and admitted guests can now see optional transient speech activity for each microphone, including one shared-source indicator beside its roster. Publishing remains independent of audio uploads. Quiet requires continuing frames; missing frames, stale responses, mute, pause and disconnect make activity unavailable. The activity cache is disabled by default and requires a separate nonpersistent Redis instance with a three-second key lifetime. It stores no activity history. Patient coverage-gap reporting remains separate work. The dedicated branch workflow runs the MDT, migration and authorization checks with isolated PostgreSQL and Redis services, including actual activity-cache Lua checks on a separate volatile Redis instance.
 
+Capture generations now retain content-free window history and accepted receipt
+positions. Lifecycle transitions close the affected windows; lease expiry
+keeps its boundary separate from detection time, and backward clock steps stay
+explicitly uncertain. Host Stop confirms the actual final accepted receipt
+after bounded flush and drain. Completion rejects a stale tail and fences new
+intake without stopping already accepted transcription work. Existing meetings
+and window-less legacy generations retain unknown coverage history. The
+patient warning calculation and its host/guest projections remain the next
+coverage slice.
+
 Contribution deletion now removes exact Unicode selections from encrypted results and superseded assignment payloads, preserves surviving original-coordinate provenance, invalidates the exact private snapshots touched, and queues retained audio cleanup durably. Whole-microphone removal requires the host to affirm that only that participant used it; known additional roster members block that path. Shared or uncertain capture uses host-selected ranges. Whole retained audio parts need a separate scope confirmation. Host and guest drafts show an exact contribution-deletion warning while their saved text remains available.
 
 Provider admission checks cover redaction, generation, internal HTTP retries, repairs, backups and checking; a previously admitted valid response can finish within its original bounds. Receipt fences prevent replay, unsubmitted STT calls and late transcription results from restoring deleted content. Opaque deletion-to-cleanup links keep repeated requests' cleanup status accurate until the existing cleanup worker succeeds. These automated paths still need the deployment and device release checks below.

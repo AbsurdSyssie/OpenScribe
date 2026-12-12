@@ -1,7 +1,7 @@
 """Bounded, authorized PCM intake for one MDT microphone connection."""
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile
@@ -17,6 +17,7 @@ from app.routes.mdt_control_api import MAX_CONTROLLER_EPOCH, _no_store
 from app.services.mdt_capture import MDT_MAX_PART_SAMPLES, MDT_MAX_SAMPLE_OFFSET, MDT_MAX_SEQUENCE_NO, MDT_PCM_SAMPLE_RATE
 from app.services.mdt_capture_anchors import acknowledge_mdt_clock_challenge, issue_mdt_clock_challenge
 from app.services.mdt_ingestion import accept_mdt_audio_chunk
+from app.services.mdt_capture_windows import complete_capture_window
 from app.services.mdt_source_connections import open_mdt_source_connection
 from app.services.telehealth_audio import MAX_SPANS_PER_PART, TelehealthSourceSpan
 
@@ -43,6 +44,21 @@ class SourceConnection(BaseModel):
     first_timeline_frame: int
     next_sequence_no: int
     next_sample_offset: int
+
+
+class CaptureCompletionRequest(SourceTransportRequest):
+    last_receipt_id: UUID
+    sequence_no: int = Field(ge=0, le=MDT_MAX_SEQUENCE_NO, strict=True)
+    source_sample_end: int = Field(ge=1, le=MDT_MAX_SAMPLE_OFFSET, strict=True)
+    final_frame: int = Field(ge=1, le=MDT_MAX_SAMPLE_OFFSET, strict=True)
+
+    model_config = {"extra": "forbid"}
+
+
+class CaptureCompletionResponse(BaseModel):
+    source_generation_id: UUID
+    finalization_outcome: Literal["confirmed"]
+    duplicate: bool
 
 
 class ClockChallengeResponse(BaseModel):
@@ -127,6 +143,42 @@ def guest_open_source_connection(transcript_id: UUID, meeting_id: UUID, source_i
                                         capture_epoch=payload.capture_epoch, guest=guest)
     db.commit()
     return SourceConnection(**opened)
+
+
+@router.post(HOST_SOURCE + "/completion", response_model=CaptureCompletionResponse, responses=error_responses)
+@limiter.limit("120/minute")
+def host_complete_source(transcript_id: UUID, meeting_id: UUID, source_id: UUID,
+                         payload: CaptureCompletionRequest, request: Request, response: Response,
+                         controller_epoch: ControllerEpoch,
+                         context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db)):
+    _no_store(response)
+    result = complete_capture_window(
+        db, transcript_id=transcript_id, meeting_id=meeting_id, source_id=source_id,
+        capture_epoch=payload.capture_epoch, generation_id=payload.source_generation_id,
+        last_receipt_id=payload.last_receipt_id, sequence_no=payload.sequence_no,
+        source_sample_end=payload.source_sample_end, final_frame=payload.final_frame,
+        actor_user_id=context.user.id, controller_epoch=controller_epoch,
+    )
+    db.commit()
+    return CaptureCompletionResponse(**result)
+
+
+@router.post(GUEST_SOURCE + "/completion", response_model=CaptureCompletionResponse, responses=error_responses)
+@limiter.limit("120/minute")
+def guest_complete_source(transcript_id: UUID, meeting_id: UUID, source_id: UUID,
+                          payload: CaptureCompletionRequest, request: Request, response: Response,
+                          _: None = Depends(_require_guest_csrf), db: Session = Depends(get_db)):
+    _no_store(response)
+    guest = _guest_authorization(db, request, transcript_id=transcript_id, meeting_id=meeting_id)
+    result = complete_capture_window(
+        db, transcript_id=transcript_id, meeting_id=meeting_id, source_id=source_id,
+        capture_epoch=payload.capture_epoch, generation_id=payload.source_generation_id,
+        last_receipt_id=payload.last_receipt_id, sequence_no=payload.sequence_no,
+        source_sample_end=payload.source_sample_end, final_frame=payload.final_frame,
+        guest=guest,
+    )
+    db.commit()
+    return CaptureCompletionResponse(**result)
 
 
 @router.post(HOST_SOURCE + "/clock", response_model=ClockChallengeResponse, responses=error_responses)

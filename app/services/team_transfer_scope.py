@@ -34,6 +34,22 @@ def move_consultation_scope(
     # held, so a later return to the former team cannot revive old access.
     from app.models_mdt import MDTMeeting
     from app.models_mdt_access import MDTInvitation, MDTRoomCredential, MDTWaitingEntry
+    from app.models_mdt_capture import MDTSource
+    from app.services.mdt_capture_windows import close_capture_windows
+
+    meetings = db.scalars(select(MDTMeeting).where(
+        MDTMeeting.transcript_id.in_(root_ids),
+    ).order_by(MDTMeeting.id).with_for_update()).all()
+    for meeting in meetings:
+        sources = db.scalars(select(MDTSource).where(
+            MDTSource.meeting_id == meeting.id,
+            MDTSource.source_kind == "participant",
+        ).order_by(MDTSource.id).with_for_update()).all()
+        for source in sources:
+            close_capture_windows(
+                db, meeting_id=meeting.id, source_id=source.id,
+                reason="revoked", ended_at=now,
+            )
 
     meeting_ids = select(MDTMeeting.id).where(MDTMeeting.transcript_id.in_(root_ids))
     db.execute(update(MDTInvitation).where(

@@ -13,6 +13,8 @@ from app.errors import AppError
 from app.models import Transcript, User
 from app.models_mdt import MDTMeeting
 from app.models_mdt_access import MDTInvitation, MDTWaitingEntry, MDTRoomCredential
+from app.models_mdt_capture import MDTSource
+from app.services.mdt_capture_windows import close_capture_windows
 from app.services.content_crypto import (
     encrypt_text_for_owner,
     keyed_digest_for_owner,
@@ -529,6 +531,12 @@ def leave_room(db: Session, *, selector: str, token: str, browser_binding: str,
         MDTRoomCredential.revoked_at.is_(None)).with_for_update().execution_options(populate_existing=True)).all():
         sibling.revoked_at = now
     entry.status, entry.updated_at = "left", now
+    owned_source_ids = db.scalars(select(MDTSource.id).where(
+        MDTSource.meeting_id == meeting.id,
+        MDTSource.owner_waiting_entry_id == entry.id,
+    ).order_by(MDTSource.id).with_for_update()).all()
+    for source_id in owned_source_ids:
+        close_capture_windows(db, meeting_id=meeting.id, source_id=source_id, reason="revoked", ended_at=now)
     db.flush()
 
 
@@ -549,4 +557,10 @@ def revoke_participant(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
         MDTRoomCredential.meeting_id == meeting.id,
         MDTRoomCredential.revoked_at.is_(None)).with_for_update().execution_options(populate_existing=True)).all():
         credential.revoked_at = now
+    owned_source_ids = db.scalars(select(MDTSource.id).where(
+        MDTSource.meeting_id == meeting.id,
+        MDTSource.owner_waiting_entry_id == entry.id,
+    ).order_by(MDTSource.id).with_for_update()).all()
+    for source_id in owned_source_ids:
+        close_capture_windows(db, meeting_id=meeting.id, source_id=source_id, reason="revoked", ended_at=now)
     db.flush()

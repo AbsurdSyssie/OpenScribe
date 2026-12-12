@@ -113,6 +113,18 @@ infrastructure lock and sequential migration/API-audit ordering remain in
 force. Without the dedicated test URL, the real Redis activity check is
 skipped; mocked cache checks and browser harnesses still run.
 
+Capture-window checks exercise real receipt binding, exact and duplicate
+completion, stale tail rejection, and independent committed sessions competing
+to complete or accept another part. Lifecycle cases cover pause, stop, mute,
+reconnect, host replacement, lease expiry, owned-source revocation, clock
+regression and root cleanup. Legacy window-less generations remain usable
+without inventing coverage history. Capacity, foreign-key scope and guarded
+downgrade checks accompany migration `mdt20261212t`. The activity integration
+also masks a terminal or missing tracked window while preserving valid legacy
+connections. Browser completion checks keep microphone flush, acknowledged
+drain and the exact completion request within the existing three-second
+deadline; absence of an accepted final part cannot report clean completion.
+
 A successful workflow verifies the automated checks at its commit. It does not
 replace the two-browser, real-device, Teams, transcription-latency, and patient
 boundary checks in the [MDT release plan](../plans/mdt-mode.md). The

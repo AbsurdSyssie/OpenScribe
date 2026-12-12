@@ -90,6 +90,25 @@ for labels that no longer survive, and removes the state when its result is
 fully erased. Root deletion cascades through the result. Downgrade is blocked
 while attribution rows remain.
 
+Migration `mdt20261212t` adds content-free capture windows beneath the meeting's
+transcript root. Each source generation has one window recording its
+authorization time, first and last accepted receipt positions, terminal
+boundary, observation time and finalization outcome. Authorization precedes
+microphone permission and calibration; it does not prove recording readiness.
+A backward clock step preserves the actual timestamps and lifecycle reason
+with `clock_regressed`, which cannot coexist with confirmed finalization.
+
+New meetings use capture coverage version 1. Existing meetings keep a null
+version, including after reconnect, and existing receipts keep nullable window
+bindings. New browser receipts bind to the same window, source, room and
+capture epoch through a composite foreign key. Windows are capped at 4,096 per
+meeting; reaching the cap rejects another connection without evicting evidence
+or closing the preceding window. Exact completion checks the actual last
+receipt under the capture locks and fences further intake. It does not mark
+transcription complete. Contribution erasure retains this capture evidence;
+root deletion cascades it. Downgrade takes exclusive table locks and refuses
+while windows, nonnull coverage markers or bound receipts remain.
+
 ### Configuration is not content
 
 Reusable/configuration domains include:

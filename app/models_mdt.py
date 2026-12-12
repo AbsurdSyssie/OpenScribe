@@ -26,6 +26,7 @@ class MDTMeeting(Base):
         UniqueConstraint("id", "transcript_id", name="uq_mdt_meetings_id_transcript"),
         CheckConstraint("status IN ('open', 'closed')", name="ck_mdt_meetings_status"),
         CheckConstraint("(status = 'open' AND closed_at IS NULL) OR (status = 'closed' AND closed_at IS NOT NULL)", name="ck_mdt_meetings_closed_at"),
+        CheckConstraint("capture_coverage_version IS NULL OR capture_coverage_version = 1", name="ck_mdt_meetings_capture_coverage_version"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -35,6 +36,7 @@ class MDTMeeting(Base):
     name_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     date_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="open", server_default="open", nullable=False)
+    capture_coverage_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)

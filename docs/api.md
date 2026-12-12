@@ -391,6 +391,27 @@ For a patient, the host can list ready draft versions at `GET /api/v1/mdt/meetin
 
 The host manages recording with `POST /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/capture` and the current controller epoch. The accepted actions are `start`, `pause`, `resume` and `stop`. Each admitted browser can register and mute its own source using the guest room's `/sources` and `/sources/self/mute` paths. Host source reads and mute controls require the controller epoch. Each device opens a generation at `/sources/{source_id}/connection`, acknowledges server clock challenges and submits bounded 16 kHz mono PCM using multipart `/sources/{source_id}/audio-parts`. The receipt acknowledges durable intake. A revoked, paused, muted or superseded source cannot submit further audio. Capture responses are `no-store`.
 
+`POST /sources/{source_id}/completion` under either existing host or guest room
+prefix confirms an exact accepted audio tail. Its strict body contains
+`capture_epoch`, `source_generation_id`, `last_receipt_id`, `sequence_no`,
+`source_sample_end`, and `final_frame`; both end positions are exclusive.
+The server compares them with the actual last accepted receipt and its source
+window under the same lifecycle locks as intake. The response contains the
+source generation, `finalization_outcome: confirmed`, and a `duplicate` flag.
+An identical retry remains valid only while the same recording authorization
+and generation are live. Another accepted receipt makes an earlier completion
+stale. Completion fences later audio and clock requests from that generation;
+previously accepted transcription work can still finish.
+
+Completion requires the current host controller or the source's freshly
+authorized guest browser and the existing CSRF protection. It does not admit
+audio or completion after pause, stop, mute, revocation or expiry, and no
+accepted audio means completion cannot be confirmed. A legacy live generation
+without a window retains its earlier intake contract but cannot confirm a
+tail. Each new connection creates a content-free window; at 4,096 windows per
+meeting, admission returns `409 mdt_capture_window_limit` without deleting
+history. Existing meetings retain unknown coverage history after reconnect.
+
 Host source creation accepts the strict boolean `diarization_enabled` (default `false`). The host can change an existing source's preference with `PATCH /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/sources/{source_id}/diarization`, sending `diarization_enabled` and the active `X-MDT-Controller-Epoch`. This host-only change is rejected while recording; pause first. Enabling it, including during host source creation, requires the team's currently selected STT configuration to support batch diarisation. The preference is frozen for each capture epoch on its first accepted audio receipt. Changes while paused apply after an explicit resume starts a new epoch; accepted receipts and retries keep their original provider snapshot. Audio intake rechecks capability when freezing that contract.
 
 When the source's frozen setting is enabled and the selected provider returns valid labels, `GET /api/v1/mdt/meetings/{transcript_id}/{meeting_id}/transcript-results/{result_id}` includes anonymous `speaker_turns` alongside canonical text offsets and a `speaker_scope` identifying the source, receipt and capture epoch. These labels identify provider turns only. They do not resolve to roster members and continuity is limited to that receipt. Legacy receipts and their saved results are not relabelled or backfilled.

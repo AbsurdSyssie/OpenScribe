@@ -31,6 +31,7 @@ from app.models import (
     User,
 )
 from app.models_mdt_capture import MDTAudioReceipt, MDTSource
+from app.models_mdt import MDTMeeting
 from app.models_mdt_control import MDTControlState
 from app.models_mdt_timeline import MDTSelectionTimeline
 from app.services.content_crypto import keyed_digest_for_existing_owner, keyed_digest_for_owner
@@ -44,6 +45,7 @@ from app.services.mdt_capture import (
 )
 from app.services.mdt_capture_anchors import load_mdt_clock_anchors
 from app.services.mdt_source_connections import assert_mdt_source_connection
+from app.services.mdt_capture_windows import bind_accepted_receipt, window_for_generation
 from app.services.mdt_capture_clock import MDTClockAnchor, MDTUTCEnvelope, verify_mdt_turn_clock
 from app.services.telehealth_audio import MAX_SPANS_PER_PART, TelehealthSourceSpan
 from app.services.stt import (
@@ -434,6 +436,7 @@ def accept_mdt_audio_chunk(
             controller_epoch=controller_epoch, guest=guest, now=now,
         )
         timing_scope = {}
+        connection = None
         if source_generation_id is not None:
             connection = assert_mdt_source_connection(
                 db, transcript_id=transcript_id, meeting_id=meeting_id, source_id=source.id, capture_epoch=capture_epoch,
@@ -615,6 +618,19 @@ def accept_mdt_audio_chunk(
         db.add(job)
         db.add(receipt)
         db.flush()
+        if source_generation_id is not None:
+            window = window_for_generation(
+                db, generation_id=connection.generation_id,
+                source_id=source.id, meeting_id=meeting_id,
+            )
+            if window is None:
+                meeting = db.scalar(select(MDTMeeting).where(MDTMeeting.id == meeting_id))
+                if meeting is None or meeting.capture_coverage_version is not None:
+                    raise AppError(409, "mdt_source_generation_stale", "Capture source connection is no longer current")
+                # Older active generations have no durable window. Keep their
+                # receipt binding nullable and leave coverage unknown.
+            else:
+                bind_accepted_receipt(db, window=window, receipt=receipt)
         _queue_ingestion_attempt_and_dispatch(
             db, job=job, transcript=transcript,
             measured_duration_seconds=chunk.sample_count / MDT_PCM_SAMPLE_RATE,

@@ -20,6 +20,7 @@ from app.models_mdt_access import MDTRoomCredential, MDTWaitingEntry
 from app.models_mdt_capture import MDTSource, MDTSourceRosterEntry
 from app.services.content_crypto import encrypt_text_for_owner
 from app.services.mdt_access import AuthorizedGuest
+from app.services.mdt_capture_windows import close_capture_windows
 from app.services.mdt_control import assert_mdt_capture_acceptance, assert_mdt_host_controller
 from app.services.mdt_rooms import _meeting_scope
 from app.services.telehealth_audio import MAX_SOURCE_PART_SECONDS, MAX_SPANS_PER_PART, TelehealthSourceSpan
@@ -463,6 +464,11 @@ def set_mdt_source_mute(
             source.host_muted = next_host_muted
             source.participant_muted = next_participant_muted
             source.updated_at = current
+            if next_host_muted or next_participant_muted:
+                close_capture_windows(
+                    db, meeting_id=meeting.id, source_id=source.id,
+                    reason="muted", ended_at=current,
+                )
         db.commit()
         return {"source_id": source.id, "host_muted": source.host_muted,
                 "participant_muted": source.participant_muted}

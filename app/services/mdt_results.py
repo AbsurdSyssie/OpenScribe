@@ -24,6 +24,7 @@ from app.models import (
 )
 from app.models_mdt import MDTMeeting
 from app.models_mdt_capture import MDTAudioReceipt, MDTSource
+from app.models_mdt_deletion import MDTContributionErasedRange
 from app.models_mdt_results import MDTTranscriptionResult
 from app.models_mdt_timeline import MDTSelectionTimeline, MDTPatientSwitchEvent
 from app.models_team_transfer import ConsultationFormerTeam
@@ -38,6 +39,7 @@ from app.services.content_crypto import (
 from app.services.mdt_rooms import _meeting_scope
 from app.services.mdt_assignment_ranges import AssignmentRange, NoPatientSelected
 from app.services.mdt_result_timing import map_provider_turns
+from app.services.mdt_result_payloads import InvalidMdtResultPayload, decode_result_payload
 from app.services.mdt_source_warnings import bump_mdt_patient_source_revisions
 from app.services.stt import (
     MAX_DIARIZATION_SEGMENTS,
@@ -542,11 +544,27 @@ def read_mdt_transcription_result(
         db, owner_user_id=actor_user_id, table="mdt_transcription_results",
         field="turns_encrypted", record_id=row.id, stored_value=row.turns_encrypted,
     )
-    if not isinstance(text_value, str) or not isinstance(turn_value, dict) or turn_value.get("version") != 1 or not isinstance(turn_value.get("turns"), list):
+    erased_rows = db.scalars(select(MDTContributionErasedRange).where(
+        MDTContributionErasedRange.result_id == row.id,
+    ).order_by(
+        MDTContributionErasedRange.start_offset,
+        MDTContributionErasedRange.end_offset,
+        MDTContributionErasedRange.id,
+    ).execution_options(populate_existing=True)).all()
+    if any(
+        erased.transcript_id != root.id or erased.meeting_id != meeting.id
+        or erased.source_id != source.id
+        for erased in erased_rows
+    ):
         raise AppError(500, "mdt_result_invalid", "Encrypted MDT result is invalid")
-    stored_turns = turn_value["turns"]
-    if any(not isinstance(turn, dict) or not isinstance(turn.get("text"), str) for turn in stored_turns):
-        raise AppError(500, "mdt_result_invalid", "Encrypted MDT result is invalid")
+    try:
+        decoded = decode_result_payload(
+            text_value, turn_value,
+            tuple((item.start_offset, item.end_offset) for item in erased_rows),
+        )
+    except (InvalidMdtResultPayload, TypeError, ValueError) as exc:
+        raise AppError(500, "mdt_result_invalid", "Encrypted MDT result is invalid") from exc
+    stored_turns = decoded.turns
     # Keep the established read shape stable. Verified internal timing and
     # provisional labels feed the assignment partition, not a new turn API.
     diarization_enabled = job.stt_diarisation_enabled is True
@@ -563,6 +581,9 @@ def read_mdt_transcription_result(
         "source_id": row.source_id,
         "capture_epoch": row.capture_epoch,
         "sequence_no": row.sequence_no,
+        "turn_spans": decoded.turn_spans,
+        "original_length": decoded.original_length,
+        "erased_ranges": decoded.erased_ranges,
         "speaker_scope": ({
             "kind": "receipt", "source_id": source.id, "receipt_id": receipt.id,
             "capture_epoch": receipt.capture_epoch,
@@ -572,8 +593,5 @@ def read_mdt_transcription_result(
         "created_at": row.created_at,
     }
     if include_assignment_seed:
-        seed = turn_value.get("provisional_ranges")
-        if seed is not None and (not isinstance(seed, dict) or seed.get("version") != 1 or not isinstance(seed.get("ranges"), list)):
-            raise AppError(500, "mdt_assignment_invalid", "Saved MDT assignment is invalid")
-        result["assignment_seed"] = seed
+        result["assignment_seed"] = decoded.provisional_ranges
     return result

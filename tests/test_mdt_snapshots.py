@@ -1,7 +1,7 @@
 from pathlib import Path
 import inspect
 import runpy
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -225,3 +225,145 @@ def test_snapshot_materialization_encrypts_each_assigned_segment_and_keeps_trans
         )
     assert empty_source.value.code == "mdt_snapshot_source_empty"
     assert db_session.scalar(select(func.count()).select_from(MDTPatientSourceSnapshot)) == before_empty
+
+
+def test_untouched_original_snapshot_offsets_survive_erasure_before_them_and_warning_blocks_decryption(
+    db_session, make_user, monkeypatch,
+):
+    from app.models import AttemptOutcome
+    from app.models_mdt_deletion import (
+        MDTContributionDeletion, MDTContributionErasedRange, MDTContributionSnapshotWarning,
+    )
+    from app.models_mdt_snapshots import MDTPatientSourceSnapshot, MDTPatientSnapshotSegment
+    from app.services.content_crypto import encrypt_json_for_existing_owner, encrypt_text_for_existing_owner
+    from app.services.mdt_assignment_ranges import AssignmentRange, NoPatientSelected, NotPatientRelated
+    from app.services.mdt_assignments import _encode, read_mdt_result_assignments, reassign_mdt_text_range
+    from app.services.mdt_contribution_erasure import erase_mdt_contribution
+    from app.services.mdt_control import acquire_host_controller
+    from app.services.mdt_result_payloads import encode_erased_result
+    from app.services.mdt_results import persist_mdt_transcription_result, read_mdt_transcription_result
+    from app.services.mdt_rooms import add_mdt_patient
+    from app.services.mdt_snapshots import create_mdt_patient_source_snapshot, read_mdt_patient_source_snapshot
+    from app.services.quotas import settle_provider_attempt_audio
+    from app.services.stt import SttSpeakerTurn, SttTranscriptResult
+    from tests.test_mdt_results import _accepted_receipt, _persist_args
+
+    owner = make_user(email=f"mdt-snapshot-erasure-offsets-{uuid4()}@example.com")
+    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)
+    speech = "prefix body tail"
+    result, _ = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job,
+            result=SttTranscriptResult(speech, (SttSpeakerTurn(speech, None),))),
+    )
+    settle_provider_attempt_audio(
+        db_session, attempt_id=attempt.id, measured_audio_seconds=attempt.measured_audio_seconds,
+        outcome=AttemptOutcome.succeeded,
+    )
+    patient_id = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic snapshot patient",
+    )["id"]
+    controller_epoch = acquire_host_controller(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], now=utcnow(),
+    )["controller_epoch"]
+    reassign_mdt_text_range(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], result_id=result.id, controller_epoch=controller_epoch,
+        start=7, end=11, new_label=patient_id, expected_revision=0,
+    )
+    db_session.commit()
+    old_snapshot = create_mdt_patient_source_snapshot(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], patient_id=patient_id,
+    )
+    old_segment = db_session.query(MDTPatientSnapshotSegment).filter_by(
+        snapshot_id=old_snapshot["id"],
+    ).one()
+    assert (old_segment.start_offset, old_segment.end_offset) == (7, 11)
+
+    canonical = read_mdt_transcription_result(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], result_id=result.id, include_assignment_seed=True,
+    )
+    assignment_read = read_mdt_result_assignments(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], result_id=result.id,
+    )
+    labels = []
+    for item in assignment_read["ranges"]:
+        status = item["status"]
+        label = (UUID(item["patient_id"]) if status == "assigned" else
+                 NoPatientSelected.value if status == "no_patient_selected" else
+                 NotPatientRelated.value if status == "not_patient_related" else None)
+        labels.append(AssignmentRange(item["start"], item["end"], label))
+    erased = erase_mdt_contribution(
+        canonical["text"], canonical["turns"], canonical["assignment_seed"], labels,
+        erased_ranges=canonical["erased_ranges"], selections=[(0, 7)],
+    )
+    deletion_id = uuid4()
+    db_session.add(MDTContributionDeletion(
+        id=deletion_id, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        request_id=uuid4(), selection_digest="a" * 64,
+    ))
+    db_session.flush()
+    for start, end in erased.projection.erased_original_ranges:
+        db_session.add(MDTContributionErasedRange(
+            operation_id=deletion_id, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], result_id=result.id, source_id=source.id,
+            start_offset=start, end_offset=end,
+        ))
+    result.transcript_text_encrypted = encrypt_text_for_existing_owner(
+        db_session, owner_user_id=owner.id, table="mdt_transcription_results",
+        field="transcript_text_encrypted", record_id=result.id, plaintext=erased.text,
+    )
+    result.turns_encrypted = encrypt_json_for_existing_owner(
+        db_session, owner_user_id=owner.id, table="mdt_transcription_results",
+        field="turns_encrypted", record_id=result.id,
+        plaintext=encode_erased_result(erased, original_length=len(speech)),
+    )
+    revision_id = uuid4()
+    db_session.add(MDTResultAssignmentRevision(
+        id=revision_id, result_id=result.id, revision=assignment_read["revision"] + 1,
+        ranges_encrypted=encrypt_json_for_existing_owner(
+            db_session, owner_user_id=owner.id, table="mdt_result_assignment_revisions",
+            field="ranges_encrypted", record_id=revision_id,
+            plaintext=_encode(erased.assignment_ranges),
+        ),
+    ))
+    db_session.flush()
+    db_session.commit()
+
+    restored_old = read_mdt_patient_source_snapshot(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], snapshot_id=old_snapshot["id"],
+    )
+    assert restored_old["text"] == "body"
+    assert restored_old["segments"][0]["start"] == 7
+    assert restored_old["segments"][0]["end"] == 11
+    new_snapshot = create_mdt_patient_source_snapshot(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], patient_id=patient_id,
+    )
+    new_segment = db_session.query(MDTPatientSnapshotSegment).filter_by(
+        snapshot_id=new_snapshot["id"],
+    ).one()
+    assert (new_segment.start_offset, new_segment.end_offset) == (7, 11)
+    assert new_snapshot["text"] == "body"
+
+    db_session.add(MDTContributionSnapshotWarning(
+        operation_id=deletion_id, snapshot_id=old_snapshot["id"],
+        transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+    ))
+    db_session.flush()
+    decrypted = []
+    monkeypatch.setattr(
+        "app.services.mdt_snapshots.decrypt_text_for_owner",
+        lambda *_args, **_kwargs: decrypted.append(True),
+    )
+    with pytest.raises(AppError) as blocked:
+        read_mdt_patient_source_snapshot(
+            db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], snapshot_id=old_snapshot["id"],
+        )
+    assert blocked.value.code == "mdt_snapshot_source_deleted"
+    assert decrypted == []

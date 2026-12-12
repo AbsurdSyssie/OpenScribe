@@ -28,6 +28,8 @@ from app.services.mdt_assignment_ranges import (
 )
 from app.services.mdt_control import assert_mdt_host_controller
 from app.services.mdt_contribution_ranges import project_contribution_erasure
+from app.services.mdt_contribution_provenance import live_to_original, original_to_live
+from app.services.mdt_result_payloads import InvalidMdtResultPayload, coordinate_projection_for_result
 from app.services.mdt_source_warnings import (
     bump_mdt_patient_source_revisions,
     mark_mdt_assignment_changed_snapshots,
@@ -213,19 +215,7 @@ def read_mdt_result_assignments(db: Session, *, actor_user_id: UUID, transcript_
         initial=_initial_assignment_seed(result.get("assignment_seed"), result["text"]),
     )
     text = result["text"]
-    turn_ranges: list[dict[str, int]] = []
-    end = 0
-    for turn in result["turns"]:
-        start = end + 1 if turn_ranges else 0
-        turn_text = turn.get("text") if isinstance(turn, dict) else None
-        if (not isinstance(turn_text, str) or not turn_text
-                or (turn_ranges and text[end:start] != " ")
-                or not text.startswith(turn_text, start)):
-            raise AppError(500, "mdt_result_invalid", "Saved transcript turns are invalid")
-        end = start + len(turn_text)
-        turn_ranges.append({"start": start, "end": end})
-    if end != len(text):
-        raise AppError(500, "mdt_result_invalid", "Saved transcript turns are invalid")
+    turn_ranges = [{"start": start, "end": end} for start, end in result["turn_spans"]]
     speaker_turns = [
         {**bounds, "speaker_id": turn.get("speaker_id")}
         for bounds, turn in zip(turn_ranges, result["turns"], strict=True)
@@ -383,6 +373,14 @@ def extract_mdt_patient_source(db: Session, *, actor_user_id: UUID, transcript_i
             db, actor_user_id=actor_user_id, transcript_id=transcript_id,
             meeting_id=meeting_id, result_id=source_row.id, include_assignment_seed=True,
         )
+        try:
+            coordinate_map = coordinate_projection_for_result(
+                result_id=source_row.id, source_id=source_row.source_id,
+                text=result["text"], original_length=result["original_length"],
+                erased_ranges=result["erased_ranges"],
+            )
+        except InvalidMdtResultPayload as exc:
+            raise AppError(500, "mdt_result_invalid", "Saved transcript result is invalid") from exc
         revision, ranges = _latest(
             db, owner_id=owner.id, result_id=source_row.id, text=result["text"], lock=True,
             initial=_initial_assignment_seed(result.get("assignment_seed"), result["text"]),
@@ -390,12 +388,20 @@ def extract_mdt_patient_source(db: Session, *, actor_user_id: UUID, transcript_i
         selected = []
         for part in ranges:
             if part.label == patient_id:
-                selected_text = result["text"][part.start:part.end]
-                segment = {"result_id": str(source_row.id), "source_id": str(source_row.source_id),
-                           "capture_epoch": source_row.capture_epoch, "sequence_no": source_row.sequence_no,
-                           "start": part.start, "end": part.end, "text": selected_text}
-                selected.append(segment)
-                segments.append(segment)
+                original_intervals = live_to_original(coordinate_map, part.start, part.end)
+                for original_start, original_end in original_intervals:
+                    live_intervals = original_to_live(coordinate_map, original_start, original_end)
+                    if len(live_intervals) != 1 or live_intervals[0][1] - live_intervals[0][0] != original_end - original_start:
+                        raise AppError(500, "mdt_result_invalid", "Saved transcript coordinate map is invalid")
+                    live_start, live_end = live_intervals[0]
+                    segment = {
+                        "result_id": str(source_row.id), "source_id": str(source_row.source_id),
+                        "capture_epoch": source_row.capture_epoch, "sequence_no": source_row.sequence_no,
+                        "start": original_start, "end": original_end,
+                        "text": result["text"][live_start:live_end],
+                    }
+                    selected.append(segment)
+                    segments.append(segment)
     canonical_payload = json.dumps({"version": 1, "patient_id": str(patient_id), "segments": segments},
                                    ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     fingerprint = keyed_digest_for_existing_owner(

@@ -15,12 +15,15 @@ from app.models_mdt_snapshots import (
     MDTPatientSourceSnapshot, MDTPatientSnapshotPayload, MDTPatientSnapshotSegment,
 )
 from app.models_mdt_results import MDTTranscriptionResult
+from app.models_mdt_deletion import MDTContributionSnapshotWarning
 from app.services.content_crypto import (
     decrypt_text_for_owner, encrypt_text_for_existing_owner,
     is_encrypted_envelope, keyed_digest_for_existing_owner,
 )
 from app.services.mdt_assignments import extract_mdt_patient_source
 from app.services.mdt_results import read_mdt_transcription_result
+from app.services.mdt_contribution_provenance import original_to_live
+from app.services.mdt_result_payloads import InvalidMdtResultPayload, coordinate_projection_for_result
 from app.services.mdt_rooms import _meeting_scope
 from app.services.transcripts import transcript_is_expired
 
@@ -214,6 +217,12 @@ def read_mdt_patient_source_snapshot(
     ))
     if header is None:
         raise AppError(404, "mdt_snapshot_unavailable", "Patient source snapshot is unavailable")
+    if db.scalar(select(MDTContributionSnapshotWarning.id).where(
+        MDTContributionSnapshotWarning.snapshot_id == header.id,
+        MDTContributionSnapshotWarning.transcript_id == transcript_id,
+        MDTContributionSnapshotWarning.meeting_id == meeting_id,
+    ).limit(1)) is not None:
+        raise AppError(409, "mdt_snapshot_source_deleted", "Patient source snapshot includes deleted speech")
     rows = db.execute(
         select(MDTPatientSnapshotSegment, MDTPatientSnapshotPayload, MDTTranscriptionResult)
         .outerjoin(MDTPatientSnapshotPayload, MDTPatientSnapshotPayload.segment_id == MDTPatientSnapshotSegment.id)
@@ -247,11 +256,26 @@ def read_mdt_patient_source_snapshot(
                 meeting_id=meeting_id, result_id=segment.result_id,
             )
             result_cache[segment.result_id] = canonical
+        try:
+            coordinate_map = coordinate_projection_for_result(
+                result_id=segment.result_id, source_id=segment.source_id,
+                text=canonical["text"], original_length=canonical["original_length"],
+                erased_ranges=canonical["erased_ranges"],
+            )
+            live_intervals = original_to_live(
+                coordinate_map, segment.start_offset, segment.end_offset,
+            )
+        except (InvalidMdtResultPayload, ValueError, TypeError) as exc:
+            raise AppError(409, "mdt_snapshot_source_incomplete", "Patient source snapshot is incomplete") from exc
+        if (len(live_intervals) != 1
+                or live_intervals[0][1] - live_intervals[0][0] != segment.end_offset - segment.start_offset):
+            raise AppError(409, "mdt_snapshot_source_incomplete", "Patient source snapshot is incomplete")
+        live_start, live_end = live_intervals[0]
         if (canonical["source_id"] != segment.source_id
                 or canonical["capture_epoch"] != result_row.capture_epoch
                 or canonical["sequence_no"] != result_row.sequence_no
-                or segment.end_offset > len(canonical["text"])
-                or text != canonical["text"][segment.start_offset:segment.end_offset]):
+                or segment.end_offset > canonical["original_length"]
+                or text != canonical["text"][live_start:live_end]):
             raise AppError(409, "mdt_snapshot_source_incomplete", "Patient source snapshot is incomplete")
         projected = {
             "result_id": str(segment.result_id), "source_id": str(segment.source_id),

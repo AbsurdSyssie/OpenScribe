@@ -42,6 +42,24 @@ The provider-neutral runtime makes one adapter call from encrypted frozen snapsh
 
 Team retention is snapshotted server-side onto the transcript root. Expired roots are denied by services before periodic physical cleanup. Manual transcript/user/team deletion is hard delete with current cascades and durable external cleanup; there is no undo grace period.
 
+### MDT result and snapshot coordinates
+
+MDT rooms, sources, received audio parts, transcription results, assignments,
+patient snapshots and drafts share the host's transcript retention root. The
+encrypted result text is canonical. Untouched results retain their version-1
+turn payload. The version-2 payload used after erasure stores explicit live
+Unicode spans for each surviving turn fragment and the original text length.
+Content-free erased-range rows define the removed original offsets; the reader
+rejects disagreement between those rows, the encrypted text and its spans.
+
+Patient snapshot segments retain original result coordinates. New snapshots
+split assigned text at every erased gap, even when the surviving characters
+are adjacent. The reader maps surviving original intervals to the current
+encrypted result, so an earlier unrelated erasure does not invalidate a saved
+segment. Snapshot headers and provenance are separate from encrypted private
+payloads. A contribution-deletion warning makes its exact snapshot unreadable
+before private payload decryption; ready draft content remains independent.
+
 ### Configuration is not content
 
 Reusable/configuration domains include:

@@ -1827,6 +1827,7 @@ def reset_user_password_to_temporary(
     user.password_hash = hash_password(temporary_password)
     user.must_change_password = True
     user.onboarding_state = UserOnboardingState.pending_password_change
+    user.first_use_activation_eligible = False
     user.temporary_password_expires_at = expires_at
     user.recovery_started_at = now
     user.recovery_started_by_user_id = actor.id
@@ -2018,6 +2019,7 @@ def _create_user_record(db: Session, payload: UserCreate, *, actor: User | None,
         mfa_enabled=False,
         must_change_password=onboarding_state is UserOnboardingState.pending_password_change,
         onboarding_state=onboarding_state,
+        first_use_activation_eligible=onboarding_state is UserOnboardingState.pending_password_change,
         example_consultation_pending=(not payload.is_system_admin and team is not None),
         **(
             {
@@ -2176,6 +2178,7 @@ def reactivate_user(db: Session, actor: User, user_id) -> User:
     user.status = UserStatus.active
     user.must_change_password = True
     user.onboarding_state = UserOnboardingState.pending_password_change
+    user.first_use_activation_eligible = False
     user.mfa_enabled = False
 
     for method in list(user.mfa_methods):

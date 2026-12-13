@@ -24,7 +24,7 @@ from app.models import (
     UserTrustedDevice,
     utcnow,
 )
-from app.services.auth import create_session, session_token_hash, trusted_device_token_hash, verify_password
+from app.services.auth import create_session, opaque_token_hash, session_token_hash, trusted_device_token_hash, verify_password
 from app.services.security_audit import audit_subject_hash, request_ip
 
 
@@ -249,7 +249,8 @@ def test_user_chosen_passwords_require_complexity(client):
     assert body["error"]["details"] == {"issue_count": 1}
 
 
-def test_account_activation_sets_password_and_creates_onboarding_session(client, db_session, make_user, monkeypatch):
+@pytest.mark.parametrize("interface", ["browser", "api"])
+def test_account_activation_sets_password_and_creates_onboarding_session(client, db_session, make_user, monkeypatch, interface):
     _enable_stdout_mail(monkeypatch)
     captured = []
     monkeypatch.setattr("app.services.auth_email.send_transactional_email", lambda message: captured.append(message))
@@ -258,18 +259,36 @@ def test_account_activation_sets_password_and_creates_onboarding_session(client,
         password="temporary-1",
         onboarding_state=UserOnboardingState.pending_password_change,
         must_change_password=True,
+        first_use_activation_eligible=True,
         mfa_enabled=False,
     )
     from app.services.auth_email import send_account_activation_email
 
+    # A temporary-password login can happen before the first-use setup link is
+    # redeemed; it does not turn the account into an established one.
+    login = client.post("/api/v1/auth/login", json={"email": "activate@example.com", "password": "temporary-1"})
+    assert login.status_code == 200
+
     send_account_activation_email(db_session, user)
     raw_token = _extract_token_from_message(captured[0])
 
-    activated = client.post("/api/v1/auth/account-activation/confirm", json={"token": raw_token, "new_password": "NewPassword123"})
+    credentials = {"token": raw_token, "new_password": "NewPassword123"}
+    if interface == "browser":
+        activated = client.post("/activate-account", data=credentials, follow_redirects=False)
+        assert activated.status_code == 303
+        assert activated.headers["location"] == "/onboarding"
+        protected = client.get("/workspace", follow_redirects=False)
+        assert protected.status_code == 303
+        assert protected.headers["location"] == "/onboarding"
+    else:
+        activated = client.post("/api/v1/auth/account-activation/confirm", json=credentials)
+        assert activated.status_code == 200
+        assert activated.json()["redirect_to"] == "/onboarding"
+        protected = client.get("/api/v1/app-preferences")
+        assert protected.status_code == 403
+        assert protected.json()["error"]["code"] == "onboarding_incomplete"
 
     db_session.refresh(user)
-    assert activated.status_code == 200
-    assert activated.json()["redirect_to"] == "/onboarding"
     assert client.cookies.get("openscribe_session")
     assert verify_password("NewPassword123", user.password_hash)
     assert user.must_change_password is False
@@ -285,6 +304,7 @@ def test_legacy_plaintext_totp_does_not_bypass_completed_account_activation(clie
         password="password-1",
         onboarding_state=UserOnboardingState.pending_password_change,
         must_change_password=True,
+        first_use_activation_eligible=True,
         mfa_required=True,
         mfa_enabled=False,
     )
@@ -322,6 +342,132 @@ def test_legacy_plaintext_totp_does_not_bypass_completed_account_activation(clie
     assert user.onboarding_state is UserOnboardingState.complete
     assert user.mfa_enabled is True
     assert db_session.get(UserMfaMethod, mfa_method.id) is not None
+
+
+def test_reactivated_account_cannot_use_first_use_activation_link(client, db_session, make_team, make_user):
+    team = make_team(name="Activation Reactivation Team")
+    actor = make_user(
+        email="activation-reactivation-leader@example.com",
+        password="password-1",
+        team=team,
+        team_role=TeamRole.leader,
+        mfa_required=False,
+        mfa_enabled=False,
+    )
+    user = make_user(
+        email="recovery-not-activation@example.com",
+        password="temporary-1",
+        team=team,
+        status=UserStatus.suspended,
+        onboarding_state=UserOnboardingState.pending_password_change,
+        must_change_password=True,
+        first_use_activation_eligible=True,
+    )
+    from app.services.admin import reactivate_user
+    from app.services.auth_email import get_active_token_user, issue_auth_email_token
+
+    reactivate_user(db_session, actor, user.id)
+    db_session.refresh(user)
+
+    # Reactivation has the same onboarding flags as first-use setup. It must
+    # not mint or display an account activation link.
+    with pytest.raises(AppError) as exc:
+        issue_auth_email_token(db_session, user, purpose=AuthEmailTokenPurpose.account_activation)
+    assert exc.value.code == "activation_not_pending"
+
+    reset_token = AuthEmailToken(
+        user_id=user.id,
+        purpose=AuthEmailTokenPurpose.account_activation,
+        token_hash=opaque_token_hash("synthetic-legacy-activation-token"),
+        expires_at=utcnow() + timedelta(minutes=10),
+    )
+    db_session.add(reset_token)
+    db_session.commit()
+    assert get_active_token_user(db_session, raw_token="synthetic-legacy-activation-token", purpose=AuthEmailTokenPurpose.account_activation) is None
+    page = client.get("/activate-account?token=synthetic-legacy-activation-token")
+    assert page.status_code == 422
+
+    response = client.post(
+        "/api/v1/auth/account-activation/confirm",
+        json={"token": "synthetic-legacy-activation-token", "new_password": "NewPassword123"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "activation_not_pending"
+
+
+def test_break_glass_password_reset_blocks_activation_without_disturbing_mfa_or_session(
+    client, db_session, make_team, make_user, make_totp_method, monkeypatch
+):
+    _disable_mail(monkeypatch)
+    team = make_team(name="Break Glass Activation Team")
+    leader = make_user(
+        email="activation-break-glass-leader@example.com",
+        password="password-1",
+        team=team,
+        team_role=TeamRole.leader,
+        mfa_required=False,
+        mfa_enabled=True,
+    )
+    _, leader_secret = make_totp_method(user=leader, verified_at=utcnow())
+    target = make_user(
+        email="activation-break-glass-target@example.com",
+        password="old-password-1",
+        team=team,
+        mfa_required=True,
+        mfa_enabled=True,
+    )
+    target_method, _ = make_totp_method(user=target, verified_at=utcnow())
+    client.post("/api/v1/auth/login", json={"email": leader.email, "password": "password-1"})
+
+    recovery = client.post(
+        f"/api/v1/users/{target.id}/break-glass-password-reset",
+        json={
+            "mfa_code": pyotp.TOTP(leader_secret).now(),
+            "reason": "email outage",
+            "confirm_email_unavailable": True,
+        },
+    )
+    assert recovery.status_code == 200
+    db_session.refresh(target)
+    assert target.recovery_mode is UserRecoveryMode.break_glass_password_reset
+
+    # Password-only break-glass leaves the target's TOTP method in place.
+    target_session = create_session(db_session, target)
+    target_session_row = db_session.scalar(
+        select(UserSession).where(UserSession.session_token_hash == session_token_hash(target_session))
+    )
+    assert target_session_row.status is SessionStatus.active
+
+    _enable_stdout_mail(monkeypatch)
+    issuance = client.post(f"/api/v1/users/{target.id}/send-activation")
+    assert issuance.status_code == 409
+    assert issuance.json()["error"]["code"] == "activation_not_pending"
+
+    # Exercise a previously issued/legacy activation credential via normal
+    # browser display and API redemption paths.
+    raw_token = "legacy-break-glass-activation-token"
+    db_session.add(
+        AuthEmailToken(
+            user_id=target.id,
+            purpose=AuthEmailTokenPurpose.account_activation,
+            token_hash=opaque_token_hash(raw_token),
+            expires_at=utcnow() + timedelta(minutes=10),
+        )
+    )
+    db_session.commit()
+    page = client.get(f"/activate-account?token={raw_token}")
+    redemption = client.post(
+        "/api/v1/auth/account-activation/confirm",
+        json={"token": raw_token, "new_password": "NewPassword123"},
+    )
+
+    db_session.refresh(target)
+    db_session.refresh(target_session_row)
+    assert page.status_code == 422
+    assert redemption.status_code == 409
+    assert redemption.json()["error"]["code"] == "activation_not_pending"
+    assert db_session.get(UserMfaMethod, target_method.id) is not None
+    assert target_session_row.status is SessionStatus.active
 
 
 def test_leader_cannot_recover_cross_team_user(client, make_team, make_user):

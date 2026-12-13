@@ -58,7 +58,7 @@ OpenScribe supports linked OIDC sign-in, but local authentication remains author
 
 `POST /api/v1/auth/account-activation/confirm`
 
-Activation/setup is first-use account setup rather than ordinary password-only recovery. It establishes a permanent password and forces TOTP onboarding before full access.
+Activation establishes the first permanent password and requires TOTP onboarding before full access. Both sending and redeeming the link require first-use eligibility. An established account undergoing password recovery or reactivation must use its recovery flow.
 
 ## Recovery codes
 
@@ -108,7 +108,7 @@ Use only when policy permits and email recovery is unavailable. It requires:
 - explicit confirmation that email recovery is unavailable;
 - rate-limited/protected manager authority.
 
-It returns an expiring temporary password once, stores only its hash, revokes authority, and forces password change. It preserves MFA state for password-only recovery.
+It returns an expiring temporary password once, stores only its hash, revokes authority, and forces password change. Password-only recovery preserves the enrolled authenticator and recovery codes. After changing the password, the recovering session must verify the user's existing TOTP before it can access the workspace or management routes.
 
 ### Break-glass full account recovery
 

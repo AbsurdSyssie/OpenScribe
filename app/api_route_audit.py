@@ -21,6 +21,7 @@ PLACEHOLDER_UUID_2 = "22222222-2222-2222-2222-222222222222"
 class AccessTier(str, Enum):
     public = "public"
     authenticated = "authenticated"
+    onboarding = "onboarding"
     full = "full"
     manager = "manager"
     system_admin = "system_admin"
@@ -116,11 +117,11 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
         AccessTier.manager,
         json_body=_json(review_notes="rejected"),
     ),
-    AuditCase("POST", "/api/v1/onboarding/password", AccessTier.authenticated, json_body=_json(new_password="password-2")),
-    AuditCase("POST", "/api/v1/onboarding/totp/start", AccessTier.authenticated),
-    AuditCase("POST", "/api/v1/onboarding/totp/verify", AccessTier.authenticated, json_body=_json(code="123456")),
-    AuditCase("POST", "/api/v1/onboarding/recovery-codes", AccessTier.authenticated),
-    AuditCase("POST", "/api/v1/onboarding/skip-recovery-codes", AccessTier.authenticated),
+    AuditCase("POST", "/api/v1/onboarding/password", AccessTier.onboarding, json_body=_json(new_password="SyntheticPass123")),
+    AuditCase("POST", "/api/v1/onboarding/totp/start", AccessTier.onboarding),
+    AuditCase("POST", "/api/v1/onboarding/totp/verify", AccessTier.onboarding, json_body=_json(code="123456")),
+    AuditCase("POST", "/api/v1/onboarding/recovery-codes", AccessTier.onboarding),
+    AuditCase("POST", "/api/v1/onboarding/skip-recovery-codes", AccessTier.onboarding),
     AuditCase("POST", "/api/v1/teams", AccessTier.system_admin, json_body=_json(name="Security Team", status="active", default_retention_days=30)),
     AuditCase("GET", "/api/v1/teams", AccessTier.system_admin),
     AuditCase(
@@ -723,6 +724,12 @@ NEGATIVE_EXPECTATIONS: dict[AccessTier, dict[str, AuditExpectation]] = {
     AccessTier.authenticated: {
         "anonymous": AuditExpectation(401, "unauthorized"),
         "invalid_cookie": AuditExpectation(401, "unauthorized"),
+    },
+    AccessTier.onboarding: {
+        "anonymous": AuditExpectation(401, "unauthorized"),
+        "invalid_cookie": AuditExpectation(401, "unauthorized"),
+        "pending_mfa": AuditExpectation(403, "onboarding_session_required"),
+        "full_user": AuditExpectation(403, "onboarding_session_required"),
     },
     AccessTier.full: {
         "anonymous": AuditExpectation(401, "unauthorized"),

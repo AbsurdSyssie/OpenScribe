@@ -74,7 +74,7 @@ migrations automatically. For the deployed stamp `82bad342a6e1`, verify
 `draft_last_operation_id`, `draft_last_ack_encrypted`, and
 `uq_transcripts_owner_draft_start` on `(owner_user_id, draft_start_operation_id)`.
 The tested upgrade from that stamp applies the transfer migration
-`17a8b9c0d1e2` and records merge head `dc6a41fe32b7`.
+`17a8b9c0d1e2`, passes through merge revision `dc6a41fe32b7`, and adds the session enrollment proof and first-use activation columns at `z8a9b0c1d2e3`. See [activation and recovery](auth.md#activation-and-recovery) for the effect on outstanding setup links.
 
 An older local-only branch reused `06f7a8b9c0d1` for the four draft fields and
 unique constraint instead of the two presence flags. If the stamp includes

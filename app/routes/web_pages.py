@@ -30,7 +30,6 @@ from ..models import (
     LegalDocumentKind,
     SessionAuthLevel,
     User,
-    UserOnboardingState,
     utcnow,
 )
 from ..schemas import AccountRequestCreate
@@ -46,14 +45,13 @@ from ..services.auth import (
     create_session,
     current_pending_totp_method,
     determine_auth_level,
-    generate_recovery_codes,
+    finish_onboarding_recovery,
     login_auth_level,
     provisioning_qr_svg_data_uri,
     provisioning_uri,
     resolve_trusted_device,
     revoke_session_by_token,
     rotate_session,
-    skip_recovery_codes,
     start_totp_enrollment,
     totp_secret_for_method,
     touch_trusted_device_seen,
@@ -393,7 +391,7 @@ def reset_password_submit(request: Request, token: str = Form(...), new_password
 @app.get("/activate-account", response_class=HTMLResponse)
 def activate_account_page(request: Request, token: str = "", db: Session = Depends(get_db)):
     user = get_active_token_user_service(db, raw_token=token, purpose=AuthEmailTokenPurpose.account_activation) if token else None
-    token_valid = bool(user and user.onboarding_state is UserOnboardingState.pending_password_change and user.must_change_password)
+    token_valid = user is not None
     return templates.TemplateResponse(
         request,
         "password_reset_confirm.html",
@@ -480,7 +478,14 @@ def onboarding_page(request: Request, db: Session = Depends(get_db)):
     )
     uri = provisioning_uri(user=context.user, plaintext_secret=secret) if secret else None
     qr_uri = provisioning_qr_svg_data_uri(uri) if uri else None
-    return render_onboarding(request, current_user=context.user, totp_secret=secret, totp_uri=uri, totp_qr_svg_data_uri=qr_uri)
+    return render_onboarding(
+        request,
+        current_user=context.user,
+        totp_secret=secret,
+        totp_uri=uri,
+        totp_qr_svg_data_uri=qr_uri,
+        enrollment_verified=context.session.totp_enrollment_verified_at is not None,
+    )
 
 
 @app.get("/mfa/challenge", response_class=HTMLResponse)
@@ -536,10 +541,12 @@ def onboarding_password_submit(request: Request, new_password: str = Form(...), 
         return response
     try:
         validate_password_strength(new_password)
-        user = update_password_for_onboarding(db, context.user, new_password_hash=hash_password(new_password), keep_session_id=context.session.id)
+        user = update_password_for_onboarding(db, context.user, new_password_hash=hash_password(new_password), current_token=context.token)
     except AppError as exc:
         return render_onboarding(request, current_user=context.user, message=exc.message, message_kind="error", status_code=exc.status_code)
     record_security_event(db, action="onboarding_password_changed", actor=user, target=user, request=request, details={"category": "account", "outcome": "success"})
+    if context.session.auth_level is SessionAuthLevel.pending_mfa:
+        return RedirectResponse(url="/mfa/challenge", status_code=status.HTTP_303_SEE_OTHER)
     return render_onboarding(request, current_user=user, message="Password updated. Continue to TOTP enrollment.", message_kind="success")
 
 
@@ -549,7 +556,7 @@ def onboarding_totp_start_submit(request: Request, csrf_protected: BrowserCsrf =
     if response is not None:
         return response
     try:
-        method = start_totp_enrollment(db, context.user)
+        method = start_totp_enrollment(db, context.user, current_token=context.token)
     except AppError as exc:
         return render_onboarding(request, current_user=context.user, message=exc.message, message_kind="error", status_code=exc.status_code)
     record_security_event(db, action="totp_enrollment_started", actor=context.user, target=context.user, request=request, details={"category": "mfa", "outcome": "success"})
@@ -568,18 +575,21 @@ def onboarding_totp_start_submit(request: Request, csrf_protected: BrowserCsrf =
 
 
 @app.post("/onboarding/totp/verify", response_class=HTMLResponse)
+@MFA_RATE_LIMIT
 def onboarding_totp_verify_submit(request: Request, code: str = Form(...), csrf_protected: BrowserCsrf = None, db: Session = Depends(get_db)):
     context, response = _page_context_or_redirect(request, db, require_full=False)
     if response is not None:
         return response
-    method = current_pending_totp_method(db, context.user)
-    plaintext_secret = None
-    uri = None
     try:
+        user = verify_totp_enrollment(db, context.user, code=code, current_token=context.token)
+    except AppError as exc:
+        # Redisplay provisioning only after the service validated the session
+        # and rejected a code for a still-pending enrollment.
+        method = None
+        if exc.code == "business_rule_violation" and context.user.onboarding_state.value == "pending_totp_enrollment":
+            method = current_pending_totp_method(db, context.user)
         plaintext_secret = totp_secret_for_method(db, user=context.user, method=method) if method else None
         uri = provisioning_uri(user=context.user, plaintext_secret=plaintext_secret) if plaintext_secret else None
-        user = verify_totp_enrollment(db, context.user, code=code)
-    except AppError as exc:
         record_security_event(db, action="totp_enrollment_failure", actor=context.user, target=context.user, request=request, details={"category": "mfa", "outcome": "failure", "reason_code": exc.code, "status_code": exc.status_code})
         return render_onboarding(
             request,
@@ -587,12 +597,19 @@ def onboarding_totp_verify_submit(request: Request, code: str = Form(...), csrf_
             totp_secret=plaintext_secret,
             totp_uri=uri,
             totp_qr_svg_data_uri=provisioning_qr_svg_data_uri(uri) if uri else None,
+            enrollment_verified=context.session.totp_enrollment_verified_at is not None,
             message=exc.message,
             message_kind="error",
             status_code=exc.status_code,
         )
     record_security_event(db, action="totp_enrollment_verified", actor=user, target=user, request=request, details={"category": "mfa", "outcome": "success"})
-    return render_onboarding(request, current_user=user, message="TOTP verified. Generate recovery codes or skip this optional step.", message_kind="success")
+    return render_onboarding(
+        request,
+        current_user=user,
+        enrollment_verified=True,
+        message="TOTP verified. Generate recovery codes or skip this optional step.",
+        message_kind="success",
+    )
 
 
 @app.post("/onboarding/recovery-codes", response_class=HTMLResponse)
@@ -601,11 +618,18 @@ def onboarding_recovery_codes_submit(request: Request, csrf_protected: BrowserCs
     if response is not None:
         return response
     try:
-        codes = generate_recovery_codes(db, context.user)
-        refreshed_user = db.get(User, context.user.id)
-        token = rotate_session(db, context.token, refreshed_user, auth_level=determine_auth_level(refreshed_user))
+        codes, refreshed_user, token = finish_onboarding_recovery(
+            db, context.user, current_token=context.token, generate_codes=True
+        )
     except AppError as exc:
-        return render_onboarding(request, current_user=context.user, message=exc.message, message_kind="error", status_code=exc.status_code)
+        return render_onboarding(
+            request,
+            current_user=context.user,
+            enrollment_verified=context.session.totp_enrollment_verified_at is not None,
+            message=exc.message,
+            message_kind="error",
+            status_code=exc.status_code,
+        )
     record_security_event(db, action="recovery_codes_generated", actor=refreshed_user, target=refreshed_user, request=request, details={"category": "mfa", "outcome": "success", "count": len(codes)})
     response = templates.TemplateResponse(
         request,
@@ -631,10 +655,18 @@ def onboarding_skip_recovery_codes_submit(request: Request, csrf_protected: Brow
     if response is not None:
         return response
     try:
-        user = skip_recovery_codes(db, context.user)
-        token = rotate_session(db, context.token, user, auth_level=determine_auth_level(user))
+        _, user, token = finish_onboarding_recovery(
+            db, context.user, current_token=context.token, generate_codes=False
+        )
     except AppError as exc:
-        return render_onboarding(request, current_user=context.user, message=exc.message, message_kind="error", status_code=exc.status_code)
+        return render_onboarding(
+            request,
+            current_user=context.user,
+            enrollment_verified=context.session.totp_enrollment_verified_at is not None,
+            message=exc.message,
+            message_kind="error",
+            status_code=exc.status_code,
+        )
     record_security_event(db, action="recovery_codes_skipped", actor=user, target=user, request=request, details={"category": "mfa", "outcome": "success"})
     response = RedirectResponse(url="/admin" if user.is_system_admin else "/workspace", status_code=status.HTTP_303_SEE_OTHER)
     _set_session_cookie(request, response, token)

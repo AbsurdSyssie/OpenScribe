@@ -1533,7 +1533,7 @@ def test_alembic_head_adds_onboarding_and_session_tables():
     smart_phrase_checks = inspector.get_check_constraints("smart_phrases")
     smart_phrase_fks = inspector.get_foreign_keys("smart_phrases")
 
-    assert {"full_name", "must_change_password", "onboarding_state"} <= user_columns
+    assert {"full_name", "must_change_password", "onboarding_state", "first_use_activation_eligible"} <= user_columns
     assert {
         "id",
         "transcript_id",
@@ -1552,7 +1552,7 @@ def test_alembic_head_adds_onboarding_and_session_tables():
     assert {"id", "secret_ref", "attempt_count", "last_error_code", "next_attempt_at", "created_at", "updated_at"} == transcript_audio_cleanup_columns
     assert transcript_audio_cleanup_fks == []
     assert any(item["name"] == "ix_transcript_audio_cleanup_jobs_next_attempt_at" for item in transcript_audio_cleanup_indexes)
-    assert {"session_token_hash", "auth_level", "status", "revoke_reason"} <= session_columns
+    assert {"session_token_hash", "auth_level", "status", "revoke_reason", "totp_enrollment_verified_at"} <= session_columns
     assert {"device_token_hash", "last_mfa_verified_at", "expires_at", "revoke_reason"} <= trusted_device_columns
     assert {"requested_name", "requested_email", "requested_team_name", "status"} <= request_columns
     assert {
@@ -4364,10 +4364,12 @@ def test_deployed_draft_revision_upgrades_with_only_transfer_schema():
     config = alembic_config()
     deployed = "82bad342a6e1"
     transfer = "17a8b9c0d1e2"
-    head = "dc6a41fe32b7"
+    merge = "dc6a41fe32b7"
+    head = "z8a9b0c1d2e3"
     scripts = ScriptDirectory.from_config(config)
     assert scripts.get_heads() == [head]
-    assert scripts.get_revision(head).down_revision == (transfer, deployed)
+    assert scripts.get_revision(head).down_revision == merge
+    assert scripts.get_revision(merge).down_revision == (transfer, deployed)
     assert scripts.get_revision(transfer).down_revision == "05e6f7a8b9c0"
     assert scripts.get_revision(deployed).down_revision == "7ca9e231d4b0"
     assert scripts.get_revision("7ca9e231d4b0").down_revision == "06f7a8b9c0d1"
@@ -4411,6 +4413,7 @@ def test_deployed_draft_revision_upgrades_with_only_transfer_schema():
     }
     with engine.begin() as connection:
         assert connection.scalars(text("SELECT version_num FROM alembic_version")).all() == [head]
+        assert connection.scalar(text("SELECT first_use_activation_eligible FROM users WHERE id = :owner"), ids) is False
         assert connection.execute(draft, data).one() == (
             True, 7, data["start"], data["last"], "synthetic-ack", "synthetic-draft",
         )

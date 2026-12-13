@@ -132,8 +132,9 @@ def test_enrollment_crypto_failure_rolls_back_and_preserves_existing_method(
 
     monkeypatch.setattr("app.services.content_crypto.unwrap_user_content_data_key", fail_unwrap)
 
+    token = create_session(db_session, user)
     with pytest.raises(AppError) as exc_info:
-        start_totp_enrollment(db_session, user)
+        start_totp_enrollment(db_session, user, current_token=token)
 
     assert exc_info.value.status_code == 503
     assert exc_info.value.code == "mfa_service_unavailable"
@@ -152,7 +153,8 @@ def test_reenrollment_replaces_existing_method_with_encrypted_method(
     )
     existing_method, _ = make_totp_method(user=user, encrypted=False, is_active=False)
 
-    replacement = start_totp_enrollment(db_session, user)
+    token = create_session(db_session, user)
+    replacement = start_totp_enrollment(db_session, user, current_token=token)
 
     assert db_session.get(type(existing_method), existing_method.id) is None
     assert is_encrypted_envelope(replacement.secret)

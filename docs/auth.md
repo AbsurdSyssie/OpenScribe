@@ -53,7 +53,9 @@ Permanent passwords used by onboarding, activation, reset, and self-service pass
 
 New and re-enrolled TOTP seeds are stored as AES-GCM envelopes under the owning user's DEK. Associated data binds the envelope to the user and MFA-method row. Encrypted methods fail closed when Vault/key material is unavailable. Legacy plaintext Base32 seeds remain read-compatible only; see [mfa-secret-encryption.md](mfa-secret-encryption.md).
 
-Recovery codes are stored as one-way hashes and cannot be recovered from database state. Onboarding password changes invalidate outstanding setup and recovery links, revoke other sessions and all trusted devices, and preserve the initiating onboarding session.
+Recovery codes are stored as one-way hashes. Only a session that has verified the enrolled authenticator can generate or skip the codes. Completion rotates that session to full access and revokes sibling onboarding sessions. If a user signs in again before finishing this step, the new session must verify the existing authenticator before continuing. Looking up a session cannot promote it because another session completed onboarding.
+
+An onboarding password change invalidates outstanding setup and recovery links and revokes other sessions and trusted devices. After a password-only temporary recovery, the recovering session must pass its own MFA challenge with the retained authenticator before using a full-access route.
 
 ## Login and MFA
 
@@ -149,7 +151,7 @@ Self-service reset:
 - when mail is disabled, browser self-service reset is hidden and the API returns `503 mail_transport_disabled`;
 - successful password reset revokes sessions and trusted devices;
 - password-only reset preserves TOTP methods and recovery codes;
-- activation links are first-use setup links and force TOTP onboarding before full access.
+- activation link issuance and redemption both require explicit first-use eligibility. Manager-created and approved new accounts receive eligibility for initial password setup. Recovery and reactivation cannot restore it. On upgrade, existing records lack reliable first-use history, so old activation links cannot be used. Users still pending password setup can use their temporary password or the authorized recovery process.
 
 Manager recovery actions are metadata-only and do not grant content visibility:
 
@@ -233,7 +235,7 @@ Manager authority never grants transcript, working-note, dictation, generated-do
 Fixed authentication/account limits:
 
 - login and password-reset request: `5/5 minutes` per client IP;
-- TOTP challenge and break-glass account-security actions: `10/10 minutes` or the account-security limiter applicable to the route;
+- browser and API TOTP enrollment verification, resumed enrollment verification, and login challenges share the `10/10 minutes` MFA limit. Break-glass actions use the MFA or account-security limiter applicable to the route;
 - self-service sensitive account changes: `5/5 minutes` per client IP;
 - public account request: `3/hour` per client IP.
 

@@ -1096,6 +1096,7 @@ def test_direct_managed_user_creation_sets_temp_password_onboarding_state(client
     assert response.json()["onboarding_state"] == "pending_password_change"
     persisted_user = db_session.get(User, UUID(response.json()["id"]))
     assert persisted_user is not None
+    assert persisted_user.first_use_activation_eligible
     assert persisted_user.password_hash != "TempPass1"
     assert persisted_user.password_hash.startswith("$argon2id$")
     assert_error(duplicate, status_code=409, code="conflict", message="User already exists")
@@ -15129,13 +15130,15 @@ def test_mfa_challenge_is_rate_limited_after_repeated_invalid_codes(client, make
     client.post("/api/v1/auth/logout")
     login(client, email="managed@example.com", password=PERMANENT_TEST_PASSWORD)
 
+    # The successful enrollment verification above used the first request in
+    # the shared ten-request MFA window.
     responses = [
         client.post("/api/v1/auth/mfa/totp", json={"code": "000000", "remember_device": False})
-        for _ in range(11)
+        for _ in range(10)
     ]
 
-    assert [response.status_code for response in responses[:10]] == [422] * 10
-    assert_error(responses[10], status_code=429, code="rate_limited", message="Too many requests")
+    assert [response.status_code for response in responses[:9]] == [422] * 9
+    assert_error(responses[9], status_code=429, code="rate_limited", message="Too many requests")
 
 
 def test_remembered_device_skips_mfa_within_freshness_window(client, db_session, make_team, make_user):

@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.errors import AppError
 from app.models import (
-    AttemptOutcome, GeneratedDocumentStatus, GenerationTraceEvent, HallucinationCheckStatus,
+    AttemptKind, AttemptOutcome, AttemptStatus, GeneratedDocumentStatus, GenerationTraceEvent, HallucinationCheckStatus,
+    ProviderAttempt,
     RedactionRun, Transcript,
     TemplateMode, TemplateScope, TeamRole, utcnow,
 )
@@ -203,13 +204,13 @@ def test_preparation_redacts_only_saved_patient_source_and_builds_supported_sche
     owner.generation_trace_enabled = True
     db_session.commit()
     provider_calls = []
-    provider_output = None
+    provider_outputs = []
     outbound_requests = []
 
     def mock_provider(**kwargs):
         provider_calls.append(True)
         outbound_requests.append(str(kwargs["request_body"]))
-        output = provider_output
+        output = provider_outputs.pop(0) if provider_outputs else None
         if output is None:
             if mode is TemplateMode.structured:
                 output = '{"title":"[PHI-1] consultation","content":{"problem":"[PHI-1] attended."}}'
@@ -274,12 +275,30 @@ def test_preparation_redacts_only_saved_patient_source_and_builds_supported_sche
     assert second_document.status is GeneratedDocumentStatus.failed
     assert provider_calls == [True]
 
-    provider_output = "Malformed response echoes Synthetic Person"
-    from app.services.templates import process_generated_document
-    monkeypatch.setattr("app.services.templates._retry_generated_note_after_invalid_json", lambda *_a, **_kw: None)
-    monkeypatch.setattr("app.services.templates._try_backup_generated_document", lambda *_a, **_kw: None)
+    provider_outputs.extend([
+        "Malformed response echoes Synthetic Person",
+        (
+            '{"title":"[PHI-1] consultation","content":{"problem":"[PHI-1] attended."}}'
+            if mode is TemplateMode.structured
+            else '{"title":"[PHI-1] consultation","content":"[PHI-1] attended."}'
+        ),
+    ])
     monkeypatch.setattr(preparation, "redact_transient_text", redact)
-    failed = process_generated_document(db_session, document_id=third_document.id)
-    assert failed.status is GeneratedDocumentStatus.failed
-    assert failed.failed_provider_output_redacted_encrypted is None
-    assert provider_calls == [True, True]
+    retried = process_generated_document(db_session, document_id=third_document.id)
+    assert retried.status is GeneratedDocumentStatus.ready
+    assert retried.failed_provider_output_redacted_encrypted is None
+    assert provider_calls == [True, True, True]
+    assert len(outbound_requests) == 3
+    assert outbound_requests[1] == outbound_requests[2]
+    assert "[PHI-1] attended." in outbound_requests[2]
+    assert "Synthetic Person" not in outbound_requests[2]
+    assert patient_name not in outbound_requests[2]
+    retry_attempts = list(db_session.scalars(select(ProviderAttempt).where(
+        ProviderAttempt.generated_document_id == third_document.id,
+        ProviderAttempt.attempt_kind == AttemptKind.llm_generation,
+    ).order_by(ProviderAttempt.attempt_number)))
+    assert [(item.attempt_number, item.status) for item in retry_attempts] == [
+        (1, AttemptStatus.settled),
+        (2, AttemptStatus.settled),
+    ]
+    assert [item.settled_units for item in retry_attempts] == [18, 18]

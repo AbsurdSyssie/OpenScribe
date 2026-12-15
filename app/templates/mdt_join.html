@@ -6,76 +6,19 @@
   <meta name="color-scheme" content="light">
   <title>MDT guest room · OpenScribe</title>
   <link rel="stylesheet" href="/static/css/tokens.css">
-  <style nonce="{{ request.state.csp_nonce }}">
-    *, *::before, *::after { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 400 1rem/1.55 var(--font-body); }
-    button, input, textarea { font: inherit; }
-    .microphone { border: 0; padding: 0; margin: .8rem 0 1.3rem; }
-    .microphone textarea { display: block; width: 100%; min-height: 4rem; margin-top: .4rem; }
-    .microphone-choice { display: flex; align-items: center; gap: .55rem; margin-top: .75rem; }
-    .microphone-choice input { width: auto; min-height: auto; }
-    .room-activity { margin: 1rem 0; padding: .85rem 0; border-top: 1px solid var(--border); }
-    .room-activity h3 { margin: 0; font: 600 1rem/1.4 var(--font-body); }
-    .room-activity .room-meta { margin: .25rem 0; }
-    .room-activity-sources { list-style: none; padding: 0; margin: .25rem 0; }
-    .room-activity-source { display: grid; gap: .1rem; padding: .55rem 0; border-top: 1px solid var(--border); }
-    .room-activity-source span { color: var(--slate); font-size: .94rem; }
-    button:focus-visible, input:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
-    .guest-shell { width: min(100% - 2rem, 48rem); margin: 0 auto; padding: 1.25rem 0 3rem; }
-    .guest-header { display: flex; align-items: center; min-height: 3.5rem; border-bottom: 1px solid var(--border); }
-    .brand { color: var(--accent); font-weight: 700; letter-spacing: -.02em; }
-    main { padding-top: clamp(2rem, 7vh, 4.5rem); }
-    h1 { margin: 0; font: 500 2rem/1.2 var(--font-display); letter-spacing: -.02em; }
-    h2 { margin: 0 0 .75rem; font: 500 1.3rem/1.35 var(--font-display); }
-    .intro { max-width: 65ch; color: var(--slate); margin: .65rem 0 1.5rem; }
-    .surface { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.25rem; }
-    .field { display: grid; gap: .4rem; max-width: 28rem; }
-    label { font-weight: 600; }
-    input { width: 100%; min-height: var(--control-height); border: 1px solid var(--muted); border-radius: var(--radius-sm); padding: .6rem .75rem; color: var(--ink); background: #fff; }
-    input::placeholder { color: #596575; }
-    .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.15rem; }
-    .button { min-height: var(--control-height); border: 1px solid transparent; border-radius: var(--radius-sm); padding: .55rem 1rem; font-weight: 650; cursor: pointer; transition: background var(--transition), border-color var(--transition); }
-    .button-primary { color: #fff; background: var(--accent); }
-    .button-primary:hover:not(:disabled) { filter: brightness(.88); }
-    .button-secondary { color: var(--slate); background: var(--card); border-color: var(--muted); }
-    .button-secondary:hover:not(:disabled) { background: var(--parchment); }
-    .button:disabled { cursor: wait; opacity: .68; }
-    .status { min-height: 1.6em; margin: 1rem 0 0; color: var(--slate); }
-    .status[data-tone="error"] { color: var(--error); }
-    .status[data-tone="success"] { color: var(--accent); }
-    .room-meta { margin: 1rem 0 1.4rem; color: var(--slate); overflow-wrap: anywhere; }
-    .room-meta strong { color: var(--ink); }
-    .agenda { list-style: none; padding: 0; margin: 0; display: grid; gap: .75rem; }
-    .agenda-entry { padding: .9rem 0; border-top: 1px solid var(--border); }
-    .agenda-entry:first-child { border-top: 0; }
-    .draft-review { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: 1rem; }
-    .draft-versions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; }
-    .draft-versions select { flex: 1; min-width: 0; padding: .45rem; font: inherit; }
-    .draft-body { white-space: pre-wrap; overflow-wrap: anywhere; }
-    .patient-name { font-weight: 650; }
-    .patient-identifiers { color: var(--slate); margin: .2rem 0 0; }
-    .empty { color: var(--slate); margin: .25rem 0 0; }
-    [hidden] { display: none !important; }
-    @media (max-width: 32rem) {
-      .guest-shell { width: min(100% - 1.25rem, 48rem); padding-top: .5rem; }
-      main { padding-top: 1.6rem; }
-      .actions .button { flex: 1 1 100%; }
-    }
-    @media (forced-colors: active) {
-      .surface, input, .button { border: 1px solid ButtonText; }
-      .button-primary { forced-color-adjust: auto; }
-    }
-  </style>
-  <script src="/static/js/mdt-guest.js" type="module"></script>
+  <link rel="stylesheet" href="/static/css/mdt-guest.css?v=20261214-workspace">
+  <script src="/static/js/mdt-guest.js?v=20261214-workspace" type="module"></script>
 </head>
 <body>
-  <div class="guest-shell" id="mdt-guest-app"
+  <div class="guest-shell guest-prejoin" id="mdt-guest-app"
        data-transcript-id="{{ transcript_id }}"
        data-meeting-id="{{ meeting_id }}">
     <header class="guest-header"><span class="brand">OpenScribe</span></header>
     <main>
-      <h1>MDT guest room</h1>
-      <p class="intro">Join the meeting when your invitation is ready. The host controls admission to the room.</p>
+      <div id="guest-prejoin-intro">
+        <h1>MDT guest room</h1>
+        <p class="intro">Join the meeting when your invitation is ready. The host controls admission to the room.</p>
+      </div>
 
       <section class="surface" id="join-panel" aria-labelledby="join-heading">
         <h2 id="join-heading">Join this meeting</h2>
@@ -101,9 +44,26 @@
       </section>
 
       <section class="surface" id="room-panel" aria-labelledby="room-heading" hidden>
-        <h2 id="room-heading">Meeting agenda</h2>
-        <p class="room-meta"><span id="room-state"></span></p>
-        <p class="room-meta" id="discussion-selection" aria-live="polite" aria-atomic="true" hidden></p>
+        <div class="guest-meeting-head">
+          <h2 id="room-heading">MDT meeting</h2>
+          <p class="room-meta"><span id="room-state"></span></p>
+        </div>
+        <section class="discussion-banner" aria-label="Current discussion">
+          <div class="discussion-copy">
+            <p class="eyebrow" id="discussion-label">Currently discussing</p>
+            <h2 id="discussion-name">Waiting for meeting details</h2>
+            <p class="patient-identifiers" id="discussion-identifiers"></p>
+            <p class="guest-announcement" id="discussion-selection" role="status" hidden></p>
+          </div>
+          <div class="view-count">
+            <div class="view-arrows">
+              <button class="button button-secondary" id="view-previous" type="button" aria-label="View previous patient" disabled>‹</button>
+              <span id="view-position" aria-live="polite">— / —</span>
+              <button class="button button-secondary" id="view-next" type="button" aria-label="View next patient" disabled>›</button>
+            </div>
+            <small>Viewing patient</small>
+          </div>
+        </section>
         <fieldset class="microphone">
           <legend>My microphone</legend>
           <button class="button button-secondary" id="guest-microphone-button" type="button">Enable my microphone</button>
@@ -120,19 +80,38 @@
           <p id="room-activity-status" class="room-meta">Activity indicators are unavailable.</p>
           <ul id="room-activity-sources" class="room-activity-sources" aria-label="Room microphones"></ul>
         </section>
-        <ol class="agenda" id="agenda" aria-label="Patient agenda"></ol>
-        <p class="empty" id="agenda-empty" hidden>No patients are on the agenda yet.</p>
-        <section class="draft-review" id="draft-review" aria-labelledby="draft-review-heading" hidden>
-          <h3 id="draft-review-heading"></h3>
-          <div class="draft-versions">
-            <select id="draft-version" aria-label="Draft version"></select>
-            <button class="button button-secondary" id="older-drafts" type="button" hidden>Show older versions</button>
-            <button class="button button-secondary" id="close-draft-review" type="button">Close drafts</button>
-          </div>
-          <p id="draft-review-status" role="status" aria-live="polite"></p>
-          <div class="section-copy" id="guest-draft-coverage"></div>
-          <article id="draft-document" aria-label="Saved draft"></article>
-        </section>
+        <div class="guest-reading-toolbar">
+          <button class="button button-secondary" id="toggle-agenda" type="button" aria-expanded="true" aria-controls="agenda-panel">Hide agenda</button>
+          <span class="read-only-label">Read-only meeting notes</span>
+        </div>
+        <div class="guest-reading-layout" id="guest-reading-layout">
+          <aside class="agenda-panel" id="agenda-panel">
+            <h3>Patient agenda</h3>
+            <ol class="agenda" id="agenda" aria-label="Patient agenda"></ol>
+            <p class="empty" id="agenda-empty" hidden>No patients are on the agenda yet.</p>
+          </aside>
+          <section class="note-panel" aria-label="Read-only saved draft">
+            <section class="draft-review" id="draft-review" aria-labelledby="draft-review-heading" hidden>
+              <div class="note-heading">
+                <div>
+                  <p id="view-mode-label" class="eyebrow">Following current discussion</p>
+                  <h3 id="draft-review-heading"></h3>
+                  <p id="view-identifiers" class="patient-identifiers"></p>
+                </div>
+                <button class="button button-secondary" id="return-to-discussion" type="button" hidden>Return to current patient</button>
+              </div>
+              <div class="draft-versions">
+                <select id="draft-version" aria-label="Draft version"></select>
+                <button class="button button-secondary" id="older-drafts" type="button" hidden>Show older versions</button>
+                <button class="button button-secondary" id="close-draft-review" type="button">Close drafts</button>
+              </div>
+              <p id="draft-review-status" role="status" aria-live="polite"></p>
+              <div class="section-copy" id="guest-draft-coverage"></div>
+              <article id="draft-document" aria-label="Saved draft" tabindex="0"></article>
+            </section>
+            <div class="empty" id="note-empty"><h3>Select a patient</h3><p>Saved clinical drafts appear here when available.</p></div>
+          </section>
+        </div>
         <div class="actions"><button class="button button-secondary" type="button" data-leave>Leave room</button></div>
       </section>
 

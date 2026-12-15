@@ -29,7 +29,7 @@
     {% endif %}
   </div>
   {% if not current_user.is_system_admin and current_user.team_id and not scribe_terms_required %}
-  <a class="workspace-nav__link workspace-back-link" href="/mdt" aria-label="MDT meetings" data-recording-navigation>
+  <a class="workspace-nav__link workspace-back-link" href="/mdt" aria-label="MDT meetings" data-recording-navigation{% if active_workspace_section == 'mdt' %} aria-current="page"{% endif %}>
     <i data-lucide="users-round" aria-hidden="true"></i><span data-sidebar-full>MDT meetings</span>
   </a>
   {% endif %}
@@ -60,7 +60,7 @@
     {% if active_workspace_section == 'scribe' %}<button type="button" data-start-guide aria-label="Open workspace guide"><i class="workspace-nav__icon" data-lucide="circle-help" aria-hidden="true"></i><span data-sidebar-full>Guide</span></button>{% endif %}
     <a class="workspace-nav__link workspace-help-link" href="/workspace/help" aria-label="Help" data-recording-navigation {% if active_workspace_section == 'help' %}aria-current="page"{% endif %}><i class="workspace-nav__icon" data-lucide="book-open-text" aria-hidden="true"></i><span data-sidebar-full>Help</span></a>
     {% if active_workspace_section == 'scribe' %}<details class="workspace-sidebar__legal"><summary>Legal information</summary><div>{% set workspace_legal_links = request.state.legal_footer_links if request.state.legal_footer_links is defined else () %}{% for link in workspace_legal_links %}<a href="{{ link.href }}">{{ link.label }}</a>{% endfor %}<a href="{{ source_code_url() }}">Source code</a></div></details>{% endif %}
-    <form method="post" action="/logout"><button type="submit" aria-label="Sign out"><i class="workspace-nav__icon" data-lucide="log-out" aria-hidden="true"></i><span data-sidebar-full>Sign out</span></button></form>
+    <form method="post" action="/logout"><button type="submit" aria-label="Sign out"{% if active_workspace_section == 'mdt' %} data-recording-navigation{% endif %}><i class="workspace-nav__icon" data-lucide="log-out" aria-hidden="true"></i><span data-sidebar-full>Sign out</span></button></form>
   </div>
 </aside>
 <button type="button" class="workspace-sidebar-resize" data-sidebar-resize role="separator" aria-orientation="vertical" aria-label="Resize workspace sidebar" aria-valuemin="64" aria-valuemax="384" aria-valuenow="288"></button>

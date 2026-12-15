@@ -65,6 +65,9 @@ function openRecentFromQuery() {
 
 let recordingActive = false;
 const recordingNavigationStates = new WeakMap();
+const recordingNavigationMessage = document.body.dataset.workspaceSection === 'mdt'
+  ? 'Pause or stop the meeting recording before leaving MDT.'
+  : RECORDING_MESSAGE;
 function warnBeforeUnload(event) { event.preventDefault(); event.returnValue = ''; }
 function applyRecordingLock(element, locked = recordingActive) {
   if (!element?.matches?.('[data-recording-navigation]')) return;
@@ -78,7 +81,7 @@ function applyRecordingLock(element, locked = recordingActive) {
       });
     }
     element.classList.add('workspace-navigation-disabled');
-    element.title = RECORDING_MESSAGE;
+    element.title = recordingNavigationMessage;
     if (element instanceof HTMLButtonElement) element.disabled = true;
     if (element instanceof HTMLAnchorElement) {
       element.setAttribute('aria-disabled', 'true');

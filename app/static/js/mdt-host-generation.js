@@ -1,3 +1,5 @@
+import { generationFailureMessage } from "./transcribe/documents.js";
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATUS_LABELS = Object.freeze({ queued: "Queued", processing: "Generating", ready: "Ready", failed: "Failed" });
 
@@ -118,6 +120,11 @@ export function createMdtHostGeneration({ panel, request, isCurrent, canWrite, c
           time.dateTime = date.toISOString();
           time.textContent = date.toLocaleString([], { dateStyle: "short", timeStyle: "short" });
           item.append(" · ", time);
+        }
+        if (job.status === "failed") {
+          const message = document.createElement("p");
+          message.textContent = generationFailureMessage({ category: job.failure_category });
+          item.append(message);
         }
         jobList.append(item);
       }

@@ -98,6 +98,7 @@ class PatientDraftGenerationStatus(BaseModel):
     draft_id: UUID
     status: Literal["queued", "processing", "ready", "failed"]
     created_at: datetime
+    failure_category: Literal["configuration", "temporary", "input_or_validation", "unknown"] | None = None
 
     model_config = {"extra": "forbid"}
 

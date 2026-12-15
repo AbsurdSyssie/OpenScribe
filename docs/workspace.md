@@ -35,9 +35,15 @@ Migration `7ca9e231d4b0` adds owner-keyed, transcript-scoped digests to new tran
 
 Saved drafts show when their patient source changes. **Patient assignment changed** identifies versions that used speech later assigned to another patient.
 
-**MDT meetings** in the workspace sidebar opens `/mdt` for an eligible signed-in host who has accepted Scribe Terms. It provides meeting creation, manual patient agenda entry and identifiers, host control, invitations and waiting-room admission. Invited participants use a separate guest page. The host can close the room to end participant access and still open the saved meeting until its retention deadline. With host control connected, **Discuss** selects an agenda entry and **No patient selected** clears the discussion selection. The same patient can be selected again later. The roster shows waiting, admitted and former participants. The connected host can rename a participant or remove their room access. A roster name identifies a participant in the room. Shared-microphone speaker identity is independent of the roster.
+**MDT meetings** in the workspace sidebar opens `/mdt` for an eligible signed-in host who has accepted Scribe Terms. Within a meeting, the confirmed discussion patient and recording controls stay available across **Agenda**, **Clinical notes**, **Transcript** and **People**. Use **Switch patient**, **Next patient** or an agenda row's **Discuss** action to change the discussion. Opening a draft leaves the discussion selection in place.
 
-The host can request anonymous speaker labels for each microphone, including a shared microphone, using the controls beside its source. This is off by default and requires the team's selected speech provider to support batch diarisation. Change the setting before recording or while paused; an explicit resume applies the setting to the next capture epoch. Labels in transcript review are scoped to one received audio part and do not identify attendees.
+**People** contains invitations, the waiting room and the participant roster. The connected host can rename a participant or remove their room access. A roster name identifies a participant in the room. Shared-microphone speaker identity is independent of the roster. Closing a room ends guest access. The host can open the saved meeting until its retention deadline.
+
+Admitted participants use a separate read-only room that follows the host's current patient by default. Selecting a patient or using the previous or next button changes only the local note viewer. **Return to current patient** resumes following the discussion. Participants can collapse the agenda and browse saved draft versions. Leaving, removal and room closure clear patient content from the guest page.
+
+The patient name is the only required agenda field. If an NHS number fails the format or checksum check, the form explains the problem and keeps the entered details available for correction.
+
+Select a speech-to-text provider for **Conversation transcription** in the team settings before recording. The host can request anonymous speaker labels for each microphone, including a shared microphone, using the controls beside its source. This is off by default and requires the team's selected speech provider to support batch diarisation. Change the setting before recording or while paused; an explicit resume applies the setting to the next capture epoch. Labels in transcript review are scoped to one received audio part and do not identify attendees.
 
 When the deployment enables shared speech indicators, the host and admitted
 guests see one indicator per microphone alongside its roster. **Speech
@@ -71,6 +77,8 @@ extend an old draft's assessment. A recap or regeneration does not erase
 warnings on earlier versions. Old or incomplete evidence is shown as unknown,
 and bounded lists indicate when more warnings exist. Draft generation and
 copying remain available for clinician review.
+
+Patient draft generation uses the same automatic retries and configured backup provider as Scribe. If generation still fails, the host sees Scribe's failure guidance. Choose **Generate draft** again to use the current patient assignments, template and provider settings for a new draft.
 
 In transcript review, the host can map an anonymous speaker label to an attendee listed on that microphone. Add a missing attendee name to the microphone's roster, then explicitly choose it for the label. The mapping applies only to matching labels in the current saved audio part; another part requires its own mapping. An individual-turn override takes precedence, including for a turn without a provider label. Clearing an override restores the label mapping. Original labels remain visible beside the host's attribution. These choices help review speech and do not change its text or patient assignment. Deleting speech removes its attribution while preserving attribution on surviving turn fragments.
 

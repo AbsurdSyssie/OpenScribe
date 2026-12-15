@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.models import AttemptOutcome, GeneratedDocument, TemplateMode, TemplateScope, utcnow
+from app.models import AttemptOutcome, GeneratedDocument, GeneratedDocumentStatus, TemplateMode, TemplateScope, utcnow
 from app.routes.mdt_generation_api import (
     GeneratePatientDraftRequest,
     MeetingDefaultTemplateUpdate,
@@ -130,7 +130,7 @@ def test_http_generate_binds_effective_patient_override_and_checks_owner_and_con
     assert jobs.status_code == 200 and jobs.headers["cache-control"] == "no-store"
     assert jobs.json()["patient_id"] == str(patient_id)
     assert [{key: value for key, value in row.items() if key != "created_at"} for row in jobs.json()["items"]] == [
-        {"draft_id": data["draft_id"], "status": "queued"},
+        {"draft_id": data["draft_id"], "status": "queued", "failure_category": None},
     ]
     document = db_session.get(GeneratedDocument, UUID(data["draft_id"]))
     assert document is not None
@@ -139,6 +139,15 @@ def test_http_generate_binds_effective_patient_override_and_checks_owner_and_con
     assert document.source_template_name == patient_override.name
     assert document.mdt_patient_source_snapshot_id is not None
     assert len(dispatched) == 1
+
+    document.status = GeneratedDocumentStatus.failed
+    document.provider_http_status = 401
+    document.error_message = "Synthetic provider detail that must stay private."
+    db_session.commit()
+    failed = client.get(jobs_url)
+    assert failed.status_code == 200
+    assert failed.json()["items"][0]["failure_category"] == "configuration"
+    assert "Synthetic provider detail" not in failed.text
 
     other = make_user(email=f"mdt-preference-queue-other-{uuid4()}@example.com", team=team,
                       mfa_required=False, mfa_enabled=False)

@@ -47,6 +47,12 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     edit.disabled = displayedDraft === null || !scope || !canEdit(scope, patient?.id);
   }
 
+  function hasUnsavedChanges() {
+    if (!draftEdit) return false;
+    if (draftEdit.input) return draftEdit.input.value !== draftEdit.originalText;
+    return draftEdit.sections.some(({ section, input }) => input.value !== section.text);
+  }
+
   function clearDraft() {
     detailOperation += 1;
     clearEdit();
@@ -254,7 +260,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     if (!active || draftEdit || !displayedDraft || !current(active) || !canEdit(scope, patient.id)) return;
     const operation = {
       controller: new AbortController(), draftId: displayedDraft, detail: detailOperation,
-      revision: null, sections: [], input: null,
+      revision: null, sections: [], input: null, originalText: null,
     };
     draftEdit = operation;
     edit.disabled = true;
@@ -282,6 +288,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
         seenKeys.add(section.section_key);
       }
       operation.revision = data.updated_at;
+      operation.originalText = typeof data.text === "string" ? data.text : null;
       if (data.sections.length) {
         operation.sections = data.sections.map((section, index) => ({
           section, input: addEditField(section.label, section.text, index),
@@ -342,7 +349,9 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     }
   }
 
-  panel.querySelector("[data-draft-close]").addEventListener("click", close);
+  panel.querySelector("[data-draft-close]").addEventListener("click", () => {
+    if (!hasUnsavedChanges() || window.confirm("Discard unsaved draft edits?")) close();
+  });
   panel.querySelector("[data-draft-refresh]").addEventListener("click", () => void refresh());
   next.addEventListener("click", () => void refresh({ older: true }));
   select.addEventListener("change", () => void loadDraft(select.value));
@@ -357,7 +366,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
   });
 
   return {
-    close, refresh,
+    close, refresh, hasUnsavedChanges,
     update() {
       if (active && !current(active)) close();
     },

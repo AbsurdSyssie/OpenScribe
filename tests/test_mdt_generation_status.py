@@ -21,12 +21,14 @@ def test_status_projection_is_allowlisted_and_bounded():
     created_at = datetime(2026, 12, 11, tzinfo=timezone.utc)
     row = PatientDraftGenerationStatus(
         draft_id=draft_id, status="failed", created_at=created_at,
+        failure_category="unknown",
     )
     projection = PatientDraftGenerationStatusList(
         meeting_id=meeting_id, patient_id=patient_id, items=[row],
     )
     assert set(projection.model_dump()) == {"meeting_id", "patient_id", "items"}
     assert projection.items[0].status == "failed"
+    assert projection.items[0].failure_category == "unknown"
     with pytest.raises(ValidationError):
         PatientDraftGenerationStatus.model_validate({
             "draft_id": draft_id, "status": "failed", "created_at": created_at,
@@ -35,6 +37,11 @@ def test_status_projection_is_allowlisted_and_bounded():
     assert PatientDraftGenerationStatus(draft_id=draft_id, status="processing", created_at=created_at).status == "processing"
     with pytest.raises(ValidationError):
         PatientDraftGenerationStatus(draft_id=draft_id, status="provider_submitted", created_at=created_at)
+    with pytest.raises(ValidationError):
+        PatientDraftGenerationStatus(
+            draft_id=draft_id, status="failed", created_at=created_at,
+            failure_category="provider_error",
+        )
 
 
 def test_status_service_uses_review_scope_and_limits_query_to_25(monkeypatch):
@@ -45,6 +52,7 @@ def test_status_service_uses_review_scope_and_limits_query_to_25(monkeypatch):
     created_at = datetime(2026, 12, 11, tzinfo=timezone.utc)
     document = SimpleNamespace(
         id=uuid4(), status=GeneratedDocumentStatus.ready, created_at=created_at,
+        error_code=None, provider_error_code=None, provider_http_status=None,
     )
     seen_scope = {}
 
@@ -74,8 +82,49 @@ def test_status_service_uses_review_scope_and_limits_query_to_25(monkeypatch):
         "patient_id": patient_id, "owner": owner, "guest": None,
     }
     assert db.statement._limit_clause.value == 25
-    assert list(db.statement.selected_columns.keys()) == ["id", "status", "created_at"]
+    assert list(db.statement.selected_columns.keys()) == [
+        "id", "status", "created_at", "error_code", "provider_error_code", "provider_http_status",
+    ]
     assert result == {
         "meeting_id": meeting_id, "patient_id": patient_id,
-        "items": [{"draft_id": document.id, "status": "ready", "created_at": created_at}],
+        "items": [{
+            "draft_id": document.id, "status": "ready", "created_at": created_at,
+            "failure_category": None,
+        }],
     }
+
+
+def test_failed_status_classifies_unauthorized_provider_without_error_code(monkeypatch):
+    owner = SimpleNamespace(id=uuid4())
+    root = SimpleNamespace(id=uuid4())
+    meeting_id = uuid4()
+    patient_id = uuid4()
+    created_at = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    document = SimpleNamespace(
+        id=uuid4(), status=GeneratedDocumentStatus.failed, created_at=created_at,
+        error_code=None, provider_error_code=None, provider_http_status=401,
+    )
+
+    monkeypatch.setattr(mdt_generation_status, "_review_scope", lambda *_a, **_kw: root)
+
+    class SessionStub:
+        statement = None
+
+        def execute(self, statement):
+            self.statement = statement
+            return SimpleNamespace(all=lambda: [document])
+
+    db = SessionStub()
+    result = mdt_generation_status.list_mdt_patient_generation_statuses(
+        db, owner=owner, transcript_id=root.id, meeting_id=meeting_id,
+        patient_id=patient_id,
+    )
+    assert list(db.statement.selected_columns.keys()) == [
+        "id", "status", "created_at", "error_code", "provider_error_code", "provider_http_status",
+    ]
+    assert result["items"] == [{
+        "draft_id": document.id,
+        "status": "failed",
+        "created_at": created_at,
+        "failure_category": "configuration",
+    }]

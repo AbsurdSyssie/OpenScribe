@@ -10,6 +10,7 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
   const joinPanel = document.getElementById("join-panel");
   const waitingPanel = document.getElementById("waiting-panel");
   const roomPanel = document.getElementById("room-panel");
+  const prejoinIntro = document.getElementById("guest-prejoin-intro");
   const endedPanel = document.getElementById("ended-panel");
   const form = document.getElementById("join-form");
   const joinButton = document.getElementById("join-button");
@@ -18,6 +19,17 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
   const agendaEmpty = document.getElementById("agenda-empty");
   const roomState = document.getElementById("room-state");
   const discussionSelection = document.getElementById("discussion-selection");
+  const discussionName = document.getElementById("discussion-name");
+  const discussionLabel = document.getElementById("discussion-label");
+  const discussionIdentifiers = document.getElementById("discussion-identifiers");
+  const viewPosition = document.getElementById("view-position");
+  const previousPatient = document.getElementById("view-previous");
+  const nextPatient = document.getElementById("view-next");
+  const returnToDiscussion = document.getElementById("return-to-discussion");
+  const viewModeLabel = document.getElementById("view-mode-label");
+  const viewIdentifiers = document.getElementById("view-identifiers");
+  const agendaPanel = document.getElementById("agenda-panel");
+  const toggleAgenda = document.getElementById("toggle-agenda");
   const draftPanel = document.getElementById("draft-review");
   const draftHeading = document.getElementById("draft-review-heading");
   const draftVersion = document.getElementById("draft-version");
@@ -63,6 +75,10 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
   let pagedDraftVersions = false;
   let loadedDraft = null;
   let agendaSignature = null;
+  let agendaEntries = [];
+  let discussionPatientId = null;
+  let viewedPatientId = null;
+  let followDiscussion = true;
   let draftNextRefresh = 0;
   let activityPoller = null;
   let activityPollKey = null;
@@ -106,6 +122,16 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     roomState.textContent = "";
     discussionSelection.textContent = "";
     discussionSelection.hidden = true;
+    discussionName.textContent = "Meeting details unavailable";
+    discussionLabel.textContent = "DISCUSSION STATUS";
+    discussionIdentifiers.textContent = "";
+    viewIdentifiers.textContent = "";
+    document.getElementById("note-empty").hidden = false;
+    agendaEntries = [];
+    discussionPatientId = null;
+    viewedPatientId = null;
+    followDiscussion = true;
+    updateGuestNavigation();
   }
 
   function clearDraftReview() {
@@ -131,14 +157,45 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     draftPanel.hidden = true;
   }
 
-  function openDraftReview(patient) {
+  function openDraftReview(patient, { following = patient.id === discussionPatientId } = {}) {
     if (!admitted || stopped || networkPaused || !uuidPattern.test(patient.id)) return;
-    clearDraftReview();
+    if (viewedPatientId !== patient.id) clearDraftReview();
+    viewedPatientId = patient.id;
+    followDiscussion = following;
     draftPatient = patient.id;
     draftHeading.textContent = `Drafts for ${patient.patient_name}`;
     draftPanel.hidden = false;
+    document.getElementById("note-empty").hidden = true;
+    viewIdentifiers.textContent = patientIdentifiers(patient);
+    updateGuestNavigation();
     draftStatus.textContent = "Loading saved versions…";
     void refreshDraftVersions();
+  }
+
+  function patientIdentifiers(patient) {
+    return [patient.hospital_id && `Hospital ID: ${patient.hospital_id}`,
+      patient.nhs_number && `NHS number: ${patient.nhs_number}`,
+      patient.date_of_birth && `Date of birth: ${patient.date_of_birth}`].filter(Boolean).join(" · ");
+  }
+
+  function updateGuestNavigation() {
+    const index = agendaEntries.findIndex((entry) => entry.id === viewedPatientId);
+    viewPosition.textContent = index < 0 ? `— / ${agendaEntries.length}` : `${index + 1} / ${agendaEntries.length}`;
+    previousPatient.disabled = index <= 0;
+    nextPatient.disabled = index < 0 ? agendaEntries.length === 0 : index >= agendaEntries.length - 1;
+    returnToDiscussion.hidden = followDiscussion || !discussionPatientId;
+    viewModeLabel.textContent = followDiscussion ? "Following current discussion" : "Viewing independently";
+    for (const row of agendaNode.querySelectorAll("[data-patient-id]")) {
+      row.classList.toggle("is-viewed", row.dataset.patientId === viewedPatientId);
+      row.classList.toggle("is-discussion", row.dataset.patientId === discussionPatientId);
+    }
+  }
+
+  function browsePatient(direction) {
+    const index = agendaEntries.findIndex((entry) => entry.id === viewedPatientId);
+    const target = index < 0 ? (direction > 0 ? 0 : -1) : index + direction;
+    if (target < 0 || target >= agendaEntries.length) return;
+    openDraftReview(agendaEntries[target], { following: false });
   }
 
   function versionPath(patientId) {
@@ -201,6 +258,8 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
         throw new Error("Draft versions could not be refreshed.");
       }
       const wasSelected = draftVersion.value;
+      const previousLatest = Math.max(0, ...[...draftVersions.values()].map((item) => item.version));
+      const wasFollowingLatest = !wasSelected || draftVersions.get(wasSelected)?.version === previousLatest;
       const cursor = uuidPattern.test(data.next_cursor || "") ? data.next_cursor : null;
       if (!older) {
         if (!cursor) {
@@ -236,11 +295,12 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
         option.textContent = `Draft ${row.version}${index === 0 ? " · latest" : ""}`;
         draftVersion.append(option);
       });
-      if (draftVersions.has(wasSelected)) draftVersion.value = wasSelected;
+      if (wasFollowingLatest && rows.length) draftVersion.value = rows[0].id;
+      else if (draftVersions.has(wasSelected)) draftVersion.value = wasSelected;
       if (wasSelected !== draftVersion.value) clearDraftBody();
       const shown = draftVersions.get(draftVersion.value);
       const versionKey = draftVersionKey(shown);
-      if (!draftBodyRequest && (loadedDraft !== versionKey || !newestDraftIds.has(shown.id))) {
+      if (!draftBodyRequest && loadedDraft !== versionKey) {
         void loadDraftBody(shown, versionKey);
       }
     } catch {
@@ -346,6 +406,8 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     joinPanel.hidden = true;
     waitingPanel.hidden = true;
     roomPanel.hidden = true;
+    prejoinIntro.hidden = true;
+    root.classList.remove("is-admitted", "guest-prejoin");
     endedPanel.hidden = false;
     document.getElementById("ended-copy").textContent = message || "This room is closed or your access is no longer active.";
     retryLeaveButton.hidden = true;
@@ -459,6 +521,7 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
 
   function renderAgenda(entries) {
     const sorted = [...entries].sort((a, b) => a.position - b.position);
+    agendaEntries = sorted;
     const signature = JSON.stringify(sorted);
     if (signature === agendaSignature) return;
     agendaSignature = signature;
@@ -467,6 +530,7 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     for (const entry of sorted) {
       const item = document.createElement("li");
       item.className = "agenda-entry";
+      item.dataset.patientId = entry.id;
       const name = document.createElement("div");
       name.className = "patient-name";
       name.textContent = String(entry.patient_name || "");
@@ -483,16 +547,16 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
         item.append(detail);
       }
       if (uuidPattern.test(entry.id)) {
-        const review = document.createElement("button");
-        review.type = "button";
-        review.className = "button button-secondary";
-        review.textContent = "Review drafts";
-        review.setAttribute("aria-label", `Review drafts for ${entry.patient_name}`);
-        review.addEventListener("click", () => openDraftReview(entry));
-        item.append(review);
+        const view = document.createElement("button");
+        view.type = "button";
+        view.className = "agenda-view";
+        view.textContent = "View saved note";
+        view.addEventListener("click", () => openDraftReview(entry, { following: false }));
+        item.append(view);
       }
       agendaNode.append(item);
     }
+    updateGuestNavigation();
   }
 
   function renderRoom(projection) {
@@ -504,6 +568,10 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     waitingPanel.hidden = true;
     endedPanel.hidden = true;
     roomPanel.hidden = false;
+    roomPanel.classList.add("is-admitted");
+    prejoinIntro.hidden = true;
+    root.classList.remove("guest-prejoin");
+    root.classList.add("is-admitted");
     admitted = true;
     micProjection = { host_connected: projection.host_connected === true, capture_state: projection.capture_state,
       capture_epoch: projection.capture_epoch };
@@ -530,7 +598,31 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     }
     if (discussionSelection.textContent !== label) discussionSelection.textContent = label;
     discussionSelection.hidden = !label;
+    discussionPatientId = projection.selection_known === true && selectedPatient ? selectedPatient.id : null;
+    discussionName.textContent = selectedPatient?.patient_name || (projection.selection_known ? "No patient selected" : "Discussion status unavailable");
+    discussionLabel.textContent = selectedPatient ? "CURRENTLY DISCUSSING" : projection.selection_known ? "GENERAL DISCUSSION" : "DISCUSSION STATUS";
+    discussionIdentifiers.textContent = selectedPatient ? patientIdentifiers(selectedPatient) : "";
     renderAgenda(entries);
+    if (followDiscussion && discussionPatientId) {
+      const patient = entries.find((entry) => entry.id === discussionPatientId);
+      if (patient && viewedPatientId !== patient.id) openDraftReview(patient, { following: true });
+      else if (patient && draftPatient === patient.id) {
+        draftHeading.textContent = `Drafts for ${patient.patient_name}`;
+        viewIdentifiers.textContent = patientIdentifiers(patient);
+      }
+    } else if (followDiscussion && !discussionPatientId && viewedPatientId) {
+      clearDraftReview();
+      viewedPatientId = null;
+      document.getElementById("note-empty").hidden = false;
+    } else if (viewedPatientId && !entries.some((entry) => entry.id === viewedPatientId)) {
+      clearDraftReview();
+      viewedPatientId = null;
+      followDiscussion = true;
+      const current = entries.find((entry) => entry.id === discussionPatientId);
+      if (current) openDraftReview(current, { following: true });
+      else document.getElementById("note-empty").hidden = false;
+    }
+    updateGuestNavigation();
     if (draftPatient) {
       const reviewing = entries.find((entry) => entry.id === draftPatient);
       if (reviewing) {
@@ -626,6 +718,8 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     roomPanel.hidden = true;
     endedPanel.hidden = true;
     waitingPanel.hidden = false;
+    prejoinIntro.hidden = true;
+    root.classList.remove("guest-prejoin");
     clearClinicalContent();
     setStatus("Your request has been sent. Waiting for the host.");
   }
@@ -886,7 +980,27 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     if (!microphone) void enableMicrophone();
   });
   document.querySelectorAll("[data-leave]").forEach((button) => button.addEventListener("click", leaveRoom));
-  document.getElementById("close-draft-review").addEventListener("click", clearDraftReview);
+  document.getElementById("close-draft-review").addEventListener("click", () => {
+    clearDraftReview();
+    viewedPatientId = null;
+    document.getElementById("note-empty").hidden = false;
+    updateGuestNavigation();
+  });
+  toggleAgenda.addEventListener("click", () => {
+    const expanded = toggleAgenda.getAttribute("aria-expanded") === "true";
+    toggleAgenda.setAttribute("aria-expanded", String(!expanded));
+    toggleAgenda.textContent = expanded ? "Show agenda" : "Hide agenda";
+    agendaPanel.hidden = expanded;
+    document.getElementById("guest-reading-layout").classList.toggle("agenda-collapsed", expanded);
+  });
+  previousPatient.addEventListener("click", () => browsePatient(-1));
+  nextPatient.addEventListener("click", () => browsePatient(1));
+  returnToDiscussion.addEventListener("click", () => {
+    followDiscussion = true;
+    const current = agendaEntries.find((entry) => entry.id === discussionPatientId);
+    if (current) openDraftReview(current, { following: true });
+    else { clearDraftReview(); viewedPatientId = null; document.getElementById("note-empty").hidden = false; updateGuestNavigation(); }
+  });
   olderDrafts.addEventListener("click", () => void refreshDraftVersions({ older: true }));
   draftVersion.addEventListener("change", () => {
     const version = draftVersions.get(draftVersion.value);

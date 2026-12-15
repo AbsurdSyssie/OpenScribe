@@ -25,7 +25,16 @@ def test_mdt_host_pages_require_session_and_scribe_terms(client, db_session, mak
         host_page = client.get(path)
         assert host_page.status_code == 200
         assert host_page.headers["cache-control"] == "no-store"
-        assert 'id="mdt-host-app"' in host_page.text
-        assert "/static/js/mdt-host.js" in host_page.text
-        assert 'name="patient_name"' not in host_page.text
-        assert "Synthetic Patient" not in host_page.text
+        html = host_page.text
+        assert 'id="mdt-host-app"' in html
+        assert html.count('id="workspace-sidebar"') == 1
+        assert 'data-workspace-section="mdt"' in html
+        assert 'href="/mdt" aria-label="MDT meetings" data-recording-navigation aria-current="page"' in html
+        assert 'data-workspace-drawer-toggle' in html
+        assert 'id="new-session-form"' in html
+        assert "/static/js/mdt-host.js" in html
+        assert "/static/js/workspace/app.js" in html
+        assert "data-workspace-scribe-shell" not in html
+        assert "/static/js/settings/app.js" not in html
+        assert 'name="patient_name"' not in html
+        assert "Synthetic Patient" not in html

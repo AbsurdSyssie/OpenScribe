@@ -384,6 +384,7 @@
   }
 
   function clearAllSensitiveUi(message = "", { preservePath = false } = {}) {
+    document.dispatchEvent(new CustomEvent("openscribe:recording-stopped", { detail: { source: "mdt-host" } }));
     clearHostState();
     nodes.meetingList.replaceChildren();
     nodes.meetingEmpty.hidden = false;
@@ -506,6 +507,9 @@
     if (!open) {
       setController(null);
       clearInvitation();
+      $("discussion-patient-name").textContent = "Meeting closed";
+      $("discussion-patient-meta").textContent = "Guest access has ended.";
+      $("discussion-position").textContent = "";
       nodes.connection.textContent = meeting.closed_at
         ? `Closed ${new Date(meeting.closed_at).toLocaleString()}. Guest access has ended.`
         : "This meeting is closed. Guest access has ended.";
@@ -513,7 +517,8 @@
   }
 
   async function request(path, {
-    allowMissingResult = false, allowMissingDraft = false, allowMissingSource = false, deferTerminal = false, ...options
+    allowMissingResult = false, allowMissingDraft = false, allowMissingSource = false,
+    deferTerminal = false, agendaWrite = false, captureWrite = false, ...options
   } = {}) {
     const requestGeneration = generation;
     const requestTranscript = transcriptId;
@@ -558,6 +563,8 @@
               : "This action could not be completed. Check the meeting state and try again.");
         error.status = response.status;
         error.code = data?.error?.code;
+        if (agendaWrite) applyAgendaWriteFeedback(error, data?.error?.message);
+        if (captureWrite) applyCaptureSetupFeedback(error, data?.error?.message);
         if (data?.error?.details && typeof data.error.details === "object" && !Array.isArray(data.error.details)) {
           error.details = data.error.details;
         }
@@ -568,6 +575,41 @@
       activeRequests.delete(requestController);
       if (externalSignal) externalSignal.removeEventListener("abort", abortFromCaller);
     }
+  }
+
+  function applyAgendaWriteFeedback(error, serverMessage) {
+    if (error.status === 409 && error.code === "mdt_patient_scope_conflict") {
+      error.message = "Pause recording or select No patient before changing the agenda.";
+      return;
+    }
+    if (error.status !== 422 || error.code !== "validation_error") return;
+    // Match only known validation reasons. Display fixed copy without echoing patient input.
+    switch (serverMessage) {
+      case "NHS number must contain ten digits":
+        error.message = "Enter a 10-digit NHS number or leave the field blank.";
+        error.field = "nhs_number";
+        break;
+      case "NHS number check digit is invalid":
+        error.message = "Check the NHS number. The check digit is invalid.";
+        error.field = "nhs_number";
+        break;
+      default:
+        error.message = "Check the patient details and try again. Only the name is required.";
+    }
+  }
+
+  function applyCaptureSetupFeedback(error, serverMessage) {
+    if (error.status === 422 && error.code === "business_rule_violation"
+        && serverMessage === "No active STT selection for team and purpose") {
+      error.message = "No speech-to-text provider is selected for this team. Configure one before recording.";
+    } else if (error.status === 409 && error.code === "stt_config_secret_missing") {
+      error.message = "The speech-to-text provider is missing its saved credential. Ask an administrator to update it.";
+    } else if (error.status === 409 && error.code === "mdt_diarization_unavailable") {
+      error.message = "The selected speech-to-text provider does not support speaker labels. Turn off speaker labels or select a compatible provider.";
+    } else {
+      return;
+    }
+    error.captureSetup = true;
   }
 
   function apiMeeting(transcript, suffix = "") {
@@ -643,6 +685,7 @@
 
   function clearHostState() {
     clearRecordingCoverage();
+    root.classList.remove("is-room-open");
     clearTranscriptReview();
     captureState = null;
     captureEpoch = 0;
@@ -694,8 +737,10 @@
     }
     detailReady = true;
     updateSelectionProjection(selectionResult.data, meetingKey);
+    setHostTab("agenda");
     renderAgenda(agendaResult.data?.items || [], ticket, transcript, meetingKey);
     nodes.detail.hidden = false;
+    root.classList.add("is-room-open");
     mountTranscriptReview(transcript, meetingKey);
     for (const id of ["patient-name", "hospital-id", "nhs-number", "patient-dob", "add-patient"]) $(id).disabled = !isRoomOpen();
     updateControllerControls();
@@ -767,10 +812,69 @@
       const drafts = row.querySelector("[data-open-drafts]");
       if (drafts) drafts.disabled = !patientActionAvailable(target);
     }
+    const next = $("next-patient");
+    const switchPatient = $("switch-patient");
+    const selectedIndex = agendaRows.findIndex((row) => String(row.id) === selection?.selected_patient_id);
+    const nextIndex = selectedIndex < 0 && selection?.selected_patient_id === null ? 0 : selectedIndex + 1;
+    if (next) next.disabled = !canChooseDiscussion() || nextIndex < 0 || nextIndex >= agendaRows.length;
+    if (switchPatient) switchPatient.disabled = !canChooseDiscussion() || agendaRows.length === 0;
+  }
+
+  function renderNotesWorklist() {
+    const list = $("notes-patient-list");
+    if (!list) return;
+    list.replaceChildren();
+    for (const entry of agendaRows) {
+      const item = document.createElement("li");
+      item.className = "agenda-entry";
+      item.dataset.patientId = String(entry.id);
+      const body = document.createElement("div");
+      body.className = "agenda-entry-body";
+      addText(body, "span", "patient-name", entry.patient_name);
+      const identifiers = [];
+      if (entry.hospital_id) identifiers.push(`Hospital ID: ${entry.hospital_id}`);
+      if (entry.date_of_birth) identifiers.push(`Date of birth: ${entry.date_of_birth}`);
+      if (identifiers.length) addText(body, "p", "patient-identifiers", identifiers.join(" · "));
+      const actions = document.createElement("div");
+      actions.className = "row-actions";
+      const view = document.createElement("button");
+      view.type = "button";
+      view.className = "button button-secondary button-small";
+      view.textContent = "View drafts";
+      view.setAttribute("aria-label", `View drafts for ${entry.patient_name}`);
+      view.disabled = !patientActionAvailable(String(entry.id));
+      view.addEventListener("click", () => void openNotePanels(entry, generation, transcriptId, meetingId));
+      const discuss = document.createElement("button");
+      discuss.type = "button";
+      discuss.className = "text-button";
+      discuss.textContent = "Discuss";
+      discuss.setAttribute("aria-label", `Discuss ${entry.patient_name}`);
+      discuss.disabled = !canChooseDiscussion() || selection?.selected_patient_id === String(entry.id);
+      discuss.addEventListener("click", () => void chooseDiscussion(String(entry.id)));
+      actions.append(view, discuss);
+      item.append(body, actions);
+      list.append(item);
+    }
+  }
+
+  function setHostTab(name, focus = false) {
+    if (!["agenda", "notes", "transcript", "people"].includes(name)) return;
+    for (const tab of document.querySelectorAll("[data-host-tab]")) {
+      const active = tab.dataset.hostTab === name;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      if (active && focus) tab.focus();
+    }
+    for (const panel of document.querySelectorAll(".host-tab-panel")) panel.hidden = panel.id !== `host-panel-${name}`;
+  }
+
+  function confirmDiscardDraft() {
+    return !hostDrafts?.hasUnsavedChanges() || window.confirm("Discard unsaved draft edits?");
   }
 
   async function openNotePanels(entry, ticket, transcript, meeting) {
     const target = entry?.id ?? null;
+    if (!confirmDiscardDraft()) return;
     const scope = { ticket, transcript, meeting, controllerEpoch };
     const requestOrder = ++noteViewOperation;
     function currentNotes(context, patientId) {
@@ -807,6 +911,7 @@
       else hostDrafts.close();
       if (isRoomOpen() && controllerEpoch) hostGeneration.open(entry, scope);
       else hostGeneration.close();
+      setHostTab("notes");
     } catch {
       if (requestOrder === noteViewOperation && currentNotes(scope, target)) {
         setStatus("Draft controls could not be opened.", "error");
@@ -869,6 +974,7 @@
     });
     nodes.agendaEmpty.hidden = rows.length !== 0;
     for (const entry of agendaRows) nodes.agenda.append(agendaRow(entry, ticket, transcript, meeting));
+    renderNotesWorklist();
     renderSelection();
   }
 
@@ -891,6 +997,24 @@
     if (patient) nodes.discussionSelection.textContent = `Discussion selection: ${patient.patient_name}`;
     else if (noPatient) nodes.discussionSelection.textContent = "Discussion selection: No patient selected";
     else nodes.discussionSelection.textContent = selection ? "Choose a patient to discuss" : "Discussion selection unavailable";
+    const bannerName = $("discussion-patient-name");
+    const bannerMeta = $("discussion-patient-meta");
+    const bannerPosition = $("discussion-position");
+    if (bannerName && bannerMeta && bannerPosition) {
+      if (patient) {
+        bannerName.textContent = patient.patient_name;
+        const details = [];
+        if (patient.hospital_id) details.push(`Hospital ID: ${patient.hospital_id}`);
+        if (patient.date_of_birth) details.push(`Date of birth: ${patient.date_of_birth}`);
+        bannerMeta.textContent = details.join(" · ");
+        const position = agendaRows.findIndex((row) => String(row.id) === String(patient.id));
+        bannerPosition.textContent = `Agenda ${position + 1} of ${agendaRows.length}`;
+      } else {
+        bannerName.textContent = noPatient ? "General discussion" : "Discussion selection unavailable";
+        bannerMeta.textContent = "No patient is selected for new speech.";
+        bannerPosition.textContent = "";
+      }
+    }
     nodes.noPatient.disabled = !canChooseDiscussion() || noPatient;
     nodes.noPatient.setAttribute("aria-pressed", String(noPatient));
     for (const button of nodes.agenda.querySelectorAll("[data-discuss]")) {
@@ -898,6 +1022,7 @@
       const entry = agendaRows.find((row) => String(row.id) === id);
       if (entry) updateDiscussButton(button, entry);
     }
+    renderNotesWorklist();
     transcriptReview?.refreshControls();
     updatePatientActions();
   }
@@ -963,7 +1088,7 @@
   }
 
   async function chooseDiscussion(patientId) {
-    if (!canChooseDiscussion()) return;
+    if (!canChooseDiscussion() || !confirmDiscardDraft()) return;
     const transcript = transcriptId;
     const meeting = meetingId;
     const ticket = generation;
@@ -1048,7 +1173,7 @@
       cancel.disabled = true;
       try {
         const { data } = await request(apiMeeting(transcript, `/patients/${encodeURIComponent(entry.id)}`), {
-          method: "PATCH", body: JSON.stringify(changes),
+          method: "PATCH", body: JSON.stringify(changes), agendaWrite: true,
         });
         if (!current(ticket, transcript, meeting) || !detailReady || !isRoomOpen()) return;
         if (Array.isArray(data?.duplicate_warnings) && data.duplicate_warnings.length) duplicateWarningsById.set(String(data.id), data.duplicate_warnings);
@@ -1073,6 +1198,7 @@
           save.dataset.pending = "false";
           cancel.disabled = false;
           updatePatientActions();
+          if (error.field === "nhs_number") nhs.focus();
         }
       }
     });
@@ -1092,7 +1218,8 @@
     $("add-patient").disabled = true;
     try {
       const { data: created } = await request(apiMeeting(transcript, "/patients"), {
-        method: "POST", body: JSON.stringify({ patient_name: name.value.trim(), hospital_id: $("hospital-id").value.trim() || null, nhs_number: $("nhs-number").value.trim() || null, date_of_birth: $("patient-dob").value || null }),
+        method: "POST", agendaWrite: true,
+        body: JSON.stringify({ patient_name: name.value.trim(), hospital_id: $("hospital-id").value.trim() || null, nhs_number: $("nhs-number").value.trim() || null, date_of_birth: $("patient-dob").value || null }),
       });
       if (!current(ticket, transcript, meeting) || !detailReady || !isRoomOpen()) return;
       if (Array.isArray(created?.duplicate_warnings) && created.duplicate_warnings.length) {
@@ -1108,7 +1235,10 @@
       renderAgenda(data?.items || [], ticket, transcript, meeting);
       setStatus("Patient added to the agenda.", "success");
     } catch (error) {
-      if (current(ticket, transcript, meeting)) setStatus(error.message, "error");
+      if (current(ticket, transcript, meeting)) {
+        setStatus(error.message, "error");
+        if (error.field === "nhs_number") $("nhs-number").focus();
+      }
     } finally {
       if (current(ticket, transcript, meeting)) {
         $("add-patient").dataset.pending = "false";
@@ -1456,6 +1586,7 @@
   }
 
   function loseController(message) {
+    document.dispatchEvent(new CustomEvent("openscribe:recording-stopped", { detail: { source: "mdt-host" } }));
     generation += 1;
     if (loadController) loadController.abort();
     abortActiveRequests();
@@ -1610,6 +1741,13 @@
       if (captureClient || captureConnectPending) stopLocalCapture();
     }
     captureState = projection.capture_state;
+    if (stateChanged && ["recording", "paused", "stopped"].includes(captureState)) {
+      const eventName = captureState === "recording" ? "openscribe:recording-started" : "openscribe:recording-stopped";
+      document.dispatchEvent(new CustomEvent(eventName, { detail: { source: "mdt-host" } }));
+    }
+    if (stateChanged && captureState === "idle") {
+      document.dispatchEvent(new CustomEvent("openscribe:recording-stopped", { detail: { source: "mdt-host" } }));
+    }
     captureEpoch = projection.capture_epoch;
     const label = { idle: "Capture: not started", recording: "Capture: recording", paused: "Capture: paused", stopped: "Capture: stopped" };
     nodes.capture.textContent = label[captureState];
@@ -1761,6 +1899,7 @@
     }
     const { data } = await request(apiSources(), {
       method: "POST", headers: { "X-MDT-Controller-Epoch": String(epoch) },
+      captureWrite: true,
       body: JSON.stringify({ source_label: label, roster: [], diarization_enabled: nodes.sourceDiarization?.checked === true }),
     });
     if (!current(ticket, transcript, meeting) || controllerEpoch !== epoch || !isRoomOpen()) {
@@ -1804,6 +1943,7 @@
         return request(path, {
           ...options,
           headers,
+          captureWrite: true,
         });
       };
       const client = await connectMdtCapture({
@@ -2064,7 +2204,9 @@
 
   async function closeMeeting() {
     if (!detailReady || !controllerEpoch || !isRoomOpen()) return;
-    if (!window.confirm("Close this MDT meeting? Guest access will end and the room cannot be reopened.")) return;
+    const closeWarning = "Close this MDT meeting? Guest access will end and the room cannot be reopened.";
+    const unsavedWarning = hostDrafts?.hasUnsavedChanges() ? " Unsaved draft edits will be lost." : "";
+    if (!window.confirm(closeWarning + unsavedWarning)) return;
     const transcript = transcriptId;
     const meeting = meetingId;
     const ticket = generation;
@@ -2170,11 +2312,47 @@
   nodes.copyInvite.addEventListener("click", () => void copyInvitation());
   nodes.clearInvite.addEventListener("click", clearInvitation);
   nodes.close.addEventListener("click", () => void closeMeeting());
+  window.addEventListener("beforeunload", (event) => {
+    if (hostDrafts?.hasUnsavedChanges()) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
+  $("back-to-meetings").addEventListener("click", () => {
+    if (["recording", "paused"].includes(captureState)) {
+      setStatus("Stop recording before leaving the room view. The meeting stays open for review.", "error");
+      return;
+    }
+    if (!confirmDiscardDraft()) return;
+    generation += 1;
+    loadController?.abort();
+    abortActiveRequests();
+    clearAllSensitiveUi("", { preservePath: true });
+    history.replaceState(null, "", "/mdt");
+    void loadMeetings();
+  });
   nodes.refreshWaiting.addEventListener("click", () => void refreshWaiting());
   nodes.refreshRoster.addEventListener("click", () => void refreshRoster());
   nodes.refreshMicrophones.addEventListener("click", () => void refreshParticipantMicrophones());
   nodes.rosterMore.addEventListener("click", () => void refreshRoster({ append: true }));
   nodes.noPatient.addEventListener("click", () => void chooseDiscussion(null));
+  $("switch-patient").addEventListener("click", () => { setHostTab("agenda"); $("agenda-heading").scrollIntoView({ block: "nearest" }); });
+  $("next-patient").addEventListener("click", () => {
+    const selectedIndex = agendaRows.findIndex((row) => String(row.id) === selection?.selected_patient_id);
+    const nextIndex = selectedIndex < 0 && selection?.selected_patient_id === null ? 0 : selectedIndex + 1;
+    const next = agendaRows[nextIndex];
+    if (next) void chooseDiscussion(String(next.id));
+  });
+  document.querySelectorAll("[data-host-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => setHostTab(tab.dataset.hostTab));
+    tab.addEventListener("keydown", (event) => {
+      const tabs = [...document.querySelectorAll("[data-host-tab]")];
+      const index = tabs.indexOf(tab);
+      const nextIndex = event.key === "ArrowRight" ? (index + 1) % tabs.length
+        : event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length : index;
+      if (nextIndex !== index) { event.preventDefault(); setHostTab(tabs[nextIndex].dataset.hostTab, true); }
+    });
+  });
   nodes.captureStart.addEventListener("click", () => void sendCaptureTransition("start"));
   nodes.captureResume.addEventListener("click", () => void sendCaptureTransition("resume"));
   nodes.captureConnect.addEventListener("click", () => {

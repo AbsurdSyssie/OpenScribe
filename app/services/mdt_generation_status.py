@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models import GeneratedDocument, GeneratedDocumentGeneratorType, GeneratedDocumentStatus, User, utcnow
 from app.models_mdt_snapshots import MDTPatientSourceSnapshot
+from app.services.generation_presentation import generation_failure_category
 from app.services.mdt_draft_review import _review_scope
 
 
@@ -15,7 +16,7 @@ def list_mdt_patient_generation_statuses(
     db: Session, *, owner: User, transcript_id: UUID, meeting_id: UUID,
     patient_id: UUID,
 ) -> dict[str, object]:
-    """List at most 25 recent patient drafts without reading content or errors."""
+    """List recent patient drafts with only a bounded failure classification."""
     root = _review_scope(
         db, transcript_id=transcript_id, meeting_id=meeting_id,
         patient_id=patient_id, owner=owner, guest=None,
@@ -27,7 +28,11 @@ def list_mdt_patient_generation_statuses(
         GeneratedDocumentStatus.failed,
     )
     rows = db.execute(
-        select(GeneratedDocument.id, GeneratedDocument.status, GeneratedDocument.created_at)
+        select(
+            GeneratedDocument.id, GeneratedDocument.status, GeneratedDocument.created_at,
+            GeneratedDocument.error_code, GeneratedDocument.provider_error_code,
+            GeneratedDocument.provider_http_status,
+        )
         .join(
             MDTPatientSourceSnapshot,
             (MDTPatientSourceSnapshot.id == GeneratedDocument.mdt_patient_source_snapshot_id)
@@ -56,6 +61,14 @@ def list_mdt_patient_generation_statuses(
                 "draft_id": document.id,
                 "status": document.status.value,
                 "created_at": document.created_at,
+                "failure_category": (
+                    generation_failure_category(
+                        error_code=document.error_code,
+                        provider_error_code=document.provider_error_code,
+                        provider_http_status=document.provider_http_status,
+                    )
+                    if document.status is GeneratedDocumentStatus.failed else None
+                ),
             }
             for document in rows
         ],

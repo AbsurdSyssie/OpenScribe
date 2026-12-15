@@ -4,6 +4,41 @@ import { setImmediate } from "node:timers/promises";
 import { connectMdtCapture } from "../app/static/js/mdt-capture-client.js";
 import { createMdtAudioChunks } from "../app/static/js/mdt-audio-chunks.js";
 
+test("capture setup errors reach the host with safe guidance while other upload failures stay generic", async () => {
+  const sourceId = "4cb4af5f-f731-4de3-9708-7a28bdd2b61f";
+  const generation = "0cb4af5f-f731-4de3-9708-7a28bdd2b61f";
+  const challengeId = "1cb4af5f-f731-4de3-9708-7a28bdd2b61f";
+  for (const [error, expected] of [
+    [Object.assign(new Error("No speech-to-text provider is selected for this team. Configure one before recording."), { captureSetup: true }),
+      "No speech-to-text provider is selected for this team. Configure one before recording."],
+    [Object.assign(new Error("server detail must not be shown"), { status: 422 }),
+      "The microphone upload fell behind or could not be saved. Reconnect to continue."],
+  ]) {
+    let stoppedMessage = null;
+    const capture = await connectMdtCapture({
+      sourceId, sourcePath: "/source", captureEpoch: 3,
+      async request(path) {
+        if (path.endsWith("/connection")) return { data: { source_id: sourceId, capture_epoch: 3,
+          generation_id: generation, first_timeline_frame: 100, next_sequence_no: 12, next_sample_offset: 1600 } };
+        if (path.endsWith("/clock")) return { data: { challenge_id: challengeId } };
+        if (path.endsWith("/ack")) return { data: {} };
+        if (path.endsWith("/audio-parts")) throw error;
+        throw new Error("Unexpected synthetic request");
+      },
+      async openMicrophone({ onFrames }) {
+        return {
+          referenceFrame: async () => 200,
+          async finish() { onFrames({ firstFrame: 300, samples: new Float32Array(80_000) }); return true; },
+          stop() {},
+        };
+      },
+      onStopped: (message) => { stoppedMessage = message; },
+    });
+    await assert.rejects(capture.finish(), /final microphone audio could not be confirmed as saved/i);
+    assert.equal(stoppedMessage, expected);
+  }
+});
+
 test("audio parts keep source offsets, preserve timestamp gaps and encode PCM16", async () => {
   const received = [];
   const audio = createMdtAudioChunks({ sequence: 3, sampleOffset: 42, onChunk: (part) => received.push({ ...part, pcm16: part.pcm16.slice() }) });

@@ -146,7 +146,12 @@ export async function connectMdtCapture({
         try {
           ({ data } = await upload());
         } catch (error) {
-          if (uploadSignal.aborted || (error.status && error.status < 500 && error.code !== "mdt_intake_retry")) {
+          if (uploadSignal.aborted) throw error;
+          if (error.captureSetup) {
+            fail(error.message);
+            return;
+          }
+          if (error.status && error.status < 500 && error.code !== "mdt_intake_retry") {
             throw error;
           }
           await wait(600, uploadSignal);

@@ -379,7 +379,12 @@ def test_guest_browser_shell_is_no_store_and_accepts_no_identity_form_fields(cli
     assert 'id="display-name"' in response.text
     assert 'name="display_name"' not in response.text
     assert 'id="join-button" type="submit" disabled' in response.text
-    assert '<style nonce="' in response.text
+    assert 'href="/static/css/mdt-guest.css' in response.text
+    assert "<style" not in response.text
+    policy = response.headers["content-security-policy"]
+    assert "style-src 'self'" in policy
+    assert "style-src-attr 'none'" in policy
+    assert "'unsafe-inline'" not in policy
     assert "/static/js/mdt-guest.js" in response.text
 
     room_shell = client.get(f"/mdt/room/{uuid4()}/{uuid4()}")

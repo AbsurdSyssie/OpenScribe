@@ -1,141 +1,196 @@
-*, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 400 1rem/1.55 var(--font-body); }
-button, input { font: inherit; }
-button, a { -webkit-tap-highlight-color: transparent; }
-button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; box-shadow: var(--shadow-focus); }
-a { color: var(--accent); text-underline-offset: .2em; }
-.host-app { width: min(100% - 2.5rem, 1180px); margin: 0 auto; padding-bottom: 4rem; }
-.host-header { min-height: 4.25rem; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
-.brand { color: var(--accent); font-weight: 700; letter-spacing: -.025em; text-decoration: none; }
-.back-link { font-size: .92rem; font-weight: 600; }
-main { padding-top: clamp(1.5rem, 4vw, 3rem); }
-.page-intro { display: flex; justify-content: space-between; align-items: end; gap: 1.5rem; margin-bottom: 1.5rem; }
-h1, h2, h3, h4, p { margin-top: 0; }
-h1 { margin-bottom: .35rem; font: 500 clamp(1.9rem, 4vw, 2.45rem)/1.15 var(--font-display); letter-spacing: -.025em; }
-h2 { margin-bottom: .65rem; font: 500 1.45rem/1.25 var(--font-display); }
-h3 { margin-bottom: .3rem; font: 500 1.28rem/1.3 var(--font-display); }
-h4 { margin-bottom: .15rem; font-size: 1rem; }
-.intro-copy { max-width: 70ch; margin-bottom: 0; color: var(--slate); }
-.button { display: inline-flex; min-height: var(--control-height); align-items: center; justify-content: center; gap: .45rem; padding: .55rem 1rem; border: 1px solid transparent; border-radius: var(--radius-sm); font-weight: 650; cursor: pointer; transition: background var(--transition), border-color var(--transition), transform var(--transition); }
-.button:hover:not(:disabled) { transform: translateY(-1px); }
-.button-primary { color: #fff; background: var(--accent); box-shadow: 0 8px 18px rgba(29, 79, 94, .13); }
-.button-primary:hover:not(:disabled) { background: #173f4b; }
-.button-secondary { color: var(--slate); background: var(--card); border-color: var(--border-strong); }
-.button-secondary:hover:not(:disabled) { background: var(--parchment); border-color: #a7a094; }
-.button-danger { color: #8e2727; background: #fff8f7; border-color: #c98a86; }
-.button-danger:hover:not(:disabled) { background: #fff0ee; }
-.button-small { min-height: 38px; padding: .4rem .75rem; font-size: .93rem; }
-.button:disabled { cursor: not-allowed; opacity: .58; transform: none; }
-.text-button { min-height: 38px; padding: .3rem .45rem; border: 0; border-radius: 7px; color: var(--accent); background: transparent; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
-.text-button:hover { background: var(--accent-pale); }
-.danger-link { color: #8e2727; }
-.status { min-height: 1.6em; margin: 0 0 .55rem; color: var(--slate); }
-.status[data-tone="error"] { color: #a42626; }
-.status[data-tone="success"] { color: #17613a; }
-.create-panel { margin: 0 0 1.5rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); box-shadow: var(--shadow-sm); }
-.workspace-grid { display: grid; grid-template-columns: minmax(15rem, 18.5rem) minmax(0, 1fr); gap: clamp(1.2rem, 3vw, 2.25rem); align-items: start; }
-.meeting-rail { position: sticky; top: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: rgba(255,255,255,.72); }
-.section-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.section-heading h2 { margin-bottom: 0; font-size: 1.22rem; }
-.meeting-list, .agenda-list, .waiting-list { list-style: none; padding: 0; margin: .65rem 0 0; }
-.meeting-list { display: grid; gap: .35rem; }
-.meeting-choice { display: grid; width: 100%; gap: .18rem; padding: .7rem .75rem; border: 1px solid transparent; border-radius: 10px; color: var(--ink); background: transparent; text-align: left; cursor: pointer; }
-.meeting-choice:hover { background: var(--parchment); }
-.meeting-choice[aria-current="page"] { border-color: #a9c6cb; background: var(--accent-pale); }
-.meeting-choice-name { font-weight: 650; overflow-wrap: anywhere; }
-.meeting-choice-meta { color: #596575; font-size: .88rem; }
-.empty-copy { margin: .6rem 0; color: #596575; }
-.empty-state { min-height: 12rem; padding: clamp(1.25rem, 4vw, 2.2rem); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: rgba(255,255,255,.48); }
-.empty-state h2 { margin-bottom: .35rem; }
-.empty-state p { margin: 0; color: var(--slate); }
-.meeting-summary { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .15rem 0 1.15rem; border-bottom: 1px solid var(--border); }
-.meeting-summary h2 { margin: 0; font-size: clamp(1.55rem, 3vw, 2rem); overflow-wrap: anywhere; }
-.meeting-date { margin: 0 0 .3rem; color: #596575; font-size: .9rem; font-variant-numeric: tabular-nums; }
-.state-badge { flex: none; padding: .28rem .7rem; border: 1px solid #8bbba0; border-radius: 999px; color: #175d38; background: #f1faf4; font-size: .9rem; font-weight: 700; }
-.state-badge.is-closed { border-color: var(--border-strong); color: var(--slate); background: var(--parchment); }
-.control-panel { margin-top: 1rem; padding: 1rem 1.1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
-.control-panel .section-heading { align-items: center; }
-.section-copy { margin: .18rem 0 0; color: #596575; font-size: .92rem; }
-.capture-state { margin: .7rem 0 0; padding-top: .65rem; border-top: 1px solid var(--border); color: var(--slate); font-size: .92rem; }
-.content-section { padding: 1.5rem 0; border-bottom: 1px solid var(--border); }
-.content-section > .section-heading { margin-bottom: .8rem; }
-.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem 1rem; }
-.patient-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.field { display: grid; min-width: 0; gap: .35rem; }
-.field label, .invite-field { color: var(--ink); font-size: .92rem; font-weight: 650; }
-input { width: 100%; min-width: 0; min-height: var(--control-height); padding: .55rem .7rem; border: 1px solid #8a9098; border-radius: 9px; color: var(--ink); background: #fff; }
-input::placeholder { color: #596575; }
-input:read-only { background: var(--parchment); }
-.actions, .invite-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-top: .85rem; }
-.agenda-add { margin-top: .85rem; }
-.surface-inset { padding: 1rem; border-radius: 12px; background: var(--parchment); }
-.agenda-list { display: grid; }
-.agenda-entry { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .95rem .2rem; border-top: 1px solid var(--border); }
-.agenda-entry-body { min-width: 0; }
-.patient-name { display: block; font-weight: 700; overflow-wrap: anywhere; }
-.patient-identifiers { margin: .2rem 0 0; color: #4b5665; font-size: .92rem; overflow-wrap: anywhere; }
-.duplicate-warning { margin: .4rem 0 0; color: #80520a; font-size: .9rem; font-weight: 650; }
-.row-actions { display: flex; align-items: center; justify-content: end; gap: .35rem; flex: none; }
-.edit-fields { flex: 1; }
-.access-section { padding-bottom: 1.35rem; }
-.invite-input { margin-top: .35rem; font-size: .92rem; }
-.admission-notice { margin-top: 1.1rem; padding: .85rem 1rem; border: 1px solid #c9ad61; border-radius: 10px; color: #403618; background: #fff9e8; }
-.admission-notice strong { display: block; margin-bottom: .15rem; }
-.admission-notice p { margin: 0; font-size: .93rem; }
-.waiting-heading { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
-.waiting-list { display: grid; }
-.waiting-entry { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem .2rem; border-top: 1px solid var(--border); }
-.waiting-name { font-weight: 650; overflow-wrap: anywhere; }
-.roster-panel { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
-.roster-heading { margin-bottom: .45rem; }
-.roster-heading .section-copy { max-width: 62ch; }
-.roster-list { display: grid; list-style: none; padding: 0; margin: .35rem 0 .65rem; }
-.roster-entry { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .8rem .2rem; border-top: 1px solid var(--border); }
-.roster-person { min-width: 0; }
-.roster-name { display: block; font-weight: 650; overflow-wrap: anywhere; }
-.roster-state { display: inline-block; margin-top: .2rem; color: #4b5665; font-size: .9rem; }
-.roster-state[data-state="admitted"] { color: #175d38; font-weight: 700; }
-.roster-edit { display: flex; min-width: 0; flex: 1; align-items: end; gap: .5rem; }
-.roster-edit .field { flex: 1; }
-.roster-actions { display: flex; align-items: center; justify-content: end; gap: .35rem; flex: none; }
-.roster-kick { color: #8e2727; }
-#roster-more { margin-top: .3rem; }
-.close-panel { display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; margin-top: 1.25rem; padding: 1.1rem; border: 1px solid #d8aba6; border-radius: var(--radius-md); background: #fff9f8; }
-.close-panel h3 { margin-bottom: .2rem; color: #702b28; }
-.close-panel p { max-width: 52ch; margin: 0; color: #613b39; font-size: .93rem; }
-[hidden] { display: none !important; }
-::selection { color: var(--ink); background: #cbe7ea; }
+:where(#mdt-host-app) *, :where(#mdt-host-app) *::before, :where(#mdt-host-app) *::after { box-sizing: border-box; }
+:where(#mdt-host-app) button, :where(#mdt-host-app) input { font: inherit; }
+:where(#mdt-host-app) button, :where(#mdt-host-app) a { -webkit-tap-highlight-color: transparent; }
+:where(#mdt-host-app) button:focus-visible, :where(#mdt-host-app) a:focus-visible, :where(#mdt-host-app) input:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; box-shadow: var(--shadow-focus); }
+:where(#mdt-host-app) a { color: var(--accent); text-underline-offset: .2em; }
+:where(#mdt-host-app) .page-intro { display: flex; justify-content: space-between; align-items: end; gap: 1.5rem; margin-bottom: 1.5rem; }
+:where(#mdt-host-app) h1, :where(#mdt-host-app) h2, :where(#mdt-host-app) h3, :where(#mdt-host-app) h4, :where(#mdt-host-app) p { margin-top: 0; }
+:where(#mdt-host-app) h1 { margin-bottom: .35rem; font: 500 clamp(1.9rem, 4vw, 2.45rem)/1.15 var(--font-display); letter-spacing: -.025em; }
+:where(#mdt-host-app) h2 { margin-bottom: .65rem; font: 500 1.45rem/1.25 var(--font-display); }
+:where(#mdt-host-app) h3 { margin-bottom: .3rem; font: 500 1.28rem/1.3 var(--font-display); }
+:where(#mdt-host-app) h4 { margin-bottom: .15rem; font-size: 1rem; }
+:where(#mdt-host-app) .intro-copy { max-width: 70ch; margin-bottom: 0; color: var(--slate); }
+:where(#mdt-host-app) .button { display: inline-flex; min-height: var(--control-height); align-items: center; justify-content: center; gap: .45rem; padding: .55rem 1rem; border: 1px solid transparent; border-radius: var(--radius-sm); font-weight: 650; cursor: pointer; transition: background var(--transition), border-color var(--transition), transform var(--transition); }
+:where(#mdt-host-app) .button:hover:not(:disabled) { transform: translateY(-1px); }
+:where(#mdt-host-app) .button-primary { color: #fff; background: var(--accent); box-shadow: 0 8px 18px rgba(29, 79, 94, .13); }
+:where(#mdt-host-app) .button-primary:hover:not(:disabled) { background: #173f4b; }
+:where(#mdt-host-app) .button-secondary { color: var(--slate); background: var(--card); border-color: var(--border-strong); }
+:where(#mdt-host-app) .button-secondary:hover:not(:disabled) { background: var(--parchment); border-color: #a7a094; }
+:where(#mdt-host-app) .button-danger { color: #8e2727; background: #fff8f7; border-color: #c98a86; }
+:where(#mdt-host-app) .button-danger:hover:not(:disabled) { background: #fff0ee; }
+:where(#mdt-host-app) .button-small { min-height: 38px; padding: .4rem .75rem; font-size: .93rem; }
+:where(#mdt-host-app) .button:disabled { cursor: not-allowed; opacity: .58; transform: none; }
+:where(#mdt-host-app) .text-button { min-height: 38px; padding: .3rem .45rem; border: 0; border-radius: 7px; color: var(--accent); background: transparent; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+:where(#mdt-host-app) .text-button:hover { background: var(--accent-pale); }
+:where(#mdt-host-app) .danger-link { color: #8e2727; }
+:where(#mdt-host-app) .status { min-height: 1.6em; margin: 0 0 .55rem; color: var(--slate); }
+:where(#mdt-host-app) .status[data-tone="error"] { color: #a42626; }
+:where(#mdt-host-app) .status[data-tone="success"] { color: #17613a; }
+:where(#mdt-host-app) .create-panel { margin: 0 0 1.5rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); box-shadow: var(--shadow-sm); }
+:where(#mdt-host-app) .workspace-grid { display: grid; grid-template-columns: minmax(15rem, 18.5rem) minmax(0, 1fr); gap: clamp(1.2rem, 3vw, 2.25rem); align-items: start; }
+:where(#mdt-host-app) .meeting-rail { position: sticky; top: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: rgba(255,255,255,.72); }
+:where(#mdt-host-app) .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+:where(#mdt-host-app) .section-heading h2 { margin-bottom: 0; font-size: 1.22rem; }
+:where(#mdt-host-app) .meeting-list, :where(#mdt-host-app) .agenda-list, :where(#mdt-host-app) .waiting-list { list-style: none; padding: 0; margin: .65rem 0 0; }
+:where(#mdt-host-app) .meeting-list { display: grid; gap: .35rem; }
+:where(#mdt-host-app) .meeting-choice { display: grid; width: 100%; gap: .18rem; padding: .7rem .75rem; border: 1px solid transparent; border-radius: 10px; color: var(--ink); background: transparent; text-align: left; cursor: pointer; }
+:where(#mdt-host-app) .meeting-choice:hover { background: var(--parchment); }
+:where(#mdt-host-app) .meeting-choice[aria-current="page"] { border-color: #a9c6cb; background: var(--accent-pale); }
+:where(#mdt-host-app) .meeting-choice-name { font-weight: 650; overflow-wrap: anywhere; }
+:where(#mdt-host-app) .meeting-choice-meta { color: #596575; font-size: .88rem; }
+:where(#mdt-host-app) .empty-copy { margin: .6rem 0; color: #596575; }
+:where(#mdt-host-app) .empty-state { min-height: 12rem; padding: clamp(1.25rem, 4vw, 2.2rem); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: rgba(255,255,255,.48); }
+:where(#mdt-host-app) .empty-state h2 { margin-bottom: .35rem; }
+:where(#mdt-host-app) .empty-state p { margin: 0; color: var(--slate); }
+:where(#mdt-host-app) .meeting-summary { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .15rem 0 1.15rem; border-bottom: 1px solid var(--border); }
+:where(#mdt-host-app) .meeting-summary h2 { margin: 0; font-size: clamp(1.55rem, 3vw, 2rem); overflow-wrap: anywhere; }
+:where(#mdt-host-app) .meeting-date { margin: 0 0 .3rem; color: #596575; font-size: .9rem; font-variant-numeric: tabular-nums; }
+:where(#mdt-host-app) .state-badge { flex: none; padding: .28rem .7rem; border: 1px solid #8bbba0; border-radius: 999px; color: #175d38; background: #f1faf4; font-size: .9rem; font-weight: 700; }
+:where(#mdt-host-app) .state-badge.is-closed { border-color: var(--border-strong); color: var(--slate); background: var(--parchment); }
+:where(#mdt-host-app) .control-panel { margin-top: 1rem; padding: 1rem 1.1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+:where(#mdt-host-app) .control-panel .section-heading { align-items: center; }
+:where(#mdt-host-app) .section-copy { margin: .18rem 0 0; color: #596575; font-size: .92rem; }
+:where(#mdt-host-app) .capture-state { margin: .7rem 0 0; padding-top: .65rem; border-top: 1px solid var(--border); color: var(--slate); font-size: .92rem; }
+:where(#mdt-host-app) .content-section { padding: 1.5rem 0; border-bottom: 1px solid var(--border); }
+:where(#mdt-host-app) .content-section > .section-heading { margin-bottom: .8rem; }
+:where(#mdt-host-app) .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem 1rem; }
+:where(#mdt-host-app) .patient-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:where(#mdt-host-app) .field { display: grid; min-width: 0; gap: .35rem; }
+:where(#mdt-host-app) .field label, :where(#mdt-host-app) .invite-field { color: var(--ink); font-size: .92rem; font-weight: 650; }
+:where(#mdt-host-app) input { width: 100%; min-width: 0; min-height: var(--control-height); padding: .55rem .7rem; border: 1px solid #8a9098; border-radius: 9px; color: var(--ink); background: #fff; }
+:where(#mdt-host-app) input::placeholder { color: #596575; }
+:where(#mdt-host-app) input:read-only { background: var(--parchment); }
+:where(#mdt-host-app) .actions, :where(#mdt-host-app) .invite-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-top: .85rem; }
+:where(#mdt-host-app) .agenda-add { margin-top: .85rem; }
+:where(#mdt-host-app) .surface-inset { padding: 1rem; border-radius: 12px; background: var(--parchment); }
+:where(#mdt-host-app) .agenda-list { display: grid; }
+:where(#mdt-host-app) .agenda-entry { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .95rem .2rem; border-top: 1px solid var(--border); }
+:where(#mdt-host-app) .agenda-entry-body { min-width: 0; }
+:where(#mdt-host-app) .patient-name { display: block; font-weight: 700; overflow-wrap: anywhere; }
+:where(#mdt-host-app) .patient-identifiers { margin: .2rem 0 0; color: #4b5665; font-size: .92rem; overflow-wrap: anywhere; }
+:where(#mdt-host-app) .duplicate-warning { margin: .4rem 0 0; color: #80520a; font-size: .9rem; font-weight: 650; }
+:where(#mdt-host-app) .row-actions { display: flex; align-items: center; justify-content: end; gap: .35rem; flex: none; }
+:where(#mdt-host-app) .edit-fields { flex: 1; }
+:where(#mdt-host-app) .access-section { padding-bottom: 1.35rem; }
+:where(#mdt-host-app) .invite-input { margin-top: .35rem; font-size: .92rem; }
+:where(#mdt-host-app) .admission-notice { margin-top: 1.1rem; padding: .85rem 1rem; border: 1px solid #c9ad61; border-radius: 10px; color: #403618; background: #fff9e8; }
+:where(#mdt-host-app) .admission-notice strong { display: block; margin-bottom: .15rem; }
+:where(#mdt-host-app) .admission-notice p { margin: 0; font-size: .93rem; }
+:where(#mdt-host-app) .waiting-heading { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+:where(#mdt-host-app) .waiting-list { display: grid; }
+:where(#mdt-host-app) .waiting-entry { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem .2rem; border-top: 1px solid var(--border); }
+:where(#mdt-host-app) .waiting-name { font-weight: 650; overflow-wrap: anywhere; }
+:where(#mdt-host-app) .roster-panel { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+:where(#mdt-host-app) .roster-heading { margin-bottom: .45rem; }
+:where(#mdt-host-app) .roster-heading .section-copy { max-width: 62ch; }
+:where(#mdt-host-app) .roster-list { display: grid; list-style: none; padding: 0; margin: .35rem 0 .65rem; }
+:where(#mdt-host-app) .roster-entry { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .8rem .2rem; border-top: 1px solid var(--border); }
+:where(#mdt-host-app) .roster-person { min-width: 0; }
+:where(#mdt-host-app) .roster-name { display: block; font-weight: 650; overflow-wrap: anywhere; }
+:where(#mdt-host-app) .roster-state { display: inline-block; margin-top: .2rem; color: #4b5665; font-size: .9rem; }
+:where(#mdt-host-app) .roster-state[data-state="admitted"] { color: #175d38; font-weight: 700; }
+:where(#mdt-host-app) .roster-edit { display: flex; min-width: 0; flex: 1; align-items: end; gap: .5rem; }
+:where(#mdt-host-app) .roster-edit .field { flex: 1; }
+:where(#mdt-host-app) .roster-actions { display: flex; align-items: center; justify-content: end; gap: .35rem; flex: none; }
+:where(#mdt-host-app) .roster-kick { color: #8e2727; }
+:where(#mdt-host-app) #roster-more { margin-top: .3rem; }
+:where(#mdt-host-app) .close-panel { display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; margin-top: 1.25rem; padding: 1.1rem; border: 1px solid #d8aba6; border-radius: var(--radius-md); background: #fff9f8; }
+:where(#mdt-host-app) .close-panel h3 { margin-bottom: .2rem; color: #702b28; }
+:where(#mdt-host-app) .close-panel p { max-width: 52ch; margin: 0; color: #613b39; font-size: .93rem; }
+:where(#mdt-host-app) [hidden] { display: none !important; }
+:where(#mdt-host-app) ::selection { color: var(--ink); background: #cbe7ea; }
+/* The authenticated host view is a panel inside the shared workspace shell. */
+#mdt-host-app.host-app { width: 100%; max-width: none; min-width: 0; margin: 0; padding: clamp(.9rem, 2vw, 1.5rem) clamp(.8rem, 2.4vw, 2rem) 3rem; }
+#mdt-host-app .page-intro { margin-bottom: .75rem; align-items: center; }
+#mdt-host-app .page-intro h1 { font-size: clamp(1.65rem, 3vw, 2rem); }
+#mdt-host-app .workspace-grid { grid-template-columns: minmax(13rem, 16rem) minmax(0, 1fr); gap: clamp(1rem, 2.2vw, 1.75rem); }
+#mdt-host-app.is-room-open .workspace-grid { grid-template-columns: minmax(0, 1fr); }
+#mdt-host-app.is-room-open .page-intro,
+#mdt-host-app.is-room-open .meeting-rail { display: none; }
+#mdt-host-app .meeting-summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
+#mdt-host-app .meeting-summary #back-to-meetings { grid-column: 2; grid-row: 1; }
+#mdt-host-app .meeting-summary .state-badge { grid-column: 3; grid-row: 1; }
+#mdt-host-app .meeting-rail { top: 1rem; padding: .75rem; background: var(--parchment); border-radius: 0; }
+#mdt-host-app .meeting-choice { border-radius: 0; border-bottom: 1px solid var(--border); }
+#mdt-host-app .meeting-list { gap: 0; }
+#mdt-host-app .detail-column { min-width: 0; }
+#mdt-host-app .meeting-summary { padding: .7rem .9rem; background: #fff; border: 1px solid var(--border); }
+#mdt-host-app .state-badge { border-radius: 3px; }
+#mdt-host-app .discussion-banner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: .65rem; padding: .85rem 1rem; border-left: 4px solid var(--accent); background: var(--accent-pale); }
+#mdt-host-app .discussion-banner-copy { min-width: 0; }
+#mdt-host-app .discussion-banner h2 { margin: .1rem 0 .2rem; font-size: clamp(1.4rem, 2.4vw, 1.9rem); overflow-wrap: anywhere; }
+#mdt-host-app .discussion-banner .section-copy { margin-top: .12rem; }
+#mdt-host-app .eyebrow { margin: 0; color: var(--accent); font-size: .76rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+#mdt-host-app .discussion-banner-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: .35rem; }
+#mdt-host-app .discussion-banner .button { border-radius: 3px; }
+#mdt-host-app .control-panel.host-capture-toolbar { margin-top: .65rem; padding: .7rem .9rem; border-radius: 0; background: #fff; box-shadow: none; }
+#mdt-host-app .host-capture-toolbar .section-heading h3 { font-family: var(--font-body); font-size: 1rem; font-weight: 700; }
+#mdt-host-app .host-capture-toolbar .capture-state { margin-top: .45rem; padding-top: .4rem; }
+#mdt-host-app .host-capture-toolbar .actions { margin-top: .5rem; }
+#mdt-host-app .host-capture-toolbar .button { min-height: 36px; border-radius: 3px; }
+#mdt-host-app .capture-help { margin: .35rem 0 0; color: var(--slate); font-size: .88rem; }
+#mdt-host-app .capture-source-settings { margin-top: .45rem; color: var(--slate); font-size: .9rem; }
+#mdt-host-app .capture-source-settings summary { width: fit-content; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: .2em; }
+#mdt-host-app .capture-source-settings-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: .45rem 1rem; padding: .65rem 0; }
+#mdt-host-app .capture-source-settings-body > section { grid-column: 1 / -1; }
+#mdt-host-app .capture-people-status { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-top: .45rem; border-top: 1px solid var(--border); }
+#mdt-host-app .capture-people-status h4 { margin: 0; font-size: .95rem; }
+#mdt-host-app .host-tabs { display: flex; gap: .2rem; margin-top: 1rem; border-bottom: 1px solid var(--border); }
+#mdt-host-app .host-tab { min-height: 42px; padding: .45rem .9rem; border: 0; border-bottom: 3px solid transparent; color: var(--slate); background: transparent; font: inherit; font-weight: 650; cursor: pointer; }
+#mdt-host-app .host-tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); }
+#mdt-host-app .host-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#mdt-host-app .host-tab-panel { min-width: 0; }
+#mdt-host-app .host-tab-panel[hidden] { display: none !important; }
+#mdt-host-app .host-tab-panel > .content-section:first-child { padding-top: 1rem; }
+#mdt-host-app #host-panel-notes { display: grid; grid-template-columns: minmax(13rem, 18rem) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+#mdt-host-app .notes-editor { min-width: 0; }
+#mdt-host-app .notes-editor-empty { margin-top: 1rem; }
+#mdt-host-app .notes-editor:has(> section:not([hidden])) .notes-editor-empty { display: none; }
+@media (max-width: 900px) {
+  #mdt-host-app #host-panel-notes { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+@media (max-width: 600px) {
+  #mdt-host-app .meeting-summary { grid-template-columns: minmax(0, 1fr) auto; gap: .4rem .6rem; }
+  #mdt-host-app .meeting-summary #back-to-meetings { grid-column: 1; grid-row: 1; justify-self: start; }
+  #mdt-host-app .meeting-summary > div { grid-column: 1; grid-row: 2; }
+  #mdt-host-app .meeting-summary .state-badge { grid-column: 2; grid-row: 2; }
+}
+#mdt-host-app .notes-worklist { padding-top: 1rem; }
+#mdt-host-app .notes-worklist > div { margin-bottom: .5rem; }
+#mdt-host-app .notes-worklist .agenda-entry { flex-direction: column; gap: .35rem; padding: .65rem .2rem; }
+#mdt-host-app .notes-worklist .row-actions { justify-content: start; }
+#mdt-host-app .notes-worklist .button { border-radius: 3px; }
+#mdt-host-app .admission-notice { border-radius: 2px; }
+#mdt-host-app .close-panel { border-radius: 2px; }
+@media (max-width: 880px) { #mdt-host-app .workspace-grid { grid-template-columns: minmax(0, 1fr); } #mdt-host-app .meeting-rail { position: static; } #mdt-host-app .meeting-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { #mdt-host-app .discussion-banner { align-items: stretch; flex-direction: column; } #mdt-host-app .discussion-banner-actions { justify-content: start; } #mdt-host-app .capture-source-settings-body { grid-template-columns: minmax(0, 1fr); } #mdt-host-app .host-tab { flex: 1; padding-inline: .3rem; font-size: .88rem; } #mdt-host-app .meeting-list { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
-  .host-app { width: min(100% - 1.4rem, 48rem); }
-  .workspace-grid { grid-template-columns: minmax(0, 1fr); }
-  .meeting-rail { position: static; }
-  .meeting-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :where(#mdt-host-app) .workspace-grid { grid-template-columns: minmax(0, 1fr); }
+  :where(#mdt-host-app) .meeting-rail { position: static; }
+  :where(#mdt-host-app) .meeting-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 540px) {
-  .host-app { width: min(100% - 1rem, 42rem); }
-  .host-header { min-height: 3.6rem; }
-  main { padding-top: 1.4rem; }
-  .page-intro { align-items: start; flex-direction: column; gap: .9rem; }
-  .page-intro > .button { width: 100%; }
-  .meeting-list, .field-grid, .patient-fields { grid-template-columns: minmax(0, 1fr); }
-  .meeting-summary { align-items: center; }
-  .control-panel .section-heading { align-items: start; flex-direction: column; }
-  .control-panel .section-heading .button { width: 100%; }
-  .agenda-entry, .waiting-entry, .close-panel { align-items: stretch; flex-direction: column; }
-  .row-actions { justify-content: start; }
-  .roster-entry { align-items: stretch; flex-direction: column; }
-  .roster-actions { justify-content: start; }
-  .roster-actions .button { flex: 1; }
-  .roster-edit { align-items: stretch; flex-direction: column; }
-  .row-actions .button { flex: 1; }
-  .close-panel .button { width: 100%; }
-  .actions .button { flex: 1 1 auto; }
+  :where(#mdt-host-app) .page-intro { align-items: start; flex-direction: column; gap: .9rem; }
+  :where(#mdt-host-app) .page-intro > .button { width: 100%; }
+  :where(#mdt-host-app) .meeting-list, :where(#mdt-host-app) .field-grid, :where(#mdt-host-app) .patient-fields { grid-template-columns: minmax(0, 1fr); }
+  :where(#mdt-host-app) .meeting-summary { align-items: center; }
+  :where(#mdt-host-app) .control-panel .section-heading { align-items: start; flex-direction: column; }
+  :where(#mdt-host-app) .control-panel .section-heading .button { width: 100%; }
+  :where(#mdt-host-app) .agenda-entry, :where(#mdt-host-app) .waiting-entry, :where(#mdt-host-app) .close-panel { align-items: stretch; flex-direction: column; }
+  :where(#mdt-host-app) .row-actions { justify-content: start; }
+  :where(#mdt-host-app) .roster-entry { align-items: stretch; flex-direction: column; }
+  :where(#mdt-host-app) .roster-actions { justify-content: start; }
+  :where(#mdt-host-app) .roster-actions .button { flex: 1; }
+  :where(#mdt-host-app) .roster-edit { align-items: stretch; flex-direction: column; }
+  :where(#mdt-host-app) .row-actions .button { flex: 1; }
+  :where(#mdt-host-app) .close-panel .button { width: 100%; }
+  :where(#mdt-host-app) .actions .button { flex: 1 1 auto; }
 }
 @media (forced-colors: active) {
-  .meeting-rail, .control-panel, .create-panel, .empty-state, .agenda-add, .admission-notice, .close-panel, input, .button, .state-badge { border: 1px solid CanvasText; }
-  .button-primary { forced-color-adjust: auto; }
+  :where(#mdt-host-app) .meeting-rail, :where(#mdt-host-app) .control-panel, :where(#mdt-host-app) .create-panel, :where(#mdt-host-app) .empty-state, :where(#mdt-host-app) .agenda-add, :where(#mdt-host-app) .admission-notice, :where(#mdt-host-app) .close-panel, :where(#mdt-host-app) input, :where(#mdt-host-app) .button, :where(#mdt-host-app) .state-badge { border: 1px solid CanvasText; }
+  :where(#mdt-host-app) .button-primary { forced-color-adjust: auto; }
 }
-.discussion-selection {
+:where(#mdt-host-app) .discussion-selection {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -145,7 +200,7 @@ input:read-only { background: var(--parchment); }
   padding: .625rem .75rem;
 }
 
-.discussion-selection p {
+:where(#mdt-host-app) .discussion-selection p {
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;

@@ -16,6 +16,7 @@ from .templates import templates
 
 
 WORKSPACE_SCRIBE: Final = "scribe"
+WORKSPACE_MDT: Final = "mdt"
 WORKSPACE_ACCOUNT: Final = "account"
 WORKSPACE_PREFERENCES: Final = "preferences"
 WORKSPACE_TEMPLATES: Final = "templates"
@@ -28,6 +29,7 @@ WORKSPACE_HELP: Final = "help"
 
 WORKSPACE_SECTION_PATHS: Final[dict[str, str]] = {
     WORKSPACE_SCRIBE: "/workspace",
+    WORKSPACE_MDT: "/mdt",
     WORKSPACE_ACCOUNT: "/workspace/account",
     WORKSPACE_PREFERENCES: "/workspace/preferences",
     WORKSPACE_TEMPLATES: "/workspace/library/templates",
@@ -40,6 +42,7 @@ WORKSPACE_SECTION_PATHS: Final[dict[str, str]] = {
 }
 
 WORKSPACE_SECTION_TEMPLATES: Final[dict[str, str]] = {
+    WORKSPACE_MDT: "mdt_host.html",
     WORKSPACE_ACCOUNT: "settings/_account.html",
     WORKSPACE_PREFERENCES: "settings/_preferences.html",
     WORKSPACE_TEMPLATES: "settings/_template_library.html",
@@ -139,7 +142,9 @@ def render_workspace(
     context["active_workspace_section"] = active_section
     context["workspace_content_template"] = WORKSPACE_SECTION_TEMPLATES.get(active_section)
     context["is_manager"] = context["is_workspace_manager"]
-    context["workspace_page_title"] = active_section.replace("-", " ").title()
+    context["workspace_page_title"] = (
+        "MDT meetings" if active_section == WORKSPACE_MDT else active_section.replace("-", " ").title()
+    )
     if request.method == "GET" and not context.get("scribe_terms_required") and not current_user.is_system_admin:
         context["team_transfer_notice"] = consume_team_transfer_notice(db, owner_user_id=current_user.id)
     return templates.TemplateResponse(request, "workspace.html", context, status_code=status_code)

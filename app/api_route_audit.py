@@ -98,6 +98,7 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
     AuditCase("PATCH", MDT_GENERATION_PATIENT_PATH + "/generation-preference", AccessTier.full,
               json_body=_json(selection_mode="inherit", template_id=None)),
     AuditCase("POST", MDT_GENERATION_PATIENT_PATH + "/generate", AccessTier.full, json_body={}),
+    # Owner draft status includes a coarse failure category. Guest drafts use a separate route.
     AuditCase("GET", MDT_GENERATION_PATIENT_PATH + "/generations", AccessTier.full),
     AuditCase("POST", MDT_GENERATION_PATH + "/generate-all", AccessTier.full, json_body={}),
     AuditCase("GET", MDT_DRAFT_EDIT_PATH, AccessTier.full),

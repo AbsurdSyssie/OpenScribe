@@ -9,6 +9,7 @@
   const $ = (id) => document.getElementById(id);
   const nodes = {
     status: $("host-status"), meetingList: $("meeting-list"), meetingEmpty: $("meetings-empty"),
+    meetingCount: $("meeting-count"),
     prompt: $("select-prompt"), detail: $("meeting-detail"), heading: $("meeting-heading"),
     date: $("detail-date"), state: $("meeting-state"), connection: $("connection-copy"),
     capture: $("capture-state"), connect: $("connect-host"), agenda: $("agenda-list"),
@@ -82,6 +83,10 @@
   let hostGeneration = null;
   let noteViewOperation = 0;
   let coverageRequest = null;
+  let meetingListRequest = 0;
+  let meetingListController = null;
+  let deleteTarget = null;
+  let deletePending = false;
 
   function clearRecordingCoverage() {
     coverageRequest?.abort();
@@ -389,8 +394,10 @@
     nodes.meetingList.replaceChildren();
     nodes.meetingEmpty.hidden = false;
     nodes.meetingEmpty.textContent = "Meetings are not currently available.";
+    nodes.meetingCount.textContent = "0 meetings";
     for (const id of ["patient-name", "hospital-id", "nhs-number", "patient-dob", "meeting-name", "meeting-date"]) $(id).value = "";
-    $("create-meeting-panel").hidden = true;
+    if ($("create-meeting-panel").open) $("create-meeting-panel").close();
+    if ($("delete-meeting-panel").open) $("delete-meeting-panel").close();
     $("create-toggle").setAttribute("aria-expanded", "false");
     nodes.prompt.hidden = false;
     nodes.detail.hidden = true;
@@ -651,12 +658,10 @@
   function renderMeetings(items) {
     nodes.meetingList.replaceChildren();
     const rows = Array.isArray(items) ? [...items] : [];
-    nodes.meetingEmpty.hidden = rows.length !== 0;
-    nodes.meetingEmpty.textContent = rows.length ? "" : "No MDT meetings yet. Create one to prepare an agenda.";
     rows.sort((a, b) => String(b.meeting_date).localeCompare(String(a.meeting_date)));
     for (const meeting of rows) {
       if (!uuidPattern.test(String(meeting.transcript_id)) || !uuidPattern.test(String(meeting.meeting_id))) continue;
-      const item = document.createElement("li");
+      const item = document.createElement("tr");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "meeting-choice";
@@ -664,24 +669,183 @@
       button.dataset.meetingId = String(meeting.meeting_id);
       button.setAttribute("aria-current", meeting.transcript_id === transcriptId && meeting.meeting_id === meetingId ? "page" : "false");
       addText(button, "span", "meeting-choice-name", meeting.name);
-      addText(button, "span", "meeting-choice-meta", `${meeting.meeting_date} · ${meeting.status === "open" ? "Open" : "Closed"}`);
       button.addEventListener("click", () => void selectMeeting(meeting.transcript_id, meeting.meeting_id));
-      item.append(button);
+      const nameCell = document.createElement("td");
+      const dateCell = document.createElement("td");
+      const deletionDateCell = document.createElement("td");
+      const statusCell = document.createElement("td");
+      const actionsCell = document.createElement("td");
+      nameCell.setAttribute("headers", "meeting-column");
+      dateCell.setAttribute("headers", "date-column");
+      deletionDateCell.setAttribute("headers", "deletion-date-column");
+      statusCell.setAttribute("headers", "status-column");
+      actionsCell.setAttribute("headers", "actions-column");
+      const status = addText(statusCell, "span", "meeting-status", meeting.status === "open" ? "Open" : "Closed");
+      status.dataset.status = meeting.status === "open" ? "open" : "closed";
+      nameCell.append(button);
+      const dateValue = String(meeting.meeting_date);
+      const date = addText(dateCell, "time", "meeting-date-cell", dateValue ? new Date(`${dateValue}T12:00:00`).toLocaleDateString("en-GB") : "");
+      date.dateTime = dateValue;
+      const expiryValue = meeting.retention_expires_at;
+      const expiry = document.createElement("time");
+      expiry.className = "meeting-deletion-date";
+      if (typeof expiryValue === "string" && Number.isFinite(Date.parse(expiryValue))) {
+        const expiryDate = new Date(expiryValue);
+        expiry.dateTime = expiryValue;
+        expiry.textContent = expiryDate.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+        expiry.title = expiryDate.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+      } else {
+        expiry.textContent = "Unavailable";
+        expiry.setAttribute("aria-label", "Deletion date unavailable");
+      }
+      deletionDateCell.append(expiry);
+      const deleteButton = document.createElement("button");
+      deleteButton.type = "button";
+      deleteButton.className = "meeting-delete-button";
+      const deleteLabel = `Delete ${String(meeting.name || "meeting")}`;
+      deleteButton.setAttribute("aria-label", deleteLabel);
+      deleteButton.title = deleteLabel;
+      const bin = document.createElement("i");
+      bin.setAttribute("data-lucide", "trash-2");
+      bin.setAttribute("aria-hidden", "true");
+      deleteButton.append(bin);
+      deleteButton.addEventListener("click", () => openDeleteDialog({
+        transcriptId: String(meeting.transcript_id), meetingId: String(meeting.meeting_id), name: String(meeting.name || "meeting"),
+      }));
+      actionsCell.append(deleteButton);
+      item.append(nameCell, dateCell, statusCell, deletionDateCell, actionsCell);
+      item.className = "meeting-row";
       nodes.meetingList.append(item);
     }
+    window.lucide?.createIcons({ root: nodes.meetingList });
+    const visibleCount = nodes.meetingList.children.length;
+    nodes.meetingCount.textContent = `${visibleCount} ${visibleCount === 1 ? "meeting" : "meetings"}`;
+    nodes.meetingEmpty.hidden = visibleCount !== 0;
+    nodes.meetingEmpty.textContent = "No MDT meetings yet. Create one to prepare an agenda.";
+    nodes.meetingList.hidden = visibleCount === 0;
   }
 
   async function loadMeetings() {
+    meetingListController?.abort();
+    const controller = new AbortController();
+    meetingListController = controller;
+    const listRequest = ++meetingListRequest;
     const ticket = generation;
     try {
-      const { data } = await request("/api/v1/mdt/meetings");
-      if (!current(ticket, transcriptId, meetingId)) return;
+      const { data } = await request("/api/v1/mdt/meetings", { signal: controller.signal });
+      if (listRequest !== meetingListRequest || !current(ticket, transcriptId, meetingId)) return;
       renderMeetings(data?.items);
       $("refresh-meetings").disabled = false;
     } catch {
-      if (current(ticket, transcriptId, meetingId)) setStatus("Meetings could not be loaded. Refresh to try again.", "error");
+      if (listRequest === meetingListRequest && current(ticket, transcriptId, meetingId)) {
+        nodes.meetingCount.textContent = "Meetings unavailable";
+        nodes.meetingEmpty.textContent = "Meetings are not currently available.";
+        nodes.meetingEmpty.hidden = false;
+        nodes.meetingList.hidden = true;
+        setStatus("Meetings could not be loaded. Refresh to try again.", "error");
+      }
+    } finally {
+      if (meetingListController === controller) meetingListController = null;
     }
   }
+
+  function clearDeleteDialog() {
+    deleteTarget = null;
+    deletePending = false;
+    $("delete-meeting-name").textContent = "";
+    $("delete-meeting-error").textContent = "";
+    $("delete-meeting-error").hidden = true;
+    $("confirm-delete-meeting").disabled = false;
+    $("cancel-delete-meeting").disabled = false;
+  }
+
+  function openDeleteDialog(target) {
+    clearDeleteDialog();
+    deleteTarget = target;
+    $("delete-meeting-name").textContent = target.name;
+    $("delete-meeting-panel").showModal();
+    $("cancel-delete-meeting").focus();
+  }
+
+  function removeMeetingRow(target) {
+    nodes.meetingList.querySelectorAll(".meeting-row").forEach((row) => {
+      const choice = row.querySelector(".meeting-choice");
+      if (choice?.dataset.transcriptId === target.transcriptId && choice.dataset.meetingId === target.meetingId) row.remove();
+    });
+    const count = nodes.meetingList.children.length;
+    nodes.meetingCount.textContent = `${count} ${count === 1 ? "meeting" : "meetings"}`;
+    nodes.meetingEmpty.hidden = count !== 0;
+    nodes.meetingList.hidden = count === 0;
+  }
+
+  function clearDeletedMeetingDetail(target) {
+    if (transcriptId !== target.transcriptId || meetingId !== target.meetingId) return;
+    generation += 1;
+    loadController?.abort();
+    clearSensitiveProjection();
+    root.classList.remove("is-room-open");
+    transcriptId = "";
+    meetingId = "";
+    root.dataset.transcriptId = "";
+    root.dataset.meetingId = "";
+    history.replaceState(null, "", "/mdt");
+    nodes.detail.hidden = true;
+    nodes.prompt.hidden = false;
+  }
+
+  async function deleteMeeting() {
+    if (deletePending || !deleteTarget) return;
+    deletePending = true;
+    const target = deleteTarget;
+    $("confirm-delete-meeting").disabled = true;
+    $("cancel-delete-meeting").disabled = true;
+    try {
+      await request(`/api/v1/mdt/meetings/${encodeURIComponent(target.transcriptId)}/${encodeURIComponent(target.meetingId)}`, { method: "DELETE", deferTerminal: true });
+      if (deleteTarget !== target) return;
+      meetingListRequest += 1;
+      meetingListController?.abort();
+      removeMeetingRow(target);
+      clearDeletedMeetingDetail(target);
+      $("delete-meeting-panel").close();
+      $("create-toggle").focus();
+      setStatus("Meeting deleted.", "success");
+      void loadMeetings();
+    } catch (error) {
+      if (deleteTarget === target) {
+        if (error.status === 401 || error.status === 403) {
+          terminalResponse(error.status);
+          return;
+        }
+        if (error.status === 404) {
+          meetingListRequest += 1;
+          meetingListController?.abort();
+          removeMeetingRow(target);
+          clearDeletedMeetingDetail(target);
+          $("delete-meeting-panel").close();
+          $("create-toggle").focus();
+          setStatus("This meeting is no longer available.", "error");
+          void loadMeetings();
+          return;
+        }
+        const errorNode = $("delete-meeting-error");
+        errorNode.textContent = error.message || "The meeting could not be deleted. Try again.";
+        errorNode.hidden = false;
+        deletePending = false;
+        $("confirm-delete-meeting").disabled = false;
+        $("cancel-delete-meeting").disabled = false;
+      }
+    }
+  }
+
+  $("cancel-delete-meeting").addEventListener("click", () => $("delete-meeting-panel").close());
+  $("delete-meeting-panel").addEventListener("cancel", (event) => {
+    if (deletePending) event.preventDefault();
+  });
+  $("delete-meeting-panel").addEventListener("close", clearDeleteDialog);
+  $("delete-meeting-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void deleteMeeting();
+  });
 
   function clearHostState() {
     clearRecordingCoverage();
@@ -781,7 +945,7 @@
   }
 
   function renderMeetingsCurrent() {
-    nodes.meetingList.querySelectorAll("button").forEach((button) => {
+    nodes.meetingList.querySelectorAll(".meeting-choice").forEach((button) => {
       const active = button.dataset.transcriptId === transcriptId && button.dataset.meetingId === meetingId;
       button.setAttribute("aria-current", active ? "page" : "false");
     });
@@ -934,9 +1098,18 @@
     if (Array.isArray(entry.duplicate_warnings) && entry.duplicate_warnings.length) {
       addText(body, "p", "duplicate-warning", "Possible identifier match. Check this entry against the agenda.");
     }
-    item.append(body);
+    const note = document.createElement("div");
+    note.className = "agenda-note-action";
+    const drafts = document.createElement("button");
+    drafts.type = "button";
+    drafts.className = "text-button";
+    drafts.textContent = "View drafts";
+    drafts.dataset.openDrafts = "";
+    drafts.setAttribute("aria-label", `View drafts for ${entry.patient_name}`);
+    drafts.addEventListener("click", () => void openNotePanels(entry, ticket, transcript, meeting));
+    note.append(drafts);
     const actions = document.createElement("div");
-    actions.className = "row-actions";
+    actions.className = "row-actions agenda-discussion-action";
     const edit = document.createElement("button");
     edit.type = "button";
     edit.className = "text-button";
@@ -952,16 +1125,9 @@
     discuss.addEventListener("click", () => {
       if (current(ticket, transcript, meeting)) void chooseDiscussion(String(entry.id));
     });
-    const drafts = document.createElement("button");
-    drafts.type = "button";
-    drafts.className = "text-button";
-    drafts.dataset.openDrafts = "";
-    drafts.textContent = "Drafts";
-    drafts.setAttribute("aria-label", `Drafts for ${entry.patient_name}`);
-    drafts.addEventListener("click", () => void openNotePanels(entry, ticket, transcript, meeting));
-    actions.append(discuss, edit, drafts);
+    actions.append(discuss, edit);
     updateDiscussButton(discuss, entry);
-    item.append(actions);
+    item.append(body, note, actions);
     return item;
   }
 
@@ -1021,6 +1187,9 @@
       const id = button.closest("[data-patient-id]").dataset.patientId;
       const entry = agendaRows.find((row) => String(row.id) === id);
       if (entry) updateDiscussButton(button, entry);
+    }
+    for (const row of nodes.agenda.querySelectorAll(".agenda-entry")) {
+      row.classList.toggle("is-selected", row.dataset.patientId === selection?.selected_patient_id);
     }
     renderNotesWorklist();
     transcriptReview?.refreshControls();
@@ -1134,6 +1303,7 @@
 
   function editAgendaEntry(item, entry, ticket, transcript, meeting) {
     if (!patientActionAvailable(String(entry.id), { write: true }) || !current(ticket, transcript, meeting)) return;
+    item.classList.add("is-editing");
     item.replaceChildren();
     const grid = document.createElement("div");
     grid.className = "field-grid patient-fields edit-fields";
@@ -2249,29 +2419,40 @@
   }
 
   async function createMeeting() {
+    if ($("create-meeting").disabled) return;
     const ticket = generation;
     const startingTranscript = transcriptId;
     const startingMeeting = meetingId;
     const name = $("meeting-name");
     const date = $("meeting-date");
-    if (!name.value.trim()) { name.focus(); setStatus("Enter a meeting name.", "error"); return; }
-    if (!date.value) { date.focus(); setStatus("Choose a meeting date.", "error"); return; }
+    const errorNode = $("create-meeting-error");
+    if (!name.value.trim()) { errorNode.textContent = "Enter a meeting name."; errorNode.hidden = false; name.focus(); return; }
+    if (!date.value) { errorNode.textContent = "Choose a meeting date."; errorNode.hidden = false; date.focus(); return; }
+    errorNode.hidden = true;
+    errorNode.textContent = "";
     $("create-meeting").disabled = true;
+    $("cancel-create").disabled = true;
+    $("close-create").disabled = true;
     try {
       const { data } = await request("/api/v1/mdt/meetings", { method: "POST", body: JSON.stringify({ name: name.value.trim(), meeting_date: date.value }) });
       if (!current(ticket, startingTranscript, startingMeeting)) return;
       name.value = "";
       date.value = "";
-      $("create-meeting-panel").hidden = true;
+      $("create-meeting-panel").close();
       $("create-toggle").setAttribute("aria-expanded", "false");
       await loadMeetings();
       if (!current(ticket, startingTranscript, startingMeeting)) return;
       await selectMeeting(data.transcript_id, data.meeting_id);
       setStatus("Meeting created. Add patients to the agenda, then open host control when ready.", "success");
     } catch (error) {
-      if (current(ticket, startingTranscript, startingMeeting)) setStatus(error.message, "error");
+      if (current(ticket, startingTranscript, startingMeeting)) {
+        errorNode.textContent = error.message || "The meeting could not be created. Try again.";
+        errorNode.hidden = false;
+      }
     } finally {
       $("create-meeting").disabled = false;
+      $("cancel-create").disabled = false;
+      $("close-create").disabled = false;
     }
   }
 
@@ -2295,15 +2476,37 @@
 
   $("create-toggle").addEventListener("click", () => {
     const panel = $("create-meeting-panel");
-    panel.hidden = !panel.hidden;
-    $("create-toggle").setAttribute("aria-expanded", String(!panel.hidden));
-    if (!panel.hidden) $("meeting-name").focus();
+    $("create-meeting-error").hidden = true;
+    $("create-meeting-error").textContent = "";
+    if (!$("meeting-date").value) {
+      const now = new Date();
+      const localDate = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      $("meeting-date").value = localDate;
+    }
+    panel.showModal();
+    $("create-toggle").setAttribute("aria-expanded", "true");
+    $("meeting-name").focus();
   });
   $("cancel-create").addEventListener("click", () => {
-    $("create-meeting-panel").hidden = true;
+    $("create-meeting-panel").close();
     $("create-toggle").setAttribute("aria-expanded", "false");
   });
-  $("create-meeting").addEventListener("click", () => void createMeeting());
+  $("close-create").addEventListener("click", () => $("cancel-create").click());
+  $("create-meeting-panel").addEventListener("cancel", (event) => {
+    if ($("create-meeting").disabled) { event.preventDefault(); return; }
+    $("create-toggle").setAttribute("aria-expanded", "false");
+  });
+  $("create-meeting-panel").addEventListener("close", () => {
+    $("create-toggle").setAttribute("aria-expanded", "false");
+    if (!$("create-meeting").disabled) {
+      $("cancel-create").disabled = false;
+      $("close-create").disabled = false;
+    }
+  });
+  $("create-meeting-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void createMeeting();
+  });
   $("refresh-meetings").addEventListener("click", () => void loadMeetings());
   $("mdt-default-template").addEventListener("click", () => void openNotePanels(null, generation, transcriptId, meetingId));
   $("add-patient").addEventListener("click", () => void addPatient());
@@ -2329,6 +2532,7 @@
     abortActiveRequests();
     clearAllSensitiveUi("", { preservePath: true });
     history.replaceState(null, "", "/mdt");
+    setStatus("");
     void loadMeetings();
   });
   nodes.refreshWaiting.addEventListener("click", () => void refreshWaiting());

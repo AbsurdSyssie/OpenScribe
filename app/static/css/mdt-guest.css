@@ -1,120 +1,167 @@
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 400 1rem/1.55 var(--font-body); }
-button, input, textarea { font: inherit; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 400 1rem/1.5 var(--font-body); }
+button, input, textarea, select { font: inherit; }
+[hidden] { display: none !important; }
 .guest-shell { width: min(100% - 2rem, 88rem); margin: 0 auto; padding: 1rem 0 2rem; }
-.guest-header { display: flex; align-items: center; min-height: 3.25rem; border-bottom: 1px solid var(--border); }
-.brand { color: var(--accent); font-weight: 700; letter-spacing: -.02em; }
+.guest-header { display: flex; align-items: center; justify-content: space-between; min-height: 3.5rem; border-bottom: 1px solid var(--border); }
+.brand { color: var(--accent); font: 500 1.7rem/1.1 var(--font-display); letter-spacing: -.03em; }
+.guest-role { color: var(--slate); font-size: .82rem; }
 main { padding-top: 1rem; }
-h1 { margin: 0; font: 500 2rem/1.2 var(--font-display); letter-spacing: -.02em; }
-h2 { margin: 0 0 .75rem; font: 500 1.3rem/1.35 var(--font-display); }
+h1, h2, h3, p { margin-top: 0; }
+h1 { margin-bottom: .35rem; font: 500 1.8rem/1.17 var(--font-display); letter-spacing: -.02em; }
+h2 { margin-bottom: .65rem; font: 500 1.35rem/1.25 var(--font-display); }
 .intro { max-width: 65ch; color: var(--slate); margin: .65rem 0 1.5rem; }
-.surface { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 1.25rem; }
+.surface { background: var(--card); border: 1px solid var(--border); border-radius: 4px; padding: 1.25rem; }
 .field { display: grid; gap: .4rem; max-width: 28rem; }
 label { font-weight: 600; }
-input { width: 100%; min-height: var(--control-height); border: 1px solid var(--muted); border-radius: var(--radius-sm); padding: .6rem .75rem; color: var(--ink); background: #fff; }
+input:not([type=checkbox]), textarea, select { width: 100%; min-height: 2.35rem; border: 1px solid var(--border-strong); border-radius: 4px; padding: .45rem .65rem; color: var(--ink); background: #fff; }
 input::placeholder { color: #596575; }
-.actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.15rem; }
-.button { min-height: var(--control-height); border: 1px solid transparent; border-radius: 3px; padding: .55rem 1rem; font-weight: 650; cursor: pointer; transition: none; }
+.actions { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: 1rem; }
+.button { min-height: 2.35rem; border: 1px solid transparent; border-radius: 4px; padding: .45rem .8rem; font-weight: 650; cursor: pointer; }
 .button-primary { color: #fff; background: var(--accent); }
-.button-primary:hover:not(:disabled) { filter: brightness(.88); }
-.button-secondary { color: var(--slate); background: var(--card); border-color: var(--muted); }
+.button-primary:hover:not(:disabled) { filter: brightness(.9); }
+.button-secondary { color: var(--slate); background: #fff; border-color: var(--border-strong); }
 .button-secondary:hover:not(:disabled) { background: var(--parchment); }
-.button:disabled { cursor: not-allowed; opacity: .68; }
+.button:disabled { cursor: not-allowed; opacity: .55; }
 .status { min-height: 1.6em; margin: .65rem 0 0; color: var(--slate); }
 .status[data-tone="error"] { color: var(--error); }
 .status[data-tone="success"] { color: var(--accent); }
-.room-meta { margin: .3rem 0; color: var(--slate); overflow-wrap: anywhere; }
-.room-meta strong { color: var(--ink); }
-.agenda { list-style: none; padding: 0; margin: 0; display: grid; }
-.agenda-entry { padding: .65rem; border-top: 1px solid var(--border); }
-.agenda-entry:first-child { border-top: 0; }
-.draft-review { border: 0; margin: 0; padding: 0; }
-.draft-versions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; }
-.draft-versions select { flex: 1; min-width: 0; padding: .45rem; font: inherit; }
-.draft-body { white-space: pre-wrap; overflow-wrap: anywhere; }
-.patient-name { font-weight: 650; }
-.patient-identifiers { color: var(--slate); margin: .2rem 0 0; }
+.room-meta, .patient-identifiers { margin: .25rem 0 0; color: #45616a; font-size: .82rem; overflow-wrap: anywhere; }
+#guest-status { padding: 0 .15rem; }
+.guest-meeting-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4.3rem; padding: .65rem 1.25rem; border-bottom: 1px solid var(--border); background: #fff; }
+.guest-meeting-head h1 { margin: 0; }
+.guest-meeting-head .room-meta { margin: 0; text-align: right; }
+.discussion-banner { display: flex; justify-content: space-between; align-items: end; gap: 1rem; min-height: 7.2rem; margin: 0; padding: .85rem 1.25rem .9rem 1.45rem; border-bottom: 1px solid #ccdddf; box-shadow: inset 4px 0 var(--accent); background: #edf5f5; }
+.discussion-copy, .note-heading > div { min-width: 0; overflow-wrap: anywhere; }
+.eyebrow { margin: 0 0 .22rem; color: var(--accent); font-size: .7rem; line-height: 1.3; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
+.discussion-banner h2 { margin: 0; color: var(--accent); font-size: clamp(1.5rem, 2.7vw, 2.1rem); line-height: 1.15; }
+.discussion-banner .patient-identifiers { margin-top: .3rem; }
+.view-count { flex: 0 0 auto; text-align: center; color: var(--accent); }
+.view-arrows { display: flex; align-items: center; justify-content: center; gap: .45rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.view-arrows button { width: 2.2rem; min-height: 2.2rem; padding: .1rem; color: var(--accent); font-size: 1.3rem; line-height: 1; }
+.view-count small { display: block; margin-top: .17rem; color: #45616a; font-size: .7rem; }
+.guest-capture-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem 1.2rem; min-height: 4rem; padding: .45rem 1.25rem; border-bottom: 1px solid var(--border); background: #fff; }
+.capture-state { display: flex; align-items: center; gap: .65rem; min-width: 12rem; }
+.capture-state strong { font-size: .88rem; }
+.capture-state p { margin: .05rem 0 0; color: var(--slate); font-size: .77rem; }
+.capture-indicator { width: .72rem; height: .72rem; flex: 0 0 auto; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 5px #f0ede8; }
+.guest-capture-toolbar[data-capture-state="recording"][data-host-connected="true"] .capture-indicator { background: #c53030; box-shadow: 0 0 0 5px #fff0ed; }
+.guest-capture-toolbar[data-capture-state="paused"] .capture-indicator { background: #b98b32; box-shadow: 0 0 0 5px #fbf2dd; }
+.microphone { display: flex; align-items: center; justify-content: flex-end; gap: .75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.microphone legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.microphone-control { display: flex; align-items: center; gap: .75rem; }
+.microphone-control p { width: 14rem; margin: 0; color: var(--slate); font-size: .75rem; text-align: right; }
+.microphone-setup { font-size: .75rem; }
+.microphone-setup summary, .room-activity summary { color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.microphone-setup label, .microphone-setup textarea { display: block; width: min(24rem, 72vw); margin-top: .45rem; }
+.room-activity { flex: 0 1 auto; min-width: 0; }
+.room-activity summary { display: inline-block; font-size: .72rem; }
+.room-activity .room-meta { margin: .45rem 0; }
+.room-activity-sources { display: flex; flex-wrap: wrap; gap: .35rem 1.2rem; list-style: none; margin: .35rem 0; padding: 0; }
+.room-activity-source { display: flex; flex-wrap: wrap; gap: .25rem .45rem; font-size: .76rem; }
+.guest-reading-toolbar { display: flex; justify-content: space-between; align-items: center; min-height: 2.9rem; gap: .75rem; padding: .35rem 1.25rem; border-bottom: 1px solid var(--border); background: var(--parchment); }
+.read-only-label { color: var(--slate); font-size: .78rem; }
+.guest-reading-toolbar .button { min-height: 1.9rem; padding: .25rem .45rem; border: 0; color: var(--accent); background: transparent; font-size: .78rem; text-decoration: underline; text-underline-offset: 3px; }
+.guest-reading-layout { display: grid; grid-template-columns: minmax(15rem, 16.5rem) minmax(0, 1fr); min-height: 31rem; background: #fff; }
+.guest-reading-layout.agenda-collapsed { grid-template-columns: minmax(0, 1fr); }
+.agenda-panel { min-width: 0; max-height: 68vh; overflow-y: auto; border-right: 1px solid var(--border); background: #faf9f6; }
+.agenda-panel h3 { margin: 0; padding: .8rem .9rem .35rem; font-size: .85rem; }
+.agenda-panel > .empty { margin: 0 .9rem .75rem; }
+.agenda { display: grid; list-style: none; padding: 0; margin: 0; counter-reset: agenda-index; }
+.agenda-entry { position: relative; padding: .55rem .85rem .6rem; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.agenda-entry { counter-increment: agenda-index; }
+.agenda-entry.is-viewed { background: #e7f0f1; box-shadow: inset 3px 0 var(--accent); }
+.agenda-entry.is-discussion::before { content: "Discussing"; display: inline-block; margin-bottom: .12rem; color: var(--accent); font-size: .7rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; }
+.patient-name { margin: 0; font-size: .86rem; font-weight: 650; line-height: 1.3; }
+.patient-name::before { content: counter(agenda-index, decimal-leading-zero); display: inline-block; width: 1.8rem; color: var(--muted); font-size: .7rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.agenda-entry .patient-identifiers { margin-top: .12rem; font-size: .7rem; line-height: 1.35; }
+.agenda-view { display: block; margin-top: .18rem; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: .72rem; line-height: 1.4; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .empty { color: var(--slate); margin: .25rem 0 0; }
-button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible,
-.agenda-view:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
-[hidden] { display: none !important; }
+.note-panel { min-width: 0; min-height: 31rem; padding: 0; }
+.draft-review { min-width: 0; margin: 0; padding: 0; border: 0; }
+.note-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 6.1rem; padding: .8rem 1.25rem; border-bottom: 1px solid var(--border); background: #faf9f6; }
+.note-heading h3 { margin: .1rem 0; font: 500 1.5rem/1.2 var(--font-display); }
+.note-heading .eyebrow { font-size: .7rem; }
+.note-heading .patient-identifiers { margin: .15rem 0 0; font-size: .75rem; }
+.return-button { max-width: 12rem; white-space: normal; }
+.draft-versions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-height: 3.2rem; margin: 0; padding: .45rem 1.25rem; border-bottom: 1px solid var(--border); }
+.draft-versions select { order: 2; width: auto; min-width: 10rem; max-width: min(20rem, 100%); min-height: 2rem; margin-left: auto; padding: .3rem .5rem; font-size: .76rem; }
+.draft-versions .button { min-height: 2rem; padding: .3rem .55rem; font-size: .75rem; }
+.draft-versions #close-draft-review { order: 0; }
+.draft-versions #older-drafts { order: 1; }
+#draft-review-status { margin: .45rem 1.25rem; color: var(--slate); font-size: .8rem; }
+#guest-draft-coverage { margin: .4rem 1.25rem; }
+#draft-document { max-height: min(60vh, 45rem); overflow: auto; padding: 1.2rem clamp(1rem, 5vw, 3.5rem); color: var(--slate); }
+#draft-document > * { max-width: 80ch; margin-left: auto; margin-right: auto; }
+#draft-document h4 { margin-top: 1.1rem; margin-bottom: .3rem; color: var(--ink); font: 650 .92rem/1.4 var(--font-body); }
+#draft-document ul { padding: .65rem .8rem .65rem 2rem; border: 1px solid #e7d9b7; background: #fbf4e4; color: #77521b; font-size: .8rem; }
+.draft-body { margin-top: .35rem; margin-bottom: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.guest-announcement { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#room-panel.is-admitted { padding: 0; border: 0; border-radius: 0; background: transparent; }
+.guest-shell.is-admitted #room-panel > .actions { margin: 0; padding: .5rem 1.25rem 0; border-top: 1px solid var(--border); background: var(--parchment); }
+.guest-shell.is-admitted #guest-status { min-height: 0; margin: 0; padding: .2rem 1.25rem .45rem; border-bottom: 1px solid var(--border); background: var(--parchment); font-size: .8rem; }
+.guest-shell.is-admitted { width: 100%; padding: 0; }
+.guest-shell.is-admitted main { padding-top: .35rem; }
+.guest-shell.is-admitted .guest-header { min-height: 3.5rem; padding: 0 1.5rem; border-bottom-color: var(--border); background: var(--parchment); }
+.guest-shell.is-admitted .brand { font-size: 1.4rem; }
+.guest-prejoin #guest-prejoin-intro { margin: clamp(1.2rem, 4vh, 2.2rem) 0 1rem; }
+.guest-prejoin .surface { max-width: 48rem; }
+.microphone-choice { display: flex; align-items: flex-start; gap: .55rem; margin-top: 1rem; font-size: .9rem; }
+.microphone-choice input { width: auto; min-height: auto; margin-top: .25rem; }
+#draft-document:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible, .agenda-view:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
+@media (max-width: 48rem) {
+  .guest-shell.is-admitted { width: 100%; padding: 0; }
+  .guest-shell.is-admitted .guest-header { padding: 0 .85rem; }
+  .guest-shell.is-admitted main { padding-top: 0; }
+  .guest-meeting-head { min-height: 3.8rem; padding: .55rem .85rem; }
+  .guest-meeting-head h1 { font-size: 1.45rem; }
+  .guest-meeting-head .room-meta { max-width: 54%; font-size: .72rem; }
+  .discussion-banner { min-height: 6.4rem; padding: .75rem .85rem .8rem 1rem; gap: .5rem; }
+  .discussion-banner h2 { font-size: 1.55rem; }
+  .discussion-banner .patient-identifiers { font-size: .72rem; }
+  .view-arrows { gap: .2rem; }
+  .view-arrows button { width: 1.95rem; min-height: 1.95rem; }
+  .view-count { font-size: .83rem; }
+  .guest-capture-toolbar { align-items: flex-start; gap: .6rem; padding: .55rem .85rem; }
+  .capture-state { min-width: auto; padding-top: .3rem; }
+  .capture-state p { max-width: 8rem; }
+  .microphone { flex-direction: column; align-items: flex-end; gap: .3rem; }
+  .microphone-control { align-items: flex-end; flex-direction: column-reverse; gap: .22rem; }
+  .microphone-control p { width: auto; max-width: 11rem; font-size: .7rem; }
+  .microphone-control .button { min-height: 2.1rem; font-size: .76rem; }
+  .microphone-setup { max-width: 100%; }
+  .microphone-setup summary { text-align: right; }
+  .guest-reading-toolbar { padding-right: .85rem; padding-left: .85rem; }
+  .guest-reading-layout { grid-template-columns: minmax(11rem, 38%) minmax(0, 1fr); min-height: 27rem; }
+  .agenda-panel { max-height: 60vh; }
+  .agenda-entry { padding: .5rem .55rem; }
+  .note-heading { align-items: flex-start; flex-direction: column; gap: .5rem; min-height: 0; padding: .7rem .85rem; }
+  .draft-versions { padding: .45rem .85rem; }
+  .guest-shell.is-admitted #room-panel > .actions { padding-right: .85rem; padding-left: .85rem; }
+  .guest-shell.is-admitted #guest-status { padding-right: .85rem; padding-left: .85rem; }
+  #draft-document { padding: 1rem .85rem; }
+}
 @media (max-width: 32rem) {
   .guest-shell { width: min(100% - 1.25rem, 88rem); padding-top: .5rem; }
-  .actions .button { flex: 1 1 100%; }
+  .guest-shell.is-admitted { width: 100%; }
+  .guest-header { min-height: 3rem; }
+  .guest-header .brand { font-size: 1.45rem; }
+  .guest-role { font-size: .72rem; }
+  .guest-reading-layout { grid-template-columns: minmax(8rem, 34%) minmax(0, 1fr); }
+  .agenda-panel h3 { padding: .65rem .5rem .3rem; font-size: .78rem; }
+  .agenda-entry { padding: .48rem .45rem; }
+  .agenda-entry .patient-name { font-size: .75rem; }
+  .agenda-entry .patient-identifiers { font-size: .7rem; }
+  .agenda-view { font-size: .7rem; }
+  .note-heading h3 { font-size: 1.24rem; }
+  .note-heading .patient-identifiers { font-size: .7rem; }
+  .draft-versions select { min-width: 0; max-width: 100%; font-size: .7rem; }
+  .draft-versions .button { padding: .25rem .4rem; font-size: .7rem; }
+  .read-only-label { font-size: .7rem; }
+  .guest-reading-toolbar .button { font-size: .72rem; }
 }
 @media (forced-colors: active) {
-  .surface, input, .button { border: 1px solid ButtonText; }
-  .button-primary { forced-color-adjust: auto; }
-}
-
-.guest-header { justify-content: space-between; }
-.guest-header::after { content: "Multidisciplinary meeting"; color: var(--slate); font-size: .9rem; }
-.guest-meeting-head { padding: .7rem 0 .45rem; }
-.guest-meeting-head h2 { margin-bottom: .2rem; }
-.guest-meeting-head .room-meta { margin: 0; }
-.discussion-banner { display: flex; justify-content: space-between; align-items: end; gap: 1rem; margin: .8rem 0 1rem; padding: 1rem 1.15rem; border: 1px solid #c5dde1; border-left: 4px solid var(--accent); background: var(--accent-pale); }
-.eyebrow { margin: 0 0 .25rem; color: var(--accent); font-size: .76rem; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
-.discussion-copy, .note-heading > div { min-width: 0; overflow-wrap: anywhere; }
-.discussion-banner h2 { margin: 0; font-size: 1.65rem; }
-.discussion-banner .patient-identifiers { margin: .2rem 0 0; }
-.view-count { flex: 0 0 auto; text-align: center; }
-.view-arrows { display: flex; align-items: center; justify-content: center; gap: .55rem; font-weight: 700; }
-.view-arrows button { min-height: 2.2rem; min-width: 2.4rem; padding: .15rem .5rem; font-size: 1.3rem; line-height: 1; }
-.view-count small { display: block; margin-top: .2rem; color: var(--slate); }
-.microphone { display: flex; align-items: center; gap: .75rem; margin: .5rem 0 .8rem; padding: .6rem 0; border: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-.microphone legend { float: left; margin-right: auto; padding: 0; font-weight: 650; }
-.microphone > p, .microphone details { margin: 0; }
-.microphone details { font-size: .88rem; }
-.microphone details label, .microphone textarea { display: block; }
-.microphone textarea { width: min(22rem, 75vw); }
-.room-activity { margin: .4rem 0; padding: .5rem 0; }
-.room-activity h3 { font-size: .9rem; }
-.room-activity-sources { display: flex; flex-wrap: wrap; gap: .4rem 1rem; }
-.room-activity-source { display: flex; gap: .4rem; border: 0; padding: .2rem 0; }
-.room-activity-source span { font-size: .85rem; }
-.guest-reading-toolbar { display: flex; justify-content: space-between; align-items: center; margin: .85rem 0 .55rem; }
-.read-only-label { color: var(--slate); font-size: .9rem; }
-.guest-reading-layout { display: grid; grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr); border-top: 1px solid var(--border); min-height: 25rem; }
-.guest-announcement { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.guest-reading-layout.agenda-collapsed { grid-template-columns: minmax(0, 1fr); }
-.agenda-panel { border-right: 1px solid var(--border); padding: .8rem .8rem .8rem 0; }
-.agenda-panel h3 { margin: 0 0 .5rem; font: 600 1rem/1.4 var(--font-body); }
-.agenda-entry { position: relative; overflow-wrap: anywhere; }
-.agenda-entry.is-viewed { background: var(--parchment); }
-.agenda-entry.is-discussion::before { content: "Discussing"; display: inline-block; margin-bottom: .3rem; color: var(--accent); font-size: .72rem; font-weight: 750; text-transform: uppercase; letter-spacing: .06em; }
-.agenda-view { display: block; margin-top: .5rem; padding: .1rem 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
-#room-panel.is-admitted { padding: 0; border: 0; border-radius: 0; background: transparent; }
-.guest-shell.is-admitted { width: min(100% - 3rem, 90rem); }
-.guest-shell.is-admitted main { padding-top: .5rem; }
-.guest-shell.is-admitted .guest-header { min-height: 2.8rem; }
-.guest-prejoin #guest-prejoin-intro { margin: clamp(1.2rem, 4vh, 2.2rem) 0 1rem; }
-.guest-prejoin .surface { max-width: 48rem; border-radius: 3px; }
-.guest-reading-toolbar { border-bottom: 1px solid var(--border); padding-bottom: .55rem; }
-.guest-reading-layout { min-height: 30rem; }
-.agenda-panel { max-height: 65vh; overflow-y: auto; }
-.note-panel { min-width: 0; min-height: 30rem; padding: .9rem 0 .9rem 1rem; }
-.note-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid var(--border); padding-bottom: .65rem; }
-.note-heading h3 { margin: 0; font: 500 1.45rem/1.25 var(--font-display); }
-.note-heading .eyebrow { font-size: .72rem; }
-.note-heading .patient-identifiers { margin: .15rem 0 0; }
-.draft-versions { padding: .7rem 0; margin: 0; border-bottom: 1px solid var(--border); }
-.draft-versions select { max-width: 20rem; border: 1px solid var(--border-strong); background: white; }
-#draft-document { max-height: min(60vh, 42rem); overflow: auto; padding: .5rem .25rem; }
-#draft-document h4 { margin: 1.1rem 0 .3rem; font: 600 1rem/1.4 var(--font-body); }
-.draft-body { margin: .35rem 0 1rem; }
-.button:focus-visible, .agenda-view:focus-visible { outline: 3px solid var(--accent-soft); outline-offset: 2px; }
-@media (max-width: 42rem) {
-  .guest-shell.is-admitted { width: min(100% - 1.25rem, 90rem); }
-  .discussion-banner { align-items: start; flex-direction: column; }
-  .view-count { align-self: end; }
-  .guest-reading-layout { grid-template-columns: minmax(0, 1fr); }
-  .agenda-panel { border-right: 0; border-bottom: 1px solid var(--border); padding: .6rem 0; }
-  .note-panel { padding: .8rem 0; }
-  .microphone { align-items: flex-start; flex-wrap: wrap; }
-  .microphone legend { width: 100%; }
-  .note-heading { align-items: flex-start; flex-direction: column; }
-}
-@media (forced-colors: active) {
-  .discussion-banner, .agenda-entry.is-viewed { border: 1px solid CanvasText; }
+  .surface, input, .button, .discussion-banner, .agenda-entry.is-viewed { border: 1px solid CanvasText; }
   .agenda-entry.is-discussion::before { color: CanvasText; }
+  .capture-indicator { background: CanvasText; box-shadow: none; }
 }

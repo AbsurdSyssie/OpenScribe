@@ -20,6 +20,7 @@ class MDTMeetingDetail(BaseModel):
     meeting_date: date
     status: str
     closed_at: datetime | None = None
+    retention_expires_at: datetime
 
 
 class MDTMeetingList(BaseModel):

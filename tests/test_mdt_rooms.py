@@ -13,7 +13,9 @@ from app.services.content_crypto import is_encrypted_envelope
 from app.services.mdt_rooms import (
     add_mdt_patient,
     create_mdt_meeting,
+    delete_mdt_meeting,
     list_mdt_agenda,
+    list_mdt_meetings,
     normalize_nhs_number,
     read_mdt_meeting,
     update_mdt_patient,
@@ -53,6 +55,50 @@ def test_create_mdt_meeting_creates_marked_generic_root_and_preserves_example_pe
     assert is_encrypted_envelope(meeting.date_encrypted)
     assert "Neurology review" not in meeting.name_encrypted
     assert "2026-12-11" not in meeting.date_encrypted
+    detail = read_mdt_meeting(db_session, owner, transcript_id=result["transcript_id"])
+    assert detail["retention_expires_at"] == root.retention_expires_at
+    assert detail["retention_expires_at"].tzinfo is not None
+    assert list_mdt_meetings(db_session, owner)[0]["retention_expires_at"] == root.retention_expires_at
+
+
+def test_delete_mdt_meeting_cascades_and_uses_durable_audio_cleanup(db_session, make_user, monkeypatch):
+    from app.models import Transcript, TranscriptIngestionJob
+    from app.models_mdt_access import MDTInvitation
+    from tests.test_mdt_results import _accepted_receipt
+
+    owner = make_user(email=f"mdt-delete-{uuid4()}@example.com")
+    room, _source, _receipt, job, _attempt = _accepted_receipt(db_session, owner)
+    patient = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic Patient",
+    )
+    secret_ref = f"synthetic-mdt-cleanup/{uuid4()}"
+    job.source_audio_vault_ref = secret_ref
+    job.source_audio_expires_at = utcnow() + timedelta(hours=1)
+    job_id = job.id
+    invitation = MDTInvitation(
+        meeting_id=room["meeting_id"], team_id_at_issue=owner.team_id,
+        selector=f"synthetic-{uuid4().hex}", token_digest="a" * 64,
+        status="active", expires_at=utcnow() + timedelta(hours=1),
+    )
+    db_session.add(invitation)
+    db_session.flush()
+    invitation_id = invitation.id
+    db_session.commit()
+    deleted_refs = []
+    monkeypatch.setattr(
+        "app.services.transcripts.delete_transcript_ingestion_source_audio",
+        lambda *, secret_ref: deleted_refs.append(secret_ref),
+    )
+
+    delete_mdt_meeting(
+        db_session, owner, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+    )
+
+    assert db_session.get(Transcript, room["transcript_id"]) is None
+    assert db_session.get(MDTPatientAgendaEntry, patient["id"]) is None
+    assert db_session.get(MDTInvitation, invitation_id) is None
+    assert db_session.get(TranscriptIngestionJob, job_id) is None
+    assert deleted_refs == [secret_ref]
 
 
 def test_mdt_meeting_root_and_room_rollback_together_when_encryption_fails(db_session, make_user, monkeypatch):

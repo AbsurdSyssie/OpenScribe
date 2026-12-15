@@ -240,6 +240,7 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
     AuditCase("POST", "/api/v1/mdt/meetings", AccessTier.full, json_body=_json(name="Synthetic MDT", meeting_date="2026-12-11")),
     AuditCase("GET", "/api/v1/mdt/meetings", AccessTier.full),
     AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}", AccessTier.full),
+    AuditCase("DELETE", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/{PLACEHOLDER_UUID_2}", AccessTier.full),
     AuditCase("GET", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/patients", AccessTier.full),
     AuditCase("POST", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/patients", AccessTier.full, json_body=_json(patient_name="Synthetic Patient")),
     AuditCase("PATCH", f"/api/v1/mdt/meetings/{PLACEHOLDER_UUID}/patients/{PLACEHOLDER_UUID_2}", AccessTier.full, json_body=_json(patient_name="Synthetic Patient")),

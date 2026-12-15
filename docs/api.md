@@ -360,8 +360,10 @@ Clinical Scribe APIs require a full session and acceptance of the Terms version 
 The owner-only MDT API is mounted under `/api/v1/mdt`. It requires a full session, accepted Scribe Terms, and the normal API CSRF/origin protection for unsafe requests. Clinical responses use `Cache-Control: no-store`.
 
 - `POST /api/v1/mdt/meetings` creates an owner-scoped meeting and its transcript retention root in one transaction.
-- `GET /api/v1/mdt/meetings` lists the caller's active meetings.
+- `GET /api/v1/mdt/meetings` lists the caller's unexpired meetings, including closed meetings.
 - `GET /api/v1/mdt/meetings/{transcript_id}` reads one meeting.
+- The meeting create, list and read responses expose the fixed transcript-root deadline as `retention_expires_at`. The server sets it from the owner’s team policy at creation.
+- `DELETE /api/v1/mdt/meetings/{transcript_id}/{meeting_id}` deletes the owner’s matching meeting and its transcript root, revokes guest access and returns `204`. The root deletion removes the agenda, transcript and drafts and uses the durable audio cleanup path.
 - `GET|POST /api/v1/mdt/meetings/{transcript_id}/patients` lists or adds agenda entries.
 - `PATCH /api/v1/mdt/meetings/{transcript_id}/patients/{patient_id}` updates supplied agenda fields; explicit `null` clears an optional identifier or date.
 

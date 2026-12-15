@@ -13,7 +13,7 @@ from app.models_mdt import MDTMeeting, MDTPatientAgendaEntry
 from app.models_mdt_control import MDTControlState
 from app.models_mdt_timeline import MDTSelectionTimeline
 from app.services.content_crypto import decrypt_text_for_owner, encrypt_text_for_owner, is_encrypted_envelope
-from app.services.transcripts import _create_transcript_row, transcript_is_expired
+from app.services.transcripts import _create_transcript_row, delete_locked_transcript_roots, transcript_is_expired
 
 
 def normalize_nhs_number(value: str | None) -> str | None:
@@ -102,7 +102,11 @@ def create_mdt_meeting(db: Session, owner: User, *, name: str, meeting_date: dat
             capture_coverage_version=1,
         )
         db.add(meeting)
-        result = {"transcript_id": transcript.id, "meeting_id": meeting_id, "name": normalized_name, "meeting_date": meeting_date, "status": "open"}
+        result = {
+            "transcript_id": transcript.id, "meeting_id": meeting_id, "name": normalized_name,
+            "meeting_date": meeting_date, "status": "open",
+            "retention_expires_at": transcript.retention_expires_at,
+        }
         db.commit()
     except Exception:
         db.rollback()
@@ -114,7 +118,11 @@ def read_mdt_meeting(db: Session, owner: User, *, transcript_id: UUID) -> dict[s
     transcript, meeting = _meeting_scope(db, owner=owner, transcript_id=transcript_id, lock=False)
     name = _decrypt(db, owner_id=owner.id, table="mdt_meetings", field="name_encrypted", record_id=meeting.id, stored=meeting.name_encrypted)
     raw_date = _decrypt(db, owner_id=owner.id, table="mdt_meetings", field="date_encrypted", record_id=meeting.id, stored=meeting.date_encrypted)
-    return {"transcript_id": transcript.id, "meeting_id": meeting.id, "name": name, "meeting_date": date.fromisoformat(raw_date or ""), "status": meeting.status, "closed_at": meeting.closed_at}
+    return {
+        "transcript_id": transcript.id, "meeting_id": meeting.id, "name": name,
+        "meeting_date": date.fromisoformat(raw_date or ""), "status": meeting.status,
+        "closed_at": meeting.closed_at, "retention_expires_at": transcript.retention_expires_at,
+    }
 
 
 def list_mdt_meetings(db: Session, owner: User) -> list[dict[str, object]]:
@@ -143,9 +151,21 @@ def list_mdt_meetings(db: Session, owner: User) -> list[dict[str, object]]:
             "meeting_date": date.fromisoformat(_decrypt(db, owner_id=owner.id, table="mdt_meetings", field="date_encrypted", record_id=meeting.id, stored=meeting.date_encrypted) or ""),
             "status": meeting.status,
             "closed_at": meeting.closed_at,
+            "retention_expires_at": transcript.retention_expires_at,
         }
         for transcript, meeting in rows
     ]
+
+
+def delete_mdt_meeting(db: Session, owner: User, *, transcript_id: UUID, meeting_id: UUID) -> None:
+    """Delete the exact owner meeting and its transcript-owned data root."""
+    transcript, meeting = _meeting_scope(db, owner=owner, transcript_id=transcript_id, lock=True)
+    if meeting.id != meeting_id:
+        raise AppError(404, "not_found", "MDT meeting not found")
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+
+    assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+    delete_locked_transcript_roots(db, owner=owner, transcripts=[transcript])
 
 
 def _agenda_item_response(db: Session, *, owner: User, row: MDTPatientAgendaEntry) -> dict[str, object]:

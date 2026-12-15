@@ -1,38 +1,64 @@
 <main id="mdt-host-app" class="host-app workspace-main workspace-main--mdt" data-transcript-id="{{ transcript_id }}" data-meeting-id="{{ meeting_id }}">
   <section class="page-intro" aria-labelledby="page-title">
-    <div>
-      <h1 id="page-title">MDT meetings</h1>
-      <p class="intro-copy">Prepare an agenda, review clinical notes and manage a meeting room.</p>
-    </div>
-    <button class="button button-primary" id="create-toggle" type="button" aria-expanded="false" aria-controls="create-meeting-panel">New meeting</button>
+    <h1 id="page-title">MDT meetings</h1>
   </section>
-  <section class="create-panel" id="create-meeting-panel" aria-labelledby="create-heading" hidden>
-    <h2 id="create-heading">New meeting</h2>
-    <div class="field-grid meeting-fields">
-      <div class="field">
-        <label for="meeting-name">Meeting name</label>
-        <input id="meeting-name" type="text" maxlength="255" autocomplete="off">
+  <dialog class="create-panel" id="create-meeting-panel" aria-labelledby="create-heading">
+    <form id="create-meeting-form">
+      <div class="create-heading-row">
+        <h2 id="create-heading">New MDT meeting</h2>
+        <button class="create-dialog-close" id="close-create" type="button" aria-label="Close new meeting">×</button>
       </div>
-      <div class="field">
-        <label for="meeting-date">Meeting date</label>
-        <input id="meeting-date" type="date">
+      <div class="meeting-fields">
+        <div class="field">
+          <label for="meeting-name">Meeting name</label>
+          <input id="meeting-name" type="text" maxlength="255" autocomplete="off" required aria-describedby="create-meeting-error">
+        </div>
+        <div class="field">
+          <label for="meeting-date">Meeting date</label>
+          <input id="meeting-date" type="date" required aria-describedby="create-meeting-error">
+        </div>
       </div>
-    </div>
-    <div class="actions">
-      <button class="button button-primary" id="create-meeting" type="button">Create meeting</button>
-      <button class="button button-secondary" id="cancel-create" type="button">Cancel</button>
-    </div>
-  </section>
+      <p class="create-error" id="create-meeting-error" role="alert" aria-live="assertive" hidden></p>
+      <div class="create-footer">
+        <button class="button button-secondary" id="cancel-create" type="button">Cancel</button>
+        <button class="button button-primary" id="create-meeting" type="submit">Create meeting</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog class="delete-panel" id="delete-meeting-panel" aria-labelledby="delete-meeting-heading" aria-describedby="delete-meeting-consequence">
+    <form id="delete-meeting-form">
+      <h2 id="delete-meeting-heading">Delete meeting?</h2>
+      <p>Meeting: <span id="delete-meeting-name"></span></p>
+      <p id="delete-meeting-consequence">This permanently deletes the meeting’s notes, transcript and agenda.</p>
+      <p class="delete-error" id="delete-meeting-error" role="alert" aria-live="assertive" hidden></p>
+      <div class="create-footer">
+        <button class="button button-secondary" id="cancel-delete-meeting" type="button">Cancel</button>
+        <button class="button button-danger" id="confirm-delete-meeting" type="submit">Delete</button>
+      </div>
+    </form>
+  </dialog>
   <p class="status" id="host-status" role="status" aria-live="polite" aria-atomic="true"></p>
   <div class="workspace-grid">
-    <aside class="meeting-rail" aria-labelledby="meetings-heading">
-      <div class="section-heading">
-        <h2 id="meetings-heading">Your meetings</h2>
-        <button class="text-button" id="refresh-meetings" type="button">Refresh</button>
+    <section class="meeting-rail" aria-labelledby="meetings-heading">
+      <div class="meetings-bar">
+        <h2 id="meetings-heading" tabindex="-1">Your meetings</h2>
+        <span class="meeting-count" id="meeting-count" aria-live="polite"></span>
+        <div class="meetings-actions">
+          <button class="text-button" id="refresh-meetings" type="button">Refresh</button>
+          <button class="button button-primary" id="create-toggle" type="button" aria-expanded="false" aria-controls="create-meeting-panel">
+            <i data-lucide="plus" aria-hidden="true"></i>
+            <span>New meeting</span>
+          </button>
+        </div>
       </div>
       <p class="empty-copy" id="meetings-empty" hidden>No MDT meetings yet. Create one to prepare an agenda.</p>
-      <ul class="meeting-list" id="meeting-list" aria-label="Meetings"></ul>
-    </aside>
+      <div class="meeting-table-wrap">
+        <table class="meeting-table">
+          <thead><tr><th id="meeting-column" scope="col">Meeting</th><th id="date-column" scope="col">Date</th><th id="status-column" scope="col">Status</th><th id="deletion-date-column" scope="col">Deletes on</th><th id="actions-column" scope="col">Actions</th></tr></thead>
+          <tbody class="meeting-list" id="meeting-list"></tbody>
+        </table>
+      </div>
+    </section>
     <div class="detail-column">
       <section class="empty-state" id="select-prompt" aria-labelledby="select-heading">
         <h2 id="select-heading">Choose a meeting</h2>
@@ -61,18 +87,25 @@
           </div>
         </section>
         <section class="control-panel host-capture-toolbar" aria-labelledby="control-heading">
-          <div class="section-heading">
-            <div>
-              <h3 id="control-heading">Recording and room</h3>
-              <p class="section-copy" id="connection-copy">Connect to manage room access.</p>
+          <h3 id="control-heading" class="capture-visually-hidden">Recording and room</h3>
+          <div class="capture-controls" role="group" aria-label="Host capture controls">
+            <div class="actions">
+              <button class="button button-primary" id="capture-start" type="button" disabled>Start recording</button>
+              <button class="button button-primary" id="capture-resume" type="button" disabled hidden>Resume recording</button>
+              <button class="button button-secondary" id="capture-connect" type="button" disabled hidden>Connect microphone</button>
+              <button class="button button-secondary" id="capture-pause" type="button" disabled hidden>Pause</button>
+              <button class="button button-secondary" id="capture-stop" type="button" disabled hidden>Stop recording</button>
+              <button class="button button-secondary" id="capture-mute" type="button" disabled hidden>Mute microphone</button>
             </div>
-            <button class="button button-secondary" id="connect-host" type="button">Open host control</button>
+            <p class="capture-state" id="capture-state"></p>
           </div>
-          <p class="capture-state" id="capture-state"></p>
-          <div class="capture-controls" aria-label="Host capture controls">
+          <div class="capture-room-actions">
+            <button class="button button-secondary" id="connect-host" type="button">Open host control</button>
             <details class="capture-source-settings">
-              <summary>Microphone source and coverage</summary>
+              <summary>Microphone and coverage</summary>
               <div class="capture-source-settings-body">
+                <p class="section-copy" id="connection-copy">Connect to manage room access.</p>
+                <p class="capture-help" id="capture-help">Recording starts only when you choose Start or Resume. A microphone permission request will appear in your browser.</p>
                 <div class="field capture-source-field">
                   <label for="host-source-label">Microphone source label</label>
                   <input id="host-source-label" type="text" maxlength="120" value="Host microphone" autocomplete="off" disabled>
@@ -88,15 +121,6 @@
                 </section>
               </div>
             </details>
-            <div class="actions">
-              <button class="button button-primary" id="capture-start" type="button" disabled>Start recording</button>
-              <button class="button button-primary" id="capture-resume" type="button" disabled hidden>Resume recording</button>
-              <button class="button button-secondary" id="capture-connect" type="button" disabled hidden>Connect microphone</button>
-              <button class="button button-secondary" id="capture-pause" type="button" disabled hidden>Pause</button>
-              <button class="button button-secondary" id="capture-stop" type="button" disabled hidden>Stop recording</button>
-              <button class="button button-secondary" id="capture-mute" type="button" disabled hidden>Mute microphone</button>
-            </div>
-            <p class="capture-help" id="capture-help">Recording starts only when you choose Start or Resume. A microphone permission request will appear in your browser.</p>
           </div>
         </section>
         <nav class="host-tabs" role="tablist" aria-label="Meeting workspace">
@@ -112,34 +136,42 @@
                 <h3 id="agenda-heading">Patient agenda</h3>
                 <p class="section-copy">Add each person individually. Identifier fields are optional.</p>
               </div>
-              <button class="text-button" id="mdt-default-template" type="button" disabled>Meeting default template</button>
+              <div class="agenda-heading-actions">
+                <button class="text-button" id="mdt-default-template" type="button" disabled>Meeting default template</button>
+                <details class="agenda-add" id="add-patient-details">
+                  <summary>Add patient</summary>
+                  <div class="agenda-add-fields">
+                    <div class="field-grid patient-fields">
+                      <div class="field">
+                        <label for="patient-name">Patient name</label>
+                        <input id="patient-name" type="text" maxlength="255" autocomplete="off">
+                      </div>
+                      <div class="field">
+                        <label for="hospital-id">Hospital ID</label>
+                        <input id="hospital-id" type="text" maxlength="128" autocomplete="off">
+                      </div>
+                      <div class="field">
+                        <label for="nhs-number">NHS number</label>
+                        <input id="nhs-number" type="text" maxlength="32" inputmode="numeric" autocomplete="off">
+                      </div>
+                      <div class="field">
+                        <label for="patient-dob">Date of birth</label>
+                        <input id="patient-dob" type="date">
+                      </div>
+                    </div>
+                    <div class="actions">
+                      <button class="button button-secondary" id="add-patient" type="button">Add to agenda</button>
+                    </div>
+                  </div>
+                </details>
+              </div>
             </div>
             <p class="discussion-selection" id="discussion-selection" aria-live="polite"></p>
             <p class="empty-copy" id="agenda-empty" hidden>No patients on the agenda yet.</p>
-            <ol class="agenda-list" id="agenda-list" aria-label="Patient agenda"></ol>
-            <div class="agenda-add surface-inset">
-              <div class="field-grid patient-fields">
-                <div class="field">
-                  <label for="patient-name">Patient name</label>
-                  <input id="patient-name" type="text" maxlength="255" autocomplete="off">
-                </div>
-                <div class="field">
-                  <label for="hospital-id">Hospital ID</label>
-                  <input id="hospital-id" type="text" maxlength="128" autocomplete="off">
-                </div>
-                <div class="field">
-                  <label for="nhs-number">NHS number</label>
-                  <input id="nhs-number" type="text" maxlength="32" inputmode="numeric" autocomplete="off">
-                </div>
-                <div class="field">
-                  <label for="patient-dob">Date of birth</label>
-                  <input id="patient-dob" type="date">
-                </div>
-              </div>
-              <div class="actions">
-                <button class="button button-secondary" id="add-patient" type="button">Add to agenda</button>
-              </div>
+            <div class="agenda-columns" aria-hidden="true">
+              <span>#</span><span>Patient / hospital ID</span><span>Clinical note</span><span>Discussion</span>
             </div>
+            <ol class="agenda-list" id="agenda-list" aria-label="Patient agenda"></ol>
           </section>
         </div>
         <div id="host-panel-notes" class="host-tab-panel" role="tabpanel" aria-labelledby="host-tab-notes" hidden>

@@ -2446,6 +2446,11 @@ def delete_transcripts(
         for transcript_id in sorted(unique_ids)
     }
     transcripts = [transcripts_by_id[transcript_id] for transcript_id in unique_ids]
+    return delete_locked_transcript_roots(db, owner=owner, transcripts=transcripts)
+
+
+def delete_locked_transcript_roots(db: Session, *, owner: User, transcripts: list[Transcript]) -> int:
+    """Shared root deletion mechanics; callers must hold owner/root locks."""
     deleting_transcript_ids = [transcript.id for transcript in transcripts]
     cleanup_job_ids = queue_retry_source_cleanup_for_transcripts(db, transcript_ids=deleting_transcript_ids)
     terminalize_attempts_for_transcripts(db, deleting_transcript_ids, utcnow())

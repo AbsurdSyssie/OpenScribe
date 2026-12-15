@@ -6,14 +6,14 @@
   <meta name="color-scheme" content="light">
   <title>MDT guest room · OpenScribe</title>
   <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/mdt-guest.css?v=20261214-workspace">
-  <script src="/static/js/mdt-guest.js?v=20261214-workspace" type="module"></script>
+  <link rel="stylesheet" href="/static/css/mdt-guest.css?v=20261215-layout">
+  <script src="/static/js/mdt-guest.js?v=20261215-layout" type="module"></script>
 </head>
 <body>
   <div class="guest-shell guest-prejoin" id="mdt-guest-app"
        data-transcript-id="{{ transcript_id }}"
        data-meeting-id="{{ meeting_id }}">
-    <header class="guest-header"><span class="brand">OpenScribe</span></header>
+    <header class="guest-header"><span class="brand">OpenScribe</span><span class="guest-role">MDT participant</span></header>
     <main>
       <div id="guest-prejoin-intro">
         <h1>MDT guest room</h1>
@@ -45,8 +45,8 @@
 
       <section class="surface" id="room-panel" aria-labelledby="room-heading" hidden>
         <div class="guest-meeting-head">
-          <h2 id="room-heading">MDT meeting</h2>
-          <p class="room-meta"><span id="room-state"></span></p>
+          <h1 id="room-heading">MDT meeting</h1>
+          <p class="room-meta" id="room-state"></p>
         </div>
         <section class="discussion-banner" aria-label="Current discussion">
           <div class="discussion-copy">
@@ -64,21 +64,26 @@
             <small>Viewing patient</small>
           </div>
         </section>
-        <fieldset class="microphone">
-          <legend>My microphone</legend>
-          <button class="button button-secondary" id="guest-microphone-button" type="button">Enable my microphone</button>
-          <p id="guest-microphone-feedback" role="status">Microphone off.</p>
-          <details>
-            <summary>Sharing this microphone?</summary>
-            <label for="guest-microphone-shared-names">Names to add before enabling (one per line)</label>
-            <textarea id="guest-microphone-shared-names" autocomplete="off" maxlength="7744"></textarea>
+        <section class="guest-capture-toolbar" aria-label="Recording and microphone status">
+          <div class="capture-state"><span class="capture-indicator" aria-hidden="true"></span><div><strong>Meeting recording</strong><p id="capture-summary">Status appears when you join.</p></div></div>
+          <fieldset class="microphone">
+            <legend>My microphone</legend>
+            <div class="microphone-control">
+              <button class="button button-secondary" id="guest-microphone-button" type="button">Enable my microphone</button>
+              <p id="guest-microphone-feedback" role="status">Microphone off.</p>
+            </div>
+            <details class="microphone-setup">
+              <summary>Shared microphone setup</summary>
+              <label for="guest-microphone-shared-names">Names to add before enabling (one per line)</label>
+              <textarea id="guest-microphone-shared-names" autocomplete="off" maxlength="7744"></textarea>
+            </details>
+          </fieldset>
+          <details class="room-activity">
+            <summary id="room-activity-heading">Audio activity and sharing</summary>
+            <p class="room-meta">Activity is microphone-level and does not identify who spoke.</p>
+            <p id="room-activity-status" class="room-meta">Activity indicators are unavailable.</p>
+            <ul id="room-activity-sources" class="room-activity-sources" aria-label="Room microphones"></ul>
           </details>
-        </fieldset>
-        <section class="room-activity" aria-labelledby="room-activity-heading">
-          <h3 id="room-activity-heading">Microphone activity</h3>
-          <p class="room-meta">Activity is microphone-level and does not identify who spoke.</p>
-          <p id="room-activity-status" class="room-meta">Activity indicators are unavailable.</p>
-          <ul id="room-activity-sources" class="room-activity-sources" aria-label="Room microphones"></ul>
         </section>
         <div class="guest-reading-toolbar">
           <button class="button button-secondary" id="toggle-agenda" type="button" aria-expanded="true" aria-controls="agenda-panel">Hide agenda</button>

@@ -18,6 +18,8 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
   const agendaNode = document.getElementById("agenda");
   const agendaEmpty = document.getElementById("agenda-empty");
   const roomState = document.getElementById("room-state");
+  const captureSummary = document.getElementById("capture-summary");
+  const captureToolbar = document.querySelector(".guest-capture-toolbar");
   const discussionSelection = document.getElementById("discussion-selection");
   const discussionName = document.getElementById("discussion-name");
   const discussionLabel = document.getElementById("discussion-label");
@@ -184,7 +186,7 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     previousPatient.disabled = index <= 0;
     nextPatient.disabled = index < 0 ? agendaEntries.length === 0 : index >= agendaEntries.length - 1;
     returnToDiscussion.hidden = followDiscussion || !discussionPatientId;
-    viewModeLabel.textContent = followDiscussion ? "Following current discussion" : "Viewing independently";
+    viewModeLabel.textContent = followDiscussion ? "FOLLOWING CURRENT DISCUSSION" : "VIEWING INDEPENDENTLY";
     for (const row of agendaNode.querySelectorAll("[data-patient-id]")) {
       row.classList.toggle("is-viewed", row.dataset.patientId === viewedPatientId);
       row.classList.toggle("is-discussion", row.dataset.patientId === discussionPatientId);
@@ -589,6 +591,9 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     };
     const captureStatus = captureLabels[projection.capture_state] || "capture status unavailable";
     roomState.textContent = `${projection.host_connected ? "Host connected" : "Host disconnected"} · ${captureStatus}`;
+    captureSummary.textContent = captureStatus;
+    captureToolbar.dataset.captureState = projection.capture_state || "unknown";
+    captureToolbar.dataset.hostConnected = String(projection.host_connected === true);
     const entries = Array.isArray(projection.agenda) ? projection.agenda : [];
     const selectedPatient = entries.find((entry) => entry.id === projection.selected_patient_id);
     let label = "";

@@ -26,6 +26,72 @@ def provider_feedback_page(live_audit_server):
         playwright.stop()
 
 
+@pytest.mark.parametrize("catalog", [["parakeet"], []], ids=["discovered-model", "manual-model"])
+def test_custom_stt_wizard_saves_exact_provider_model(provider_feedback_page, make_team, make_user, catalog):
+    page = provider_feedback_page
+    team = make_team(name="Custom STT model setup")
+    password = "synthetic-provider-feedback-password"
+    admin = make_user(
+        email="custom-stt-model-feedback@example.test", password=password,
+        is_system_admin=True, mfa_required=False, mfa_enabled=False,
+    )
+    calls = []
+
+    def handle_stt_config(route):
+        calls.append(route.request.post_data_json)
+        if route.request.url.endswith("/drafts"):
+            route.fulfill(json={
+                "config": {
+                    "id": "synthetic-stt-draft", "label": "Local STT",
+                    "provider_display_name": "Custom OpenAI-compatible",
+                    "base_url": "http://localhost:8010", "transcribe_path": "/v1/audio/transcriptions",
+                    "setup_status_label": "Setup incomplete",
+                },
+                "available_models": catalog,
+                "available_model_options": [{"id": model} for model in catalog],
+            })
+        else:
+            assert route.request.url.endswith("/synthetic-stt-draft/finalize")
+            route.fulfill(json={})
+
+    page.route("**/api/v1/stt-configs/**", handle_stt_config)
+    page.goto("/login", wait_until="domcontentloaded")
+    page.locator('input[name="email"]').fill(admin.email)
+    page.locator('input[name="password"]').fill(password)
+    page.locator('button[type="submit"]').click()
+    page.wait_for_url(re.compile(r".*/admin(?:/.*|\?.*)?$"))
+    page.goto(f"/admin?team_id={team.id}&team_tab=stt", wait_until="domcontentloaded")
+
+    page.locator("#add-stt-provider-button").click()
+    page.locator("#advanced-stt-toggle").click()
+    page.locator('[data-provider-choice="Custom OpenAI-compatible"]').click()
+    next_button = page.locator("#stt-wizard-next")
+    next_button.click()
+    page.locator("#stt-base-url").fill("http://localhost:8010/v1")
+    assert page.locator("#stt-api-key").get_attribute("required") is None
+    next_button.click()
+    page.get_by_role("heading", name="Provider check results").wait_for()
+    assert calls[0]["bearer_token"] is None
+    next_button.click()
+
+    model_select = page.locator("#stt-default-model")
+    manual_model = page.locator("#stt-manual-model")
+    if catalog:
+        assert model_select.locator("option").all_text_contents() == ["parakeet"]
+        assert manual_model.is_hidden()
+    else:
+        assert model_select.is_disabled()
+        assert manual_model.is_visible() and manual_model.is_enabled()
+        next_button.click()
+        assert page.locator("#stt-wizard-error").is_visible()
+        assert len(calls) == 1
+        manual_model.fill("parakeet")
+
+    next_button.click()
+    page.locator("#provider-save-notice").wait_for()
+    assert calls[1]["model_name"] == "parakeet"
+
+
 @pytest.mark.parametrize(
     ("kind", "tab", "button_id", "next_id", "cancel_id", "key_id"),
     [

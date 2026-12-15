@@ -20,8 +20,10 @@ from app.schemas.transcripts import EMIS_WORKING_NOTE_SECTION_KEYS
 from app.services.quotas import estimate_token_reservation
 from app.services.redaction import validate_redacted_output_placeholders
 from app.services.llm_adapters.runtime import generation_request_snapshot, request_output_token_cap
+from app.services.llm_adapters.types import GENERATION_OUTPUT_TOKEN_CAP
 from app.services.templates import (
     NOTE_GENERATION_DETAIL_GUIDANCE,
+    NOTE_GENERATION_LENGTH_GUIDANCE,
     NOTE_GENERATION_LENGTH_TOKEN_CAPS,
     _structured_section_definitions_snapshot,
 )
@@ -35,7 +37,6 @@ CONSULTATION_SPLIT_GENERATION_MAX_TEMPLATE_PROMPT_CHARS = 20_000
 CONSULTATION_SPLIT_GENERATION_MAX_TOPIC_TITLE_CHARS = 255
 CONSULTATION_SPLIT_GENERATION_MAX_TITLE_CHARS = 255
 CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP = 32
-CONSULTATION_SPLIT_GENERATION_CHARS_PER_OUTPUT_TOKEN = 4
 
 _PLAN_KEYS = frozenset({"intent_id", "analysis_id", "topics"})
 _PLAN_TOPIC_KEYS = frozenset({"topic_uuid", "title", "order", "is_primary", "disposition", "template"})
@@ -256,13 +257,13 @@ def split_generation_response_json_schema(topics: Sequence[SplitGenerationTopic]
     }
 
 
-def _validate_note_options(value: object) -> tuple[dict[str, str], int]:
+def _validate_note_options(value: object) -> dict[str, str]:
     options = _exact_mapping(value, _NOTE_OPTION_KEYS)
     length = options["note_generation_length"]
     detail = options["llm_detail_level"]
-    if length not in NOTE_GENERATION_LENGTH_TOKEN_CAPS or detail not in NOTE_GENERATION_DETAIL_GUIDANCE:
+    if length not in NOTE_GENERATION_LENGTH_GUIDANCE or detail not in NOTE_GENERATION_DETAIL_GUIDANCE:
         raise _invalid_input()
-    return {"note_generation_length": length, "llm_detail_level": detail}, NOTE_GENERATION_LENGTH_TOKEN_CAPS[length]
+    return {"note_generation_length": length, "llm_detail_level": detail}
 
 
 def _validate_template(value: object) -> tuple[dict[str, object], tuple[str, ...], str]:
@@ -372,7 +373,7 @@ def _validated_plan(value: object, *, note_options: object) -> tuple[list[dict[s
     raw_topics = plan["topics"]
     if not isinstance(raw_topics, list) or not 2 <= len(raw_topics) <= CONSULTATION_SPLIT_MAX_TOPICS:
         raise _invalid_input()
-    options, per_note_cap = _validate_note_options(note_options)
+    options = _validate_note_options(note_options)
     seen: set[UUID] = set()
     boundaries: list[dict[str, object]] = []
     requested: list[SplitGenerationTopic] = []
@@ -394,13 +395,11 @@ def _validated_plan(value: object, *, note_options: object) -> tuple[list[dict[s
         }
         if disposition == "separate_note":
             material, section_keys, mode = _validate_template(topic["template"])
-            output_cap = per_note_cap
             requested.append(
                 SplitGenerationTopic(
                     topic_uuid=topic_uuid,
                     mode=mode,
                     section_keys=section_keys,
-                    max_content_chars=output_cap * CONSULTATION_SPLIT_GENERATION_CHARS_PER_OUTPUT_TOKEN,
                 )
             )
             boundary["template"] = material
@@ -418,6 +417,7 @@ def prepare_split_generation_request(
     clinical_snapshot: Mapping[str, Any],
     confirmed_plan: Mapping[str, Any],
     note_options_snapshot: Mapping[str, Any],
+    legacy_length_budget: bool = False,
 ) -> PreparedSplitGenerationRequest:
     """Build one deterministic bundled request from decrypted confirmation snapshots.
 
@@ -431,32 +431,32 @@ def prepare_split_generation_request(
             clinical_snapshot=clinical_snapshot,
             confirmed_plan=confirmed_plan,
             note_options_snapshot=note_options_snapshot,
+            legacy_length_budget=legacy_length_budget,
         )
     return _prepare_legacy_split_generation_request(
         source_snapshot=source_snapshot,
         clinical_snapshot=clinical_snapshot,
         confirmed_plan=confirmed_plan,
         note_options_snapshot=note_options_snapshot,
+        legacy_length_budget=legacy_length_budget,
     )
 
 
 def _prepare_legacy_split_generation_request(
     *, source_snapshot: Mapping[str, Any], clinical_snapshot: Mapping[str, Any],
     confirmed_plan: Mapping[str, Any], note_options_snapshot: Mapping[str, Any],
+    legacy_length_budget: bool,
 ) -> PreparedSplitGenerationRequest:
-    """Keep the historical provider request byte-stable for accepted batches."""
+    """Compile the original topic-plan format, including queued legacy requests."""
     sources = _validate_sources(source_snapshot)
     hints = _validate_clinical(clinical_snapshot)
     boundaries, requested, options = _validated_plan(confirmed_plan, note_options=note_options_snapshot)
     topic_by_uuid = {str(topic.topic_uuid): topic for topic in requested}
-    requested_payload = [
-        {
-            **boundary,
-            "output_token_cap": NOTE_GENERATION_LENGTH_TOKEN_CAPS[options["note_generation_length"]],
-        }
-        for boundary in boundaries
-        if boundary["topic_uuid"] in topic_by_uuid
-    ]
+    requested_payload = [dict(boundary) for boundary in boundaries if boundary["topic_uuid"] in topic_by_uuid]
+    length = options["note_generation_length"]
+    if legacy_length_budget:
+        for topic in requested_payload:
+            topic["output_token_cap"] = NOTE_GENERATION_LENGTH_TOKEN_CAPS[length]
     user_payload = {
         "sources": sources,
         "clinical_nlp_hints": hints,
@@ -488,10 +488,14 @@ def _prepare_legacy_split_generation_request(
             "from context, do not assume exactly two speakers, and preserve uncertainty where "
             "the attribution is unclear."
         )
-    output_token_cap = (
-        sum(NOTE_GENERATION_LENGTH_TOKEN_CAPS[options["note_generation_length"]] for _ in requested)
-        + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
-    )
+    output_token_cap = GENERATION_OUTPUT_TOKEN_CAP
+    if legacy_length_budget:
+        output_token_cap = (
+            len(requested) * NOTE_GENERATION_LENGTH_TOKEN_CAPS[length]
+            + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
+        )
+    else:
+        system_message += f" Preferred length for each note: {NOTE_GENERATION_LENGTH_GUIDANCE[length]}"
     schema = split_generation_response_json_schema(requested)
     request_body: dict[str, object] = {
         "messages": [
@@ -525,7 +529,7 @@ def _validated_grouped_plan(
         raise _invalid_input()
     if not isinstance(ignored, list):
         raise _invalid_input()
-    options, per_note_cap = _validate_note_options(note_options)
+    options = _validate_note_options(note_options)
     seen: set[UUID] = set()
     all_problem_titles: set[str] = set()
     boundaries: list[dict[str, object]] = []
@@ -559,7 +563,6 @@ def _validated_grouped_plan(
         material, section_keys, mode = _validate_template(note["template"])
         requested.append(SplitGenerationTopic(
             topic_uuid=topic_uuid, mode=mode, section_keys=section_keys,
-            max_content_chars=per_note_cap * CONSULTATION_SPLIT_GENERATION_CHARS_PER_OUTPUT_TOKEN,
         ))
         boundaries.append({
             "topic_uuid": str(topic_uuid), "order": index, "is_primary": is_primary,
@@ -582,6 +585,7 @@ def _validated_grouped_plan(
 def _prepare_grouped_split_generation_request(
     *, source_snapshot: Mapping[str, Any], clinical_snapshot: Mapping[str, Any],
     confirmed_plan: Mapping[str, Any], note_options_snapshot: Mapping[str, Any],
+    legacy_length_budget: bool,
 ) -> PreparedSplitGenerationRequest:
     """Compile frozen note tiles into the existing per-output UUID contract."""
     sources = _validate_sources(source_snapshot)
@@ -601,14 +605,16 @@ def _prepare_grouped_split_generation_request(
             validate_redacted_output_placeholders(title, phi_index=phi_index)
     except (AppError, KeyError, TypeError, ValueError):
         raise _invalid_input() from None
+    length = options["note_generation_length"]
+    notes = [dict(boundary) for boundary in boundaries]
+    if legacy_length_budget:
+        for note in notes:
+            note["output_token_cap"] = NOTE_GENERATION_LENGTH_TOKEN_CAPS[length]
     user_payload = {
         "sources": sources,
         "clinical_nlp_hints": hints,
         "note_options": options,
-        "notes": [
-            {**boundary, "output_token_cap": NOTE_GENERATION_LENGTH_TOKEN_CAPS[options["note_generation_length"]]}
-            for boundary in boundaries
-        ],
+        "notes": notes,
         "sibling_boundaries": [
             {key: boundary[key] for key in (
                 "topic_uuid", "order", "is_primary", "include_unassigned_source", "problem_scope",
@@ -640,9 +646,14 @@ def _prepare_grouped_split_generation_request(
             "from context, do not assume exactly two speakers, and preserve uncertainty where "
             "the attribution is unclear."
         )
-    output_token_cap = sum(
-        NOTE_GENERATION_LENGTH_TOKEN_CAPS[options["note_generation_length"]] for _ in requested
-    ) + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
+    output_token_cap = GENERATION_OUTPUT_TOKEN_CAP
+    if legacy_length_budget:
+        output_token_cap = (
+            len(requested) * NOTE_GENERATION_LENGTH_TOKEN_CAPS[length]
+            + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
+        )
+    else:
+        system_message += f" Preferred length for each note: {NOTE_GENERATION_LENGTH_GUIDANCE[length]}"
     schema = split_generation_response_json_schema(requested)
     request_body: dict[str, object] = {
         "messages": [
@@ -668,6 +679,7 @@ def prepare_split_generation_recovery_request(
     previous_note_redacted: str = "",
     steering_text_redacted: str = "",
     legacy_provider_schema: bool = False,
+    legacy_length_budget: bool = False,
 ) -> PreparedSplitGenerationRequest:
     """Build a targeted recovery request from immutable batch snapshots.
 
@@ -680,6 +692,7 @@ def prepare_split_generation_recovery_request(
         clinical_snapshot=clinical_snapshot,
         confirmed_plan=confirmed_plan,
         note_options_snapshot=note_options_snapshot,
+        legacy_length_budget=legacy_length_budget,
     )
     failed = tuple(failed_topic_uuids)
     if not failed or len(set(failed)) != len(failed):
@@ -717,21 +730,11 @@ def prepare_split_generation_recovery_request(
     user_message = _canonical_json(payload)
     if len(user_message) > CONSULTATION_SPLIT_GENERATION_MAX_PROMPT_CHARS:
         raise _input_too_large()
-    separate_count = (
-        len(confirmed_plan.get("notes", [])) if grouped else len([
-            item for item in payload["sibling_boundaries"] if item.get("disposition") == "separate_note"
-        ])
-    )
-    original_cap = body.get("max_output_tokens")
-    if not isinstance(original_cap, int) or original_cap <= 0 or separate_count < 1:
-        raise _invalid_input()
-    # Every confirmed topic uses the same length preference, so the immutable
-    # initial cap divides exactly into per-topic allowances.
-    note_output_cap = original_cap - CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
-    per_topic_cap, remainder = divmod(note_output_cap, separate_count)
-    if remainder or per_topic_cap < 1:
-        raise _invalid_input()
-    output_cap = per_topic_cap * len(requested) + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
+    output_cap = prepared.output_token_cap
+    if legacy_length_budget:
+        options = _validate_note_options(note_options_snapshot)
+        per_topic_cap = NOTE_GENERATION_LENGTH_TOKEN_CAPS[options["note_generation_length"]]
+        output_cap = per_topic_cap * len(requested) + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
     system_message = str(body["messages"][0]["content"])
     if grouped:
         system_message += (
@@ -772,7 +775,6 @@ def prepare_split_generation_recovery_request(
             topic_uuid=topic_uuid,
             mode=mode,
             section_keys=section_keys,
-            max_content_chars=per_topic_cap * CONSULTATION_SPLIT_GENERATION_CHARS_PER_OUTPUT_TOKEN,
         ))
     recovery_schema = (
         prepared.response_json_schema

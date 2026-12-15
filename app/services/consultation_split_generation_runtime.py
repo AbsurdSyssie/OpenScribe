@@ -635,34 +635,37 @@ def _prepared(db: Session, execution_id: UUID) -> tuple[_Work, LlmProviderSnapsh
         clinical = read_split_batch_json(db, work.owner, batch=work.batch, field="clinical_snapshot_encrypted") or {}
         plan = read_split_batch_json(db, work.owner, batch=work.batch, field="confirmed_plan_encrypted") or {}
         options = read_split_batch_json(db, work.owner, batch=work.batch, field="note_options_snapshot_encrypted") or {}
-        if work.execution.attempt_no == 1:
-            prepared = prepare_split_generation_request(source_snapshot=source, clinical_snapshot=clinical, confirmed_plan=plan, note_options_snapshot=options)
-        else:
+        is_recovery = work.execution.attempt_no > 1
+        if is_recovery:
             failed = [topic.topic_uuid for topic in work.topics if topic.disposition is ConsultationSplitTopicDisposition.separate_note and work.outcomes[topic.id].status is ConsultationSplitTopicOutcomeStatus.failed]
             siblings = {topic.topic_uuid: read_split_topic_outcome_output(db, work.owner, outcome=work.outcomes[topic.id])
                         for topic in work.topics if work.outcomes[topic.id].status is ConsultationSplitTopicOutcomeStatus.validated}
-            prepared = prepare_split_generation_recovery_request(source_snapshot=source, clinical_snapshot=clinical, confirmed_plan=plan, note_options_snapshot=options, failed_topic_uuids=failed, accepted_sibling_outputs=siblings)
-        request = split_generation_request_snapshot(
-            prepared, adapter_kind=config.adapter_kind, model=provider.model, user_id=work.owner.id,
-        )
+
+        def build_request(*, legacy_length_budget: bool = False, legacy_provider_schema: bool = False):
+            inputs = {
+                "source_snapshot": source, "clinical_snapshot": clinical,
+                "confirmed_plan": plan, "note_options_snapshot": options,
+                "legacy_length_budget": legacy_length_budget,
+            }
+            if is_recovery:
+                prepared = prepare_split_generation_recovery_request(
+                    **inputs, failed_topic_uuids=failed, accepted_sibling_outputs=siblings,
+                    legacy_provider_schema=legacy_provider_schema,
+                )
+            else:
+                prepared = prepare_split_generation_request(**inputs)
+            return split_generation_request_snapshot(
+                prepared, adapter_kind=config.adapter_kind, model=provider.model, user_id=work.owner.id,
+            )
+
         stored_request = read_split_execution_json(db, work.owner, execution=work.execution, field="request_payload_encrypted")
-        if request != stored_request and work.execution.attempt_no > 1:
-            # Jobs queued before the recovery-schema tightening froze the
-            # initial broad schema. Reconstruct that one exact legacy request
-            # from the immutable batch snapshots; never trust its stored schema
-            # as input. New queue winners always use the narrowed schema.
-            legacy_prepared = prepare_split_generation_recovery_request(
-                source_snapshot=source, clinical_snapshot=clinical,
-                confirmed_plan=plan, note_options_snapshot=options,
-                failed_topic_uuids=failed, accepted_sibling_outputs=siblings,
-                legacy_provider_schema=True,
-            )
-            legacy_request = split_generation_request_snapshot(
-                legacy_prepared, adapter_kind=config.adapter_kind,
-                model=provider.model, user_id=work.owner.id,
-            )
-            if legacy_request == stored_request:
-                request = legacy_request
+        request = build_request()
+        if request != stored_request:
+            # Previously accepted work retains its exact prompt, completion
+            # limit and reservation, including older broad recovery schemas.
+            request = build_request(legacy_length_budget=True)
+            if request != stored_request and is_recovery:
+                request = build_request(legacy_length_budget=True, legacy_provider_schema=True)
         if request != stored_request: raise AppError(422, "invalid", "invalid")
     except (AppError, UnicodeDecodeError, KeyError, TypeError):
         return _terminal(db, work, "consultation_split_provider_binding_invalid", submitted=False)

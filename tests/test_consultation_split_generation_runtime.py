@@ -2282,7 +2282,7 @@ def test_verifier_recoverable_response_is_cascaded_by_expired_transcript_without
     assert response_marker not in caplog.text
 
 
-@pytest.mark.parametrize("snapshot_schema", ["legacy_exact", "tampered"])
+@pytest.mark.parametrize("snapshot_schema", ["legacy_broad", "legacy_narrow", "tampered"])
 def test_recovery_reconstructs_only_exact_legacy_schema_and_rejects_tampering(
     db_session, make_user, make_llm_config, make_llm_selection, make_template,
     monkeypatch, snapshot_schema,
@@ -2313,7 +2313,7 @@ def test_recovery_reconstructs_only_exact_legacy_schema_and_rejects_tampering(
     request = read_split_execution_json(
         db_session, owner, execution=execution, field="request_payload_encrypted",
     )
-    if snapshot_schema == "legacy_exact":
+    if snapshot_schema != "tampered":
         from app.services.consultation_split_generation import (
             prepare_split_generation_recovery_request,
             split_generation_request_snapshot,
@@ -2343,7 +2343,8 @@ def test_recovery_reconstructs_only_exact_legacy_schema_and_rejects_tampering(
             note_options_snapshot=read_split_batch_json(db_session, owner, batch=batch, field="note_options_snapshot_encrypted"),
             failed_topic_uuids=[topic.topic_uuid for topic in failed_topics],
             accepted_sibling_outputs=accepted_siblings,
-            legacy_provider_schema=True,
+            legacy_provider_schema=snapshot_schema == "legacy_broad",
+            legacy_length_budget=True,
         )
         request = split_generation_request_snapshot(
             legacy_prepared, adapter_kind=LlmAdapterKind.gemini_enterprise,
@@ -2358,7 +2359,7 @@ def test_recovery_reconstructs_only_exact_legacy_schema_and_rejects_tampering(
     db_session.commit()
 
     provider_calls = []
-    if snapshot_schema == "legacy_exact":
+    if snapshot_schema != "tampered":
         _execution, batch, _attempt, outcomes = _rows(db_session, execution.id)
         from app.services.consultation_splits import read_split_batch_topic_template_snapshot
 

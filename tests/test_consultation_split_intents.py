@@ -565,7 +565,8 @@ def test_one_note_worker_uses_immutable_template_and_preference_snapshot(
     processed = process_generated_document(db_session, document_id=document.id)
 
     assert processed.status.value == "ready"
-    assert captured_request["max_completion_tokens"] == template_service.NOTE_GENERATION_LENGTH_TOKEN_CAPS["long"]
+    assert captured_request["max_completion_tokens"] == 30_000
+    assert template_service.NOTE_GENERATION_LENGTH_GUIDANCE["long"] in captured_request["messages"][0]["content"]
     request_text = "\n".join(message["content"] for message in captured_request["messages"])
     assert "Submitted structured instruction" in request_text
     assert "Submitted history" in request_text

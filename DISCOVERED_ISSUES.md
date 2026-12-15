@@ -1,5 +1,25 @@
 # Discovered issues
 
+### STT-OPENAI-REALTIME — 2026-12-15
+
+- Future stretch goal. Add opt-in OpenAI Realtime WebSocket transcription for compatible STT providers.
+- Discovery baseline `6d698c66` plus the custom STT discovery changes. A local Parakeet server accepted 16 kHz mono PCM over `/v1/realtime`. Two synthetic turns on one socket each returned an acknowledgement and a final transcript with the matching item ID after an explicit commit. Neither produced text before commit.
+- Locations `app/web/transcribe_workspace.py::_deepgram_stream_capable`, `app/routes/deepgram_live.py::_preflight`, `app/services/transcript_streaming.py`, and the live-attempt constraints in `app/models.py`. Custom STT currently uses speech-triggered WAV uploads. The live WebSocket and its accounting are specific to Deepgram.
+- Deferred because a second live transport needs an explicit session and accounting contract. Define capability selection, the saved provider and model snapshot, turn-to-audio binding, quota attribution, and reconnect and gap recovery before enabling it. Keep the owner-only transcript lifecycle and the existing chunked capture option.
+
+### ADMIN-MODEL-OUTPUT-TOKEN-CAP — 2026-12-15
+
+- Discovery baseline `6d698c66`. Strata truncated Template note generation at the previous 3,200-token Long ceiling. Reasoning and the final note share the provider's completion budget.
+- Locations `app/services/templates.py` and `app/services/llm_adapters/types.py`. New writing requests use a common 30,000-token ceiling. Different models may need different headroom for a complete response.
+- Follow-up. Let a system administrator set a maximum completion budget per team and provider, with per-model overrides. Use the effective value in the accepted request snapshot and quota reservation. Keep note-length guidance independent and consider separate reasoning controls where supported.
+
+### SPLIT-INTENT-TRANSFER-ADMISSION-AUTOFLUSH — 2026-12-15
+
+- Discovery baseline `6d698c66`. The split intent test `test_continue_rejects_unflushed_target_intent_changes_with_default_autoflush` fails on both that commit and the writing-budget change.
+- Location `app/services/consultation_split_intents.py`, `continue_consultation_split_intent_as_one_note`. `assert_owner_transfer_admission_open` executes before the `db.no_autoflush` block that inspects the target intent for unsaved changes.
+- Impact. The transfer admission lookup can flush a caller's pending intent mutation before the dirty-intent guard detects it. The regression test observes that the service does not raise `consultation_split_intent_dirty`.
+- Follow-up. Prevent autoflush during the preflight admission query while preserving the owner-transfer guard and lock order. This is outside the writing-budget change.
+
 ### ADMIN-QUOTAS-REFLOW-1024 — 2026-11-26
 
 - Discovery baseline: `f91a12c` plus existing admin usage changes in the working tree.

@@ -71,8 +71,8 @@ Only one pending revision may exist for a saved provider. A concurrent attempt
 returns a safe `409 conflict`; when the pending draft still exists, the response
 includes its ID so the admin can resume or discard it. If it has already been
 removed, reload the provider and retry. OpenScribe does not discard drafts
-automatically. Custom
-REST/OpenAPI uses no authentication when no key is configured. Removing an
+automatically. Custom REST/OpenAPI and Custom OpenAI-compatible use no
+authentication when no key is configured. Removing an
 existing bearer key requires the explicit **Remove
 saved key** action; a blank field cannot silently remove it. If inspection
 falls back to built-in models or cannot verify the credential, Test reports an
@@ -111,11 +111,9 @@ Preset and adapter are related but not interchangeable: preset is the management
 
 ### OpenAI-compatible REST
 
-- known `/v1/audio/transcriptions` multipart contract;
-- intended for private/vendor endpoints implementing the OpenAI transcription shape;
-- model is required;
-- bearer auth can be optional for self-hosted providers;
-- no OpenAPI discovery is required to define the runtime contract.
+- The preset uses `POST /v1/audio/transcriptions` with multipart fields `file` and `model`, and reads the JSON `text` field. Enter the base URL with or without a trailing `/v1`.
+- Setup requests `GET /v1/models` using the configured bearer key, if any. Choose an exact ID from the returned catalog, or enter the ID if the catalog is empty or unavailable. HTTP 401 and 403 stop inspection so the administrator can correct the credential.
+- OpenScribe tests the selected model with packaged synthetic speech before finalizing the setup. A failed probe leaves the draft unavailable for selection. The known transcription contract works without an OpenAPI document.
 
 ### Deepgram
 
@@ -146,7 +144,7 @@ Selecting the EU endpoint controls routing but is not, by itself, evidence that 
 - OpenAPI documents are schema-validated and local references are dereferenced before inference;
 - the administrator confirms saved request/response mapping fields;
 - runtime never re-infers provider shape from the live document; it uses the persisted contract;
-- manual save-and-inspect validates the runtime contract with a bundled synthetic sample before finalization.
+- manual save-and-inspect validates the runtime contract with the configured synthetic sample before finalization.
 
 ## Stored metadata
 
@@ -231,7 +229,7 @@ System administrators can run a saved-config diagnostic from the admin workspace
 - does not create a user transcript or ingestion job;
 - does not reveal the credential.
 
-Before running the diagnostic, add a synthetic, non-patient WAV file at `tests/example_audio.wav`; Git ignores this local file. If it is missing, the diagnostic fails before it reads credentials or calls the provider. Returned sample transcript text is test-fixture output, not user content, but it should still be handled as diagnostic data and not copied into public logs/issues unnecessarily.
+For this saved-provider diagnostic, add a synthetic, non-patient WAV file at `tests/example_audio.wav`. Git ignores this local file. If it is missing, the diagnostic fails before reading credentials or calling the provider. The Custom OpenAI-compatible setup check uses its own packaged synthetic clip. Treat the returned sample transcript as diagnostic data and keep it out of public logs and issues.
 
 ## API boundary
 

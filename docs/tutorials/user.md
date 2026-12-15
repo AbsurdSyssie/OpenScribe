@@ -130,7 +130,7 @@ Set these under **Preferences** before you create a note:
 - approximate length (`short`, `normal`, `long`);
 - detail level.
 
-OpenAI-compatible/Ollama adapters map length to bounded output caps. Gemini currently saves/snapshots the preference but uses its fixed provider ceiling; length is not a guarantee of exact output size.
+Length guides the model toward about one page for Short, two for Normal, or four for Long. The model may write more to preserve clinically relevant information. New writing requests have a separate 30,000-token completion ceiling, which includes reasoning on providers that count it as completion output.
 
 These settings apply to future note requests. Choose the template in the transcriber workspace.
 

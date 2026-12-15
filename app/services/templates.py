@@ -113,6 +113,7 @@ from app.services.llm_backup_policy import (
 from app.services.llm_adapters import LlmGenerationRequest
 from app.services.llm_adapters import runtime as llm_runtime
 from app.services.llm_adapters.runtime import validate_provider_snapshot_for_config
+from app.services.llm_adapters.types import GENERATION_OUTPUT_TOKEN_CAP
 from app.services.llm_credentials import resolve_generation_credential
 from app.services.provider_errors import safe_provider_error_code
 from app.services.json_validation import DuplicateJsonKeyError, reject_duplicate_json_keys
@@ -190,6 +191,7 @@ REGENERATION_PREVIOUS_NOTE_MARKER = "\n\nPrevious clinician-edited draft to revi
 SPLIT_REGENERATION_SNAPSHOT_KEY = "_openscribe_split_note_regeneration"
 PERSISTED_SPLIT_NOTE_TITLE = "Consultation split note"
 NOTE_GENERATION_OPTIONS_SNAPSHOT_KEY = "_openscribe_note_generation_options"
+GENERATION_OUTPUT_TOKEN_CAP_SNAPSHOT_KEY = "_openscribe_generation_output_token_cap"
 GENERATION_WAIT_FOR_TRANSCRIPT_SNAPSHOT_KEY = "_openscribe_wait_for_transcript"
 DEFAULT_NOTE_GENERATION_LENGTH = "normal"
 DEFAULT_LLM_DETAIL_LEVEL = "balanced"
@@ -201,6 +203,7 @@ GENERATION_WAIT_FOR_TRANSCRIPT_TIMEOUT_SECONDS = int(
 GENERATION_RESERVATION_VALIDITY_SECONDS = GENERATION_WAIT_FOR_TRANSCRIPT_TIMEOUT_SECONDS + 600
 GENERATION_PROVIDER_DEADLINE_SECONDS = 150
 HALLUCINATION_CHECK_PROVIDER_DEADLINE_SECONDS = 30
+# Legacy queued writing and the separate checker still use these limits.
 NOTE_GENERATION_LENGTH_TOKEN_CAPS = {
     "short": 800,
     "normal": 1600,
@@ -210,6 +213,11 @@ NOTE_GENERATION_LENGTH_EDIT_CAPS = {
     "short": 20,
     "normal": 50,
     "long": 100,
+}
+NOTE_GENERATION_LENGTH_GUIDANCE = {
+    "short": "Aim for a note of about one page. Preserve clinically relevant information even if the note needs to be longer.",
+    "normal": "Aim for a note of about two pages. Preserve clinically relevant information even if the note needs to be longer.",
+    "long": "Aim for a note of about four pages. Preserve clinically relevant information even if the note needs to be longer.",
 }
 GPT_OSS_CHECKER_MIN_COMPLETION_TOKENS = 4000
 OLLAMA_STREAM_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -311,17 +319,11 @@ def _note_generation_output_token_cap(options: NoteGenerationOptions) -> int:
     return NOTE_GENERATION_LENGTH_TOKEN_CAPS.get(options["note_generation_length"], NOTE_GENERATION_LENGTH_TOKEN_CAPS[DEFAULT_NOTE_GENERATION_LENGTH])
 
 
-def _provider_output_token_cap(
-    *,
-    adapter_kind: LlmAdapterKind,
-    model: str,
-    nominal_cap: int,
-) -> int:
-    return llm_runtime.provider_output_token_cap(
-        adapter_kind=adapter_kind,
-        model=model,
-        nominal_cap=nominal_cap,
-    )
+def _accepted_generation_output_token_cap(document: GeneratedDocument) -> int | None:
+    """Read the cap reserved at acceptance, if this job uses the new budget."""
+    snapshot = document.generation_snapshot_json
+    cap = snapshot.get(GENERATION_OUTPUT_TOKEN_CAP_SNAPSHOT_KEY) if isinstance(snapshot, dict) else None
+    return cap if type(cap) is int and cap > 0 else None
 
 
 def _note_generation_detail_guidance(options: NoteGenerationOptions) -> str:
@@ -4038,6 +4040,13 @@ def _run_hallucination_check(
         )
         return title, sections, HallucinationCheckStatus.skipped_config_invalid, None
 
+    # Older accepted jobs retain the checker limits implied by their length
+    # preference. For new work that preference guides writing only.
+    if _accepted_generation_output_token_cap(document) is not None:
+        note_generation_options = {
+            **note_generation_options,
+            "note_generation_length": DEFAULT_NOTE_GENERATION_LENGTH,
+        }
     edit_cap = _hallucination_check_edit_cap(note_generation_options)
     output_token_cap = _note_generation_output_token_cap(note_generation_options)
     runtime_credential = None
@@ -4922,16 +4931,23 @@ def _flush_generated_document_with_quota(
     Composition callers own the surrounding transaction.  Credential
     resolution remains exclusively in the ordinary generation worker.
     """
-    nominal_output_cap = (
-        _note_generation_output_token_cap(_note_generation_options_from_document(db, document=document))
-        if document.generator_type is GeneratedDocumentGeneratorType.template
-        else 1600
-    )
-    output_cap = _provider_output_token_cap(
-        adapter_kind=config.adapter_kind,
-        model=document.model_used or config.model_name or "",
-        nominal_cap=nominal_output_cap,
-    )
+    if transcript.is_mdt:
+        nominal_output_cap = (
+            _note_generation_output_token_cap(_note_generation_options_from_document(db, document=document))
+            if document.generator_type is GeneratedDocumentGeneratorType.template
+            else 1600
+        )
+        output_cap = llm_runtime.provider_output_token_cap(
+            adapter_kind=config.adapter_kind,
+            model=document.model_used or config.model_name or "",
+            nominal_cap=nominal_output_cap,
+        )
+    else:
+        output_cap = GENERATION_OUTPUT_TOKEN_CAP
+        document.generation_snapshot_json = {
+            **(document.generation_snapshot_json or {}),
+            GENERATION_OUTPUT_TOKEN_CAP_SNAPSHOT_KEY: output_cap,
+        }
     reserved_units = estimate_token_reservation(
         _initial_generation_reservation_strings(
             db, document=document, transcript=transcript,
@@ -6797,6 +6813,7 @@ def _split_regeneration_contract(
     template_snapshot: dict[str, object],
     previous_note_redacted: str,
     steering_text_redacted: str,
+    legacy_length_budget: bool,
 ):
     """Build the one-topic request from the confirmed bundle's frozen data."""
     # The pure split helper validates every source, topic boundary, template,
@@ -6847,6 +6864,7 @@ def _split_regeneration_contract(
         accepted_sibling_outputs={},
         previous_note_redacted=previous_note_redacted,
         steering_text_redacted=steering_text_redacted,
+        legacy_length_budget=legacy_length_budget,
     )
     return prepared, SplitGenerationTopic(
         topic_uuid=topic.topic_uuid,
@@ -6923,6 +6941,7 @@ def _process_split_regenerated_document(
         template_snapshot=template_snapshot,
         previous_note_redacted=previous_note_redacted,
         steering_text_redacted=steering_text_redacted,
+        legacy_length_budget=_accepted_generation_output_token_cap(document) is None,
     )
     messages = prepared.request_body.get("messages")
     if (
@@ -6974,7 +6993,7 @@ def _process_split_regenerated_document(
             llm_request_payload=request_body,
             system_message=messages[0]["content"],
             user_message=messages[1]["content"],
-            output_token_cap=prepared.output_token_cap,
+            output_token_cap=_request_output_token_cap(request_body),
         )
     else:
         backup_config, backup_adapter, backup_base_url, _, backup_provider_config, _ = preflight_backup
@@ -7308,11 +7327,12 @@ def _process_generated_document_impl(db: Session, *, document_id: UUID) -> Gener
             diarised_transcript = True
 
         adapter_kind = LlmAdapterKind(document.llm_adapter_kind or config.adapter_kind.value)
-        output_token_cap: int | None = None
+        accepted_output_token_cap = _accepted_generation_output_token_cap(document)
+        output_token_cap = accepted_output_token_cap
         response_json_schema: dict[str, object] | None = None
         if document.generator_type is GeneratedDocumentGeneratorType.template:
             note_generation_options = _note_generation_options_from_document(db, document=document)
-            output_token_cap = _note_generation_output_token_cap(note_generation_options)
+            output_token_cap = accepted_output_token_cap or _note_generation_output_token_cap(note_generation_options)
             detail_guidance = _note_generation_detail_guidance(note_generation_options)
             working_note_text = _redacted_working_note_text_for_document(
                 db,
@@ -7404,6 +7424,9 @@ def _process_generated_document_impl(db: Session, *, document_id: UUID) -> Gener
                     steering_text=steering_text,
                     diarised_transcript=diarised_transcript,
                 )
+            if accepted_output_token_cap is not None:
+                length_guidance = NOTE_GENERATION_LENGTH_GUIDANCE[note_generation_options["note_generation_length"]]
+                system_message = f"{system_message} {length_guidance}"
         elif document.generator_type is GeneratedDocumentGeneratorType.followup:
             working_note_text = _redacted_working_note_text_for_document(
                 db,

@@ -2,6 +2,9 @@ from dataclasses import dataclass
 from typing import Mapping
 
 
+GENERATION_OUTPUT_TOKEN_CAP = 30_000
+
+
 @dataclass(frozen=True, slots=True)
 class LlmGenerationRequest:
     model: str

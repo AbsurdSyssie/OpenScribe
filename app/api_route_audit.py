@@ -327,7 +327,7 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
         "POST",
         "/api/v1/stt-configs/inspect",
         AccessTier.system_admin,
-        json_body=_json(team_id=PLACEHOLDER_UUID, adapter_kind="openai_compatible_rest", base_url="http://127.0.0.1:9000", bearer_token="secret"),
+        json_body=_json(team_id=PLACEHOLDER_UUID, adapter_kind="openai_compatible_rest", base_url="http://127.0.0.1:9000/v1"),
     ),
     AuditCase("POST", f"/api/v1/stt-configs/{PLACEHOLDER_UUID}/inspect", AccessTier.system_admin),
     AuditCase(
@@ -336,17 +336,16 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
         AccessTier.system_admin,
         json_body=_json(
             team_id=PLACEHOLDER_UUID,
-            provider_preset="openai",
+            provider_preset="custom_openai_compatible",
             label="Audit STT Draft",
-            base_url="https://api.openai.com/v1",
-            bearer_token="secret",
+            base_url="http://127.0.0.1:9000/v1",
         ),
     ),
     AuditCase(
         "POST",
         f"/api/v1/stt-configs/{PLACEHOLDER_UUID}/finalize",
         AccessTier.system_admin,
-        json_body=_json(team_id=PLACEHOLDER_UUID, label="Audit STT", model_name="whisper-1", is_active=True),
+        json_body=_json(team_id=PLACEHOLDER_UUID, label="Audit STT", model_name="test-stt-model", is_active=True),
     ),
     AuditCase(
         "POST",

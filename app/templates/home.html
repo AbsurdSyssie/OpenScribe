@@ -210,9 +210,9 @@
 <span class="preference-field-label">Length</span>
 <select name="note_generation_length">
 {% set home_note_length = user_app_preferences_json.get('note_generation_length', 'normal') %}
-<option value="short" {% if home_note_length == 'short' %}selected{% endif %}>Short (up to ~1 page)</option>
-<option value="normal" {% if home_note_length == 'normal' %}selected{% endif %}>Normal (up to ~2 pages)</option>
-<option value="long" {% if home_note_length == 'long' %}selected{% endif %}>Long (up to ~4 pages)</option>
+<option value="short" {% if home_note_length == 'short' %}selected{% endif %}>Short (about 1 page)</option>
+<option value="normal" {% if home_note_length == 'normal' %}selected{% endif %}>Normal (about 2 pages)</option>
+<option value="long" {% if home_note_length == 'long' %}selected{% endif %}>Long (about 4 pages)</option>
 </select>
 </label>
 <label>

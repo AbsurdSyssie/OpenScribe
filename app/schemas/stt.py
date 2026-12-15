@@ -370,6 +370,7 @@ class SttConfigDraftCreate(BaseModel):
     base_url: str = Field(default="", max_length=2048)
     openapi_path: str | None = Field(default=None, max_length=255)
     bearer_token: str | None = Field(default=None, min_length=1)
+    credential_action: Literal["keep", "remove"] = "keep"
 
     @model_validator(mode="before")
     @classmethod

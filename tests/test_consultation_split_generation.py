@@ -8,7 +8,6 @@ from app.errors import AppError
 from app.schemas.templates import EMIS_SECTION_KEYS
 from app.services.consultation_split_generation import (
     CONSULTATION_SPLIT_GENERATION_MAX_RESPONSE_CHARS,
-    CONSULTATION_SPLIT_GENERATION_CHARS_PER_OUTPUT_TOKEN,
     CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP,
     SplitGenerationTopic,
     parse_split_generation_partial,
@@ -19,7 +18,7 @@ from app.services.consultation_split_generation import (
     split_generation_request_snapshot,
     split_generation_response_json_schema,
 )
-from app.services.templates import NOTE_GENERATION_LENGTH_TOKEN_CAPS, _structured_section_definitions_snapshot
+from app.services.templates import NOTE_GENERATION_LENGTH_GUIDANCE, _structured_section_definitions_snapshot
 from app.schemas.templates import StructuredTemplateConfig
 from app.models import LlmAdapterKind
 from app.services.llm_adapters.runtime import request_output_token_cap
@@ -75,6 +74,26 @@ def _prepared(**overrides):
     return prepare_split_generation_request(**values)
 
 
+def _grouped_snapshots():
+    snapshots = _snapshots()
+    original = snapshots["confirmed_plan"]
+    snapshots["confirmed_plan"] = {
+        "version": 2,
+        "intent_id": original["intent_id"],
+        "source_lineage": {"problem_plan_id": str(uuid4()), "revision": 1},
+        "notes": [
+            {
+                "topic_uuid": topic["topic_uuid"], "order": topic["order"], "is_primary": topic["is_primary"],
+                "template": topic["template"], "problem_scope": [topic["title"]],
+                "include_unassigned_source": topic["is_primary"],
+            }
+            for topic in original["topics"]
+        ],
+        "ignored_problems": [],
+    }
+    return snapshots
+
+
 def _topics_from_plan(plan):
     result = []
     for topic in plan["topics"]:
@@ -92,7 +111,7 @@ def test_prepares_one_mixed_mode_request_with_shared_sources_once_and_determinis
     second = prepare_split_generation_request(**deepcopy(snapshots))
 
     assert first.request_body == second.request_body
-    assert first.output_token_cap == 2 * NOTE_GENERATION_LENGTH_TOKEN_CAPS["normal"] + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
+    assert first.output_token_cap == 30_000
     user = json.loads(first.request_body["messages"][1]["content"])
     assert set(user) == {"sources", "clinical_nlp_hints", "note_options", "topics", "sibling_boundaries"}
     assert user["sources"]["transcript"] == "[PHI-1] synthetic consultation"
@@ -111,7 +130,7 @@ def test_prepares_six_topics_and_counts_shared_input_once():
         topic["template"] = _template(structured=False)
     prepared = prepare_split_generation_request(**snapshots)
     user_message = prepared.request_body["messages"][1]["content"]
-    assert prepared.output_token_cap == 6 * NOTE_GENERATION_LENGTH_TOKEN_CAPS["normal"] + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
+    assert prepared.output_token_cap == 30_000
     assert user_message.count("[PHI-1] synthetic consultation") == 1
     assert len(json.loads(user_message)["topics"]) == 6
 
@@ -214,23 +233,37 @@ def test_rejects_snapshot_bounds_and_malformed_structured_contract_without_echoi
     assert "unknown" not in str(exc.value)
 
 
-def test_output_bound_tracks_frozen_note_option():
-    snapshots = _snapshots()
-    snapshots["note_options_snapshot"] = {"note_generation_length": "short", "llm_detail_level": "concise"}
+@pytest.mark.parametrize("length", ["short", "normal", "long"])
+@pytest.mark.parametrize(("make_snapshots", "notes_key"), [(_snapshots, "topics"), (_grouped_snapshots, "notes")])
+def test_frozen_note_length_guides_each_note_without_changing_the_request_cap(length, make_snapshots, notes_key):
+    snapshots = make_snapshots()
+    snapshots["note_options_snapshot"] = {"note_generation_length": length, "llm_detail_level": "concise"}
     prepared = prepare_split_generation_request(**snapshots)
+    system_message, user_message = [item["content"] for item in prepared.request_body["messages"]]
+    assert prepared.output_token_cap == 30_000
+    assert f"Preferred length for each note: {NOTE_GENERATION_LENGTH_GUIDANCE[length]}" in system_message
+    assert all("output_token_cap" not in note for note in json.loads(user_message)[notes_key])
+
+
+@pytest.mark.parametrize(("make_snapshots", "notes_key"), [(_snapshots, "topics"), (_grouped_snapshots, "notes")])
+def test_previously_queued_initial_request_can_be_reconstructed_with_its_original_cap(make_snapshots, notes_key):
+    snapshots = make_snapshots()
+    snapshots["note_options_snapshot"]["note_generation_length"] = "short"
+    prepared = prepare_split_generation_request(**snapshots, legacy_length_budget=True)
+    system_message, user_message = [item["content"] for item in prepared.request_body["messages"]]
     assert prepared.output_token_cap == 1600 + CONSULTATION_SPLIT_GENERATION_TITLE_OUTPUT_TOKEN_CAP
-    assert CONSULTATION_SPLIT_GENERATION_CHARS_PER_OUTPUT_TOKEN * 800 == 3200
+    assert "Preferred length for each note" not in system_message
+    assert [note["output_token_cap"] for note in json.loads(user_message)[notes_key]] == [800, 800]
 
 
 @pytest.mark.parametrize(
-    ("adapter", "expected_cap"),
+    "adapter",
     [
-        (LlmAdapterKind.openai_chat, 2 * NOTE_GENERATION_LENGTH_TOKEN_CAPS["normal"] + 32),
-        (LlmAdapterKind.ollama_chat, 2 * NOTE_GENERATION_LENGTH_TOKEN_CAPS["normal"] + 32),
-        (LlmAdapterKind.gemini_enterprise, 30_000),
+        LlmAdapterKind.openai_chat, LlmAdapterKind.bedrock_chat,
+        LlmAdapterKind.ollama_chat, LlmAdapterKind.gemini_enterprise,
     ],
 )
-def test_initial_generation_reservation_matches_adapter_request_cap(adapter, expected_cap):
+def test_initial_generation_reservation_matches_adapter_request_cap(adapter):
     snapshots = _snapshots()
     prepared = prepare_split_generation_request(**snapshots)
     request = split_generation_request_snapshot(
@@ -238,23 +271,22 @@ def test_initial_generation_reservation_matches_adapter_request_cap(adapter, exp
     )
     messages = prepared.request_body["messages"]
 
-    assert request_output_token_cap(request) == expected_cap
+    assert request_output_token_cap(request) == 30_000
     if adapter is LlmAdapterKind.gemini_enterprise:
         assert "messages" not in request
     assert split_generation_request_reservation_units(request, prepared_messages=messages) == estimate_token_reservation(
-        tuple(message["content"] for message in messages), max_completion_tokens=expected_cap,
+        tuple(message["content"] for message in messages), max_completion_tokens=30_000,
     )
 
 
 @pytest.mark.parametrize(
-    ("adapter", "expected_cap"),
+    "adapter",
     [
-        (LlmAdapterKind.openai_chat, NOTE_GENERATION_LENGTH_TOKEN_CAPS["normal"] + 32),
-        (LlmAdapterKind.ollama_chat, NOTE_GENERATION_LENGTH_TOKEN_CAPS["normal"] + 32),
-        (LlmAdapterKind.gemini_enterprise, 30_000),
+        LlmAdapterKind.openai_chat, LlmAdapterKind.bedrock_chat,
+        LlmAdapterKind.ollama_chat, LlmAdapterKind.gemini_enterprise,
     ],
 )
-def test_recovery_generation_reservation_matches_narrowed_adapter_request(adapter, expected_cap):
+def test_recovery_generation_reservation_matches_narrowed_adapter_request(adapter):
     snapshots = _snapshots()
     topics = _topics_from_plan(snapshots["confirmed_plan"])
     prepared = prepare_split_generation_recovery_request(
@@ -267,11 +299,11 @@ def test_recovery_generation_reservation_matches_narrowed_adapter_request(adapte
     )
     messages = prepared.request_body["messages"]
 
-    assert request_output_token_cap(request) == expected_cap
+    assert request_output_token_cap(request) == 30_000
     if adapter is LlmAdapterKind.gemini_enterprise:
         assert "messages" not in request
     assert split_generation_request_reservation_units(request, prepared_messages=messages) == estimate_token_reservation(
-        tuple(message["content"] for message in messages), max_completion_tokens=expected_cap,
+        tuple(message["content"] for message in messages), max_completion_tokens=30_000,
     )
     payload = json.loads(messages[1]["content"])
     assert [item["topic_uuid"] for item in payload["topics"]] == [str(topics[1].topic_uuid)]

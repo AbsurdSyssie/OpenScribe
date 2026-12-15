@@ -2779,7 +2779,7 @@ def test_user_home_can_save_llm_preference(client, db_session, make_team, make_u
     page = client.get("/workspace/preferences")
     assert "Writing style" in page.text
     assert "Writing assistant model" in page.text
-    assert "Short (up to ~1 page)" in page.text
+    assert "Short (about 1 page)" in page.text
     assert "Detailed" in page.text
     assert "Team allows:" not in page.text
 

@@ -18,7 +18,7 @@ from google.oauth2 import service_account
 
 from app.errors import AppError
 from app.services.llm_execution import current_budget, retry_after_seconds
-from app.services.llm_adapters.types import LlmGenerationRequest, LlmGenerationResult
+from app.services.llm_adapters.types import GENERATION_OUTPUT_TOKEN_CAP, LlmGenerationRequest, LlmGenerationResult
 from app.services.llm_adapters.bounded_transport import (
     bounded_event_hooks,
     is_provider_response_encoding_unsupported,
@@ -28,7 +28,6 @@ from app.services.llm_adapters.bounded_transport import (
 
 _CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 _NON_TEXT_MODEL_MARKERS = ("embedding", "image", "tts", "live")
-_GEMINI_MAX_OUTPUT_TOKENS = 30_000
 _CAPACITY_HEADERS = {
     "auto": {},
     "shared": {"X-Vertex-AI-LLM-Request-Type": "shared"},
@@ -41,9 +40,9 @@ _PRIORITY_HEADERS = {
 
 
 def gemini_output_token_cap(model: str, nominal_cap: int) -> int:
-    """Return fixed provider ceiling; saved length metadata is currently advisory."""
+    """Return the Gemini Enterprise request ceiling."""
     del model, nominal_cap
-    return _GEMINI_MAX_OUTPUT_TOKENS
+    return GENERATION_OUTPUT_TOKEN_CAP
 
 
 def _served_gemini_tier(traffic_type: object) -> str | None:

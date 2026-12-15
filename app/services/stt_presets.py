@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 
 from app.models import SttAdapterKind, SttProviderPreset
 
@@ -91,7 +91,7 @@ STT_PROVIDER_PRESETS: dict[str, SttProviderPresetDefinition] = {
         default_base_url=None,
         transcribe_path="/v1/audio/transcriptions",
         auth_header_style="bearer",
-        requires_api_key=True,
+        requires_api_key=False,
         supports_model_discovery=True,
         supports_language_selection=True,
         supports_diarization=False,
@@ -129,6 +129,11 @@ def default_stt_config_label(*, provider_display_name: str, team_name: str) -> s
 
 def is_deepgram_stt_base_url(base_url: str | None) -> bool:
     return (urlparse(base_url or "").hostname or "").lower() in DEEPGRAM_HOSTS
+
+
+def normalize_openai_compatible_stt_base_url(base_url: str) -> str:
+    url = urlsplit(base_url)
+    return urlunsplit(url._replace(path=url.path.rstrip("/").removesuffix("/v1")))
 
 
 def infer_stt_provider_preset(
@@ -172,4 +177,6 @@ def apply_stt_provider_defaults(
     resolved_base_url = (base_url or "").strip()
     if preset.default_base_url and not resolved_base_url:
         resolved_base_url = preset.default_base_url
+    if preset.key == SttProviderPreset.custom_openai_compatible.value:
+        resolved_base_url = normalize_openai_compatible_stt_base_url(resolved_base_url)
     return preset.key, preset.adapter_kind, resolved_base_url, preset

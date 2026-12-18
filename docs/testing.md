@@ -67,6 +67,11 @@ and runs the MDT tests, adjacent transcription checks, migration tests, and API
 authorization audit. The audit and pytest commands run sequentially and retain
 the normal infrastructure lock and database isolation guards.
 
+The December MDT workflow schema extends `mdt20261212u` through the linear
+revisions `mdt20261217a` to `mdt20261217f`; `mdt20261217f` is the expected
+Alembic head. `test_mdt_workflow_migrations_are_linear_and_f_is_the_head` checks
+each parent link and the configured head without requiring a database.
+
 The MDT suite includes contribution deletion: exact range erasure and revision
 checks, request replay/conflict behavior, host/controller authorization, wider
 whole-audio confirmation, durable cleanup tracking, snapshot warnings,

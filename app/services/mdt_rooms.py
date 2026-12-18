@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -78,7 +79,28 @@ def _decrypt(db: Session, *, owner_id: UUID, table: str, field: str, record_id: 
     )
 
 
-def create_mdt_meeting(db: Session, owner: User, *, name: str, meeting_date: date) -> dict[str, object]:
+def _meeting_lifecycle(db: Session, meeting: MDTMeeting) -> dict[str, object]:
+    state = db.scalar(select(MDTControlState).where(MDTControlState.meeting_id == meeting.id))
+    capture_state = state.capture_state if state else "idle"
+    phase = ("closed" if meeting.status == "closed" else
+             "preparing" if meeting.is_new_room and meeting.opened_at is None else
+             "review" if meeting.review_started_at is not None else
+             capture_state if capture_state in {"recording", "paused"} else "open")
+    return {
+        "phase": phase, "is_new_room": meeting.is_new_room, "opened_at": meeting.opened_at,
+        "review_started_at": meeting.review_started_at,
+        "review_focus_patient_id": meeting.review_focus_patient_id,
+        "review_focus_revision": meeting.review_focus_revision,
+        "revision": max(meeting.revision, state.revision if state else 0),
+        "guests_suspended": bool(state and state.guests_suspended),
+    }
+
+
+def create_mdt_meeting(
+    db: Session, owner: User, *, name: str, meeting_date: date,
+    is_new_room: bool = False, require_pin: bool = True,
+    default_template_id: UUID | None = None, attribution_style: str = "role",
+) -> dict[str, object]:
     normalized_name = name.strip()
     if not normalized_name:
         raise AppError(422, "validation_error", "Meeting name is required")
@@ -100,12 +122,33 @@ def create_mdt_meeting(db: Session, owner: User, *, name: str, meeting_date: dat
             name_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_meetings", field="name_encrypted", record_id=meeting_id, plaintext=normalized_name),
             date_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_meetings", field="date_encrypted", record_id=meeting_id, plaintext=meeting_date.isoformat()),
             capture_coverage_version=1,
+            is_new_room=is_new_room,
+            opened_at=None if is_new_room else utcnow(),
         )
         db.add(meeting)
+        db.flush()
+        from app.services.mdt_roles import setup_meeting
+        setup_meeting(db, owner=owner, meeting=meeting,
+                      default_template_id=default_template_id, attribution_style=attribution_style)
+        from app.services.mdt_access import create_initial_invitation
+        invitation = create_initial_invitation(
+            db, owner_id=owner.id, meeting=meeting, root=transcript, require_pin=require_pin,
+        )
         result = {
             "transcript_id": transcript.id, "meeting_id": meeting_id, "name": normalized_name,
             "meeting_date": meeting_date, "status": "open",
             "retention_expires_at": transcript.retention_expires_at,
+            "phase": "preparing" if is_new_room else "open",
+            "is_new_room": is_new_room,
+            "opened_at": meeting.opened_at,
+            "review_started_at": None,
+            "revision": 0,
+            "invitation_url": "/mdt/join#" + urlencode({
+                "transcript_id": str(transcript.id), "meeting_id": str(meeting.id),
+                "invite": f"{invitation.selector}.{invitation.token}",
+            }),
+            "invitation_pin": invitation.pin,
+            "retention_warning": meeting_date >= transcript.retention_expires_at.date(),
         }
         db.commit()
     except Exception:
@@ -122,6 +165,8 @@ def read_mdt_meeting(db: Session, owner: User, *, transcript_id: UUID) -> dict[s
         "transcript_id": transcript.id, "meeting_id": meeting.id, "name": name,
         "meeting_date": date.fromisoformat(raw_date or ""), "status": meeting.status,
         "closed_at": meeting.closed_at, "retention_expires_at": transcript.retention_expires_at,
+        **_meeting_lifecycle(db, meeting),
+        "retention_warning": date.fromisoformat(raw_date or "") >= transcript.retention_expires_at.date(),
     }
 
 
@@ -152,6 +197,8 @@ def list_mdt_meetings(db: Session, owner: User) -> list[dict[str, object]]:
             "status": meeting.status,
             "closed_at": meeting.closed_at,
             "retention_expires_at": transcript.retention_expires_at,
+            **_meeting_lifecycle(db, meeting),
+            "retention_warning": date.fromisoformat(_decrypt(db, owner_id=owner.id, table="mdt_meetings", field="date_encrypted", record_id=meeting.id, stored=meeting.date_encrypted) or "") >= transcript.retention_expires_at.date(),
         }
         for transcript, meeting in rows
     ]
@@ -169,22 +216,39 @@ def delete_mdt_meeting(db: Session, owner: User, *, transcript_id: UUID, meeting
 
 
 def _agenda_item_response(db: Session, *, owner: User, row: MDTPatientAgendaEntry) -> dict[str, object]:
+    patient_name = _decrypt(
+        db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="patient_name_encrypted",
+        record_id=row.id, stored=row.patient_name_encrypted,
+    )
     return {
         "id": row.id,
         "position": row.position,
-        "patient_name": _decrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="patient_name_encrypted", record_id=row.id, stored=row.patient_name_encrypted),
+        "patient_number": row.patient_number or row.position,
+        "deferred": bool(row.deferred),
+        "patient_name": patient_name or f"Patient {row.patient_number or row.position}",
+        "patient_name_is_fallback": not bool(patient_name),
         "hospital_id": _decrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="hospital_id_encrypted", record_id=row.id, stored=row.hospital_id_encrypted),
         "nhs_number": _decrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="nhs_number_encrypted", record_id=row.id, stored=row.nhs_number_encrypted),
         "date_of_birth": _decrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="date_of_birth_encrypted", record_id=row.id, stored=row.date_of_birth_encrypted),
     }
 
 
-def list_mdt_agenda(db: Session, owner: User, *, transcript_id: UUID) -> list[dict[str, object]]:
+def read_mdt_agenda(db: Session, owner: User, *, transcript_id: UUID) -> dict[str, object]:
     _transcript, meeting = _meeting_scope(db, owner=owner, transcript_id=transcript_id, lock=False)
     rows = list(db.scalars(select(MDTPatientAgendaEntry).where(
         MDTPatientAgendaEntry.meeting_id == meeting.id,
     ).order_by(MDTPatientAgendaEntry.position, MDTPatientAgendaEntry.id)))
-    return [_agenda_item_response(db, owner=owner, row=row) for row in rows]
+    from app.services.mdt_agenda import _discussed_patient_ids
+    discussed = _discussed_patient_ids(
+        db, owner_id=owner.id, transcript_id=transcript_id, meeting_id=meeting.id,
+        patient_ids={row.id for row in rows},
+    )
+    items = [_agenda_item_response(db, owner=owner, row=row) | {"has_discussion": row.id in discussed} for row in rows]
+    return {"agenda_revision": meeting.agenda_revision, "items": items}
+
+
+def list_mdt_agenda(db: Session, owner: User, *, transcript_id: UUID) -> list[dict[str, object]]:
+    return read_mdt_agenda(db, owner, transcript_id=transcript_id)["items"]
 
 
 def _duplicate_warnings(
@@ -214,23 +278,20 @@ def _duplicate_warnings(
 
 def _assert_agenda_edit_allowed(db: Session, *, meeting_id: UUID, patient_id: UUID | None) -> None:
     # The caller holds the meeting lock shared with capture and patient switches.
+    review_started_at = db.scalar(select(MDTMeeting.review_started_at).where(MDTMeeting.id == meeting_id))
+    if review_started_at is not None:
+        raise AppError(409, "mdt_agenda_locked", "Resume discussion before changing the agenda")
     capture_state = db.scalar(select(MDTControlState.capture_state).where(MDTControlState.meeting_id == meeting_id))
-    if capture_state != "recording":
+    if capture_state is None or capture_state in {"idle", "paused"}:
         return
-    selection = db.scalar(select(MDTSelectionTimeline).where(
-        MDTSelectionTimeline.meeting_id == meeting_id,
-    ).execution_options(populate_existing=True))
-    if selection is None or selection.selected_patient_id not in (None, patient_id):
-        raise AppError(409, "mdt_patient_scope_conflict", "Pause recording or select No patient to change the agenda entry")
+    raise AppError(409, "mdt_agenda_locked", "Pause recording before changing the agenda")
 
 
 def add_mdt_patient(
-    db: Session, owner: User, *, transcript_id: UUID, patient_name: str,
+    db: Session, owner: User, *, transcript_id: UUID, patient_name: str | None = None,
     hospital_id: str | None = None, nhs_number: str | None = None, date_of_birth: date | None = None,
 ) -> dict[str, object]:
-    patient_name = patient_name.strip()
-    if not patient_name:
-        raise AppError(422, "validation_error", "Patient name is required")
+    patient_name = (patient_name or "").strip() or None
     hospital_id = hospital_id.strip() if hospital_id and hospital_id.strip() else None
     nhs_number = normalize_nhs_number(nhs_number)
     try:
@@ -242,10 +303,14 @@ def add_mdt_patient(
         position = (db.scalar(select(func.max(MDTPatientAgendaEntry.position)).where(
             MDTPatientAgendaEntry.meeting_id == meeting.id,
         )) or 0) + 1
+        patient_number = meeting.next_patient_number
+        meeting.next_patient_number += 1
+        meeting.agenda_revision += 1
         row_id = uuid4()
         row = MDTPatientAgendaEntry(
-            id=row_id, meeting_id=meeting.id, position=position,
-            patient_name_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="patient_name_encrypted", record_id=row_id, plaintext=patient_name),
+            id=row_id, meeting_id=meeting.id, patient_number=patient_number,
+            position=position, deferred=False,
+            patient_name_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="patient_name_encrypted", record_id=row_id, plaintext=patient_name or ""),
             hospital_id_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="hospital_id_encrypted", record_id=row_id, plaintext=hospital_id),
             nhs_number_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="nhs_number_encrypted", record_id=row_id, plaintext=nhs_number),
             date_of_birth_encrypted=_encrypt(db, owner_id=owner.id, table="mdt_patient_agenda_entries", field="date_of_birth_encrypted", record_id=row_id, plaintext=date_of_birth.isoformat() if date_of_birth else None),
@@ -253,7 +318,9 @@ def add_mdt_patient(
         db.add(row)
         meeting.updated_at = utcnow()
         response = {
-            "id": row_id, "position": position, "patient_name": patient_name,
+            "id": row_id, "position": position, "patient_number": patient_number, "deferred": False,
+            "patient_name": patient_name or f"Patient {patient_number}",
+            "patient_name_is_fallback": patient_name is None,
             "hospital_id": hospital_id, "nhs_number": nhs_number,
             "date_of_birth": date_of_birth.isoformat() if date_of_birth else None,
             "duplicate_warnings": warnings,
@@ -285,12 +352,12 @@ def update_mdt_patient(
 
         _assert_agenda_edit_allowed(db, meeting_id=meeting.id, patient_id=row.id)
         current = _agenda_item_response(db, owner=owner, row=row)
-        next_name = (patient_name.strip() if patient_name is not None else "") if "patient_name" in fields_set else current["patient_name"]
+        next_name = "" if current["patient_name_is_fallback"] else current["patient_name"]
+        if "patient_name" in fields_set:
+            next_name = (patient_name or "").strip()
         next_hospital = (hospital_id.strip() or None) if "hospital_id" in fields_set and hospital_id else (None if "hospital_id" in fields_set else current["hospital_id"])
         next_nhs = normalize_nhs_number(nhs_number) if "nhs_number" in fields_set else current["nhs_number"]
         next_dob = date_of_birth.isoformat() if "date_of_birth" in fields_set and date_of_birth else (None if "date_of_birth" in fields_set else current["date_of_birth"])
-        if not next_name:
-            raise AppError(422, "validation_error", "Patient name is required")
         warnings = _duplicate_warnings(
             db, owner=owner, current_meeting_id=meeting.id, hospital_id=next_hospital,
             nhs_number=next_nhs, exclude_patient_id=row.id,
@@ -308,8 +375,12 @@ def update_mdt_patient(
                 record_id=row.id, plaintext=plaintext,
             ))
         row.updated_at = meeting.updated_at = utcnow()
+        row.source_change_revision += 1
+        meeting.agenda_revision += 1
         response = {
-            "id": row.id, "position": row.position, "patient_name": next_name,
+            "id": row.id, "position": row.position, "patient_number": row.patient_number or row.position,
+            "deferred": bool(row.deferred), "patient_name": next_name or f"Patient {row.patient_number or row.position}",
+            "patient_name_is_fallback": not bool(next_name),
             "hospital_id": next_hospital, "nhs_number": next_nhs, "date_of_birth": next_dob,
             "duplicate_warnings": warnings,
         }

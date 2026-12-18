@@ -63,6 +63,8 @@ class MDTSourceRosterEntry(Base):
             ["waiting_entry_id", "meeting_id"], ["mdt_waiting_entries.id", "mdt_waiting_entries.meeting_id"],
             ondelete="CASCADE", name="fk_mdt_source_roster_waiting_meeting",
         ),
+        ForeignKeyConstraint(["local_attendee_id", "meeting_id"], ["mdt_local_attendees.id", "mdt_local_attendees.meeting_id"],
+                             ondelete="CASCADE", name="fk_mdt_roster_local"),
         Index("ix_mdt_source_roster_source", "source_id"),
     )
 
@@ -70,6 +72,7 @@ class MDTSourceRosterEntry(Base):
     source_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     meeting_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     waiting_entry_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    local_attendee_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     display_name_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

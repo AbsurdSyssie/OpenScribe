@@ -37,8 +37,10 @@ test("coverage rendering separates known source gaps from unknown coverage and p
 
 function makeHostDraftReview(request) {
   const attrs = ["heading", "older", "versions", "status", "output", "copy", "warning", "source-changed",
-    "assignment-changed", "contribution-deleted", "source-unknown", "coverage", "edit", "editor", "fields",
-    "save", "cancel", "refresh", "close"];
+    "assignment-changed", "contribution-deleted", "source-unknown", "coverage", "generation-warning",
+    "attribution-warning", "copy-stale", "copy-caveat", "marker-status", "edit", "editor", "fields",
+    "save", "cancel", "refresh", "close", "reviewed", "regenerate",
+    "incomplete-regenerate", "incomplete-warning"];
   const nodes = Object.fromEntries(attrs.map((name) => [name, new Node(name === "versions" ? "select" : "div")]));
   const selectors = Object.fromEntries(attrs.map((name) => [`[data-draft-${name}]`, nodes[name]]));
   const panel = { hidden: true, querySelector: (selector) => selectors[selector] };
@@ -53,7 +55,7 @@ test("host draft refresh renders late coverage for the selected saved version", 
   let gap = false;
   const request = async (path) => {
     if (path.endsWith("/drafts")) return { data: { items: [{ id: draftId, version: 1 }], next_cursor: null } };
-    return { data: { id: draftId, sections: [], text: "Saved note", removed_participant_source: false,
+    return { data: { id: draftId, content_revision: 1, sections: [], text: "Saved note", removed_participant_source: false,
       recording_coverage_status_unknown: false,
       recording_coverage_warnings: gap ? [{ evidence_id: "e1", source_id: "s1", source_label: "Host mic",
         kind: "recording_gap", confidence: "certain" }] : [],
@@ -88,7 +90,7 @@ test("host ignores a late draft coverage response after the panel closes", async
   for (let i = 0; i < 5 && !finishDetail; i += 1) await tick();
   assert.equal(typeof finishDetail, "function");
   review.close();
-  finishDetail({ data: { id: draftId, sections: [], text: "Note", removed_participant_source: false,
+  finishDetail({ data: { id: draftId, content_revision: 1, sections: [], text: "Note", removed_participant_source: false,
     recording_coverage_status_unknown: true, recording_coverage_warnings: [] } });
   await tick();
   assert.equal(nodes.coverage.children.length, 0, "closed draft view is not repopulated by a stale response");

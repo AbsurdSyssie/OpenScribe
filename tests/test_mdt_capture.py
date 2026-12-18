@@ -25,6 +25,7 @@ from app.services.mdt_capture import (
 )
 from app.services.mdt_control import acquire_host_controller, transition_capture
 from app.services.mdt_rooms import create_mdt_meeting
+from app.services.mdt_roles import list_roles
 from app.services.telehealth_audio import TelehealthSourceSpan
 
 
@@ -124,6 +125,7 @@ def _admitted_guest(db_session, owner, room, label: str):
     waiting = enter_waiting_room(
         db_session, invitation_selector=invite.selector, invitation_token=invite.token,
         browser_binding=browser, display_name=f"Synthetic {label}",
+        role_id=list_roles(db_session, owner_id=owner.id, meeting_id=room["meeting_id"])[0]["id"],
     )
     approve_waiting_entry(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
@@ -138,12 +140,20 @@ def _admitted_guest(db_session, owner, room, label: str):
     return waiting.waiting_entry_id, authorization
 
 
-def _host_control(db_session, owner, room, now: datetime):
-    controller = acquire_host_controller(
+def _host_control(db_session, owner, room, now: datetime, *, takeover: bool = False):
+    existing = db_session.scalar(select(MDTControlState.id).where(
+        MDTControlState.meeting_id == room["meeting_id"],
+    ))
+    if existing is None:
+        from tests.mdt_capture_fixtures import open_room_with_selected_patient
+        controller, _patient_id = open_room_with_selected_patient(
+            db_session, owner=owner, room=room, now=now,
+        )
+        return controller
+    return acquire_host_controller(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now,
+        meeting_id=room["meeting_id"], now=now, takeover=takeover,
     )
-    return controller
 
 
 def test_source_creation_and_mute_reject_wrong_room_or_owner(db_session, make_user):
@@ -180,7 +190,7 @@ def test_source_creation_requires_current_host_controller_epoch(db_session, make
     room = _room(db_session, owner, "source-epoch")
     now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=10)
     old = _host_control(db_session, owner, room, now)
-    replacement = _host_control(db_session, owner, room, now + timedelta(seconds=1))
+    replacement = _host_control(db_session, owner, room, now + timedelta(seconds=1), takeover=True)
     assert replacement["controller_epoch"] != old["controller_epoch"]
     with pytest.raises(AppError) as stale:
         create_mdt_source(
@@ -225,6 +235,10 @@ def test_source_capture_gate_rejects_stale_host_controller_epoch(db_session, mak
 def test_stale_guest_projection_cannot_create_or_send_after_revocation(db_session, make_user):
     owner = make_user(email=f"mdt-source-guest-{uuid4()}@example.com")
     room = _room(db_session, owner, "source-guest")
+    from tests.mdt_capture_fixtures import open_room_with_selected_patient
+    controller, _patient_id = open_room_with_selected_patient(
+        db_session, owner=owner, room=room,
+    )
     waiting_id, guest = _admitted_guest(db_session, owner, room, "source-one")
     now = datetime.now(timezone.utc)
     source = create_mdt_source(
@@ -232,7 +246,6 @@ def test_stale_guest_projection_cannot_create_or_send_after_revocation(db_sessio
         source_kind="participant", source_label="Synthetic room mic", guest=guest,
         roster=(MDTRosterInput("Synthetic speaker", waiting_id),), now=now,
     )
-    controller = _host_control(db_session, owner, room, now)
     started = transition_capture(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], controller_epoch=controller["controller_epoch"],
@@ -363,6 +376,8 @@ def test_revoked_source_is_preserved_but_does_not_consume_active_source_cap(
 ):
     owner = make_user(email=f"mdt-source-cap-{uuid4()}@example.com")
     room = _room(db_session, owner, "source-cap")
+    from tests.mdt_capture_fixtures import open_room_with_selected_patient
+    open_room_with_selected_patient(db_session, owner=owner, room=room)
     monkeypatch.setattr("app.services.mdt_capture.MDT_MAX_SOURCES_PER_MEETING", 1)
     first_id, first_guest = _admitted_guest(db_session, owner, room, "cap-one")
     first = create_mdt_source(

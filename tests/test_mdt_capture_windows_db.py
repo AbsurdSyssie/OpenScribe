@@ -193,7 +193,7 @@ def test_pause_stop_mute_and_controller_replacement_close_source_windows(
     next_window = open_mdt_source_connection(db_session, **scope, now=now + timedelta(seconds=10))
     _new_control = acquire_host_controller(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now + timedelta(seconds=11),
+        meeting_id=room["meeting_id"], now=now + timedelta(seconds=11), takeover=True,
     )
     assert db_session.get(MDTCaptureWindow, next_window["generation_id"]).terminal_reason == "paused"
     with pytest.raises(AppError):

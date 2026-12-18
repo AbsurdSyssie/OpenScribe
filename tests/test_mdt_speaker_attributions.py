@@ -285,6 +285,110 @@ def test_plaintext_roster_name_is_rejected_before_decryption(db_session, make_us
     assert invalid.value.code == "mdt_content_encryption_invalid"
 
 
+def test_role_and_name_resolve_only_from_same_source_roster(db_session, make_user):
+    from app.models_mdt_roles import MDTLocalAttendee, MDTMeetingRole
+    from app.services.mdt_speaker_attributions import _roster_identity_details
+
+    owner = make_user(email=f"mdt-attribution-role-{uuid4()}@example.com")
+    room, source, _receipt, _job, _attempt = _accepted_receipt(db_session, owner)
+    role_id, attendee_id, roster_id = uuid4(), uuid4(), uuid4()
+    db_session.add(MDTMeetingRole(
+        id=role_id, meeting_id=room["meeting_id"],
+        label_encrypted=encrypt_text_for_owner(
+            db_session, owner_user_id=owner.id, table="mdt_meeting_roles",
+            field="label_encrypted", record_id=role_id, plaintext="Consultant",
+        ),
+    ))
+    db_session.flush()
+    db_session.add(MDTLocalAttendee(
+        id=attendee_id, meeting_id=room["meeting_id"], role_id=role_id,
+        name_encrypted=encrypt_text_for_owner(
+            db_session, owner_user_id=owner.id, table="mdt_local_attendees",
+            field="name_encrypted", record_id=attendee_id, plaintext="Synthetic attendee",
+        ),
+    ))
+    db_session.flush()
+    db_session.add(MDTSourceRosterEntry(
+        id=roster_id, source_id=source.id, meeting_id=room["meeting_id"],
+        waiting_entry_id=None, local_attendee_id=attendee_id,
+        display_name_encrypted=encrypt_text_for_owner(
+            db_session, owner_user_id=owner.id, table="mdt_source_roster_entries",
+            field="display_name_encrypted", record_id=roster_id, plaintext="Consultant · Synthetic attendee",
+        ), position=0,
+    ))
+    db_session.flush()
+    identities = _roster_identity_details(
+        db_session, owner_user_id=owner.id, source_id=source.id,
+    )
+    assert identities[str(roster_id)] == {
+        "role": "Consultant", "name": "Synthetic attendee",
+    }
+
+
+def test_closed_owner_can_correct_attribution_with_expected_revision(db_session, make_user):
+    from app.models_mdt_roles import MDTLocalAttendee, MDTMeetingRole
+    from app.services.mdt_control import close_mdt_meeting
+
+    owner = make_user(email=f"mdt-closed-attribution-{uuid4()}@example.com")
+    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner, diarization_enabled=True)
+    phrase = "Synthetic phrase."
+    result, _ = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job, result=SttTranscriptResult(
+            phrase, turns=(SttSpeakerTurn(phrase, "speaker-1", 0, 200),),
+        )),
+    )
+    settle_provider_attempt_audio(
+        db_session, attempt_id=attempt.id, measured_audio_seconds=attempt.measured_audio_seconds,
+        outcome=AttemptOutcome.succeeded,
+    )
+    role_id, attendee_id, roster_id = uuid4(), uuid4(), uuid4()
+    db_session.add(MDTMeetingRole(
+        id=role_id, meeting_id=room["meeting_id"],
+        label_encrypted=encrypt_text_for_owner(
+            db_session, owner_user_id=owner.id, table="mdt_meeting_roles",
+            field="label_encrypted", record_id=role_id, plaintext="Consultant",
+        ),
+    ))
+    db_session.flush()
+    db_session.add(MDTLocalAttendee(
+        id=attendee_id, meeting_id=room["meeting_id"], role_id=role_id,
+        name_encrypted=encrypt_text_for_owner(
+            db_session, owner_user_id=owner.id, table="mdt_local_attendees",
+            field="name_encrypted", record_id=attendee_id, plaintext="Synthetic attendee",
+        ),
+    ))
+    db_session.flush()
+    db_session.add(MDTSourceRosterEntry(
+        id=roster_id, source_id=source.id, meeting_id=room["meeting_id"],
+        waiting_entry_id=None, local_attendee_id=attendee_id,
+        display_name_encrypted=encrypt_text_for_owner(
+            db_session, owner_user_id=owner.id, table="mdt_source_roster_entries",
+            field="display_name_encrypted", record_id=roster_id, plaintext="Consultant · Synthetic attendee",
+        ), position=0,
+    ))
+    scope = {key: room[key] for key in ("transcript_id", "meeting_id")}
+    epoch = acquire_host_controller(db_session, actor_user_id=owner.id, **scope)["controller_epoch"]
+    close_mdt_meeting(db_session, actor_user_id=owner.id, **scope, controller_epoch=epoch)
+    db_session.commit()
+
+    saved = update_mdt_speaker_attribution(
+        db_session, actor_user_id=owner.id, **scope, result_id=result.id,
+        controller_epoch=None, closed_owner=True,
+        expected_attribution_revision=0, expected_assignment_revision=0,
+        action="set_turn_override", roster_entry_id=roster_id, start=0, end=len(phrase),
+    )
+    assert saved["attribution_revision"] == 1
+    assert saved["speaker_turns"][0]["effective_role"] == "Consultant"
+    with pytest.raises(AppError) as stale:
+        update_mdt_speaker_attribution(
+            db_session, actor_user_id=owner.id, **scope, result_id=result.id,
+            controller_epoch=None, closed_owner=True,
+            expected_attribution_revision=0, expected_assignment_revision=0,
+            action="clear_turn_override", start=0, end=len(phrase),
+        )
+    assert stale.value.code == "mdt_speaker_attribution_stale"
+
+
 def test_same_anonymous_label_is_isolated_between_receipts(db_session, make_user):
     owner = make_user(email=f"mdt-attribution-receipts-{uuid4()}@example.com")
     first_room, first_source, first_receipt, first_job, first_attempt = _accepted_receipt(

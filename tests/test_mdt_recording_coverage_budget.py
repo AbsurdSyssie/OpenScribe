@@ -10,7 +10,6 @@ from app.models_mdt_snapshots import MDTPatientSourceSnapshot
 from app.services import mdt_coverage_evidence as coverage_evidence
 from app.services import mdt_recording_coverage as coverage_service
 from app.services.mdt_recording_coverage import draft_recording_coverage, host_recording_coverage
-from app.services.mdt_rooms import add_mdt_patient
 from app.services.telehealth_audio import TelehealthSourceSpan
 from tests.test_mdt_ingestion import _accept
 from tests.test_mdt_recording_coverage_cutoff import (
@@ -25,8 +24,7 @@ def _request_budget_fixture(db_session, make_user, make_stt_config, make_stt_sel
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=30))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name=f"Synthetic {suffix}")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=1)
     _first, _second = _accept_delayed_gap_receipts(
         db_session, owner, room, source_id, started, now=now,
@@ -171,8 +169,7 @@ def test_span_budget_accepts_maintained_128_span_receipt_and_fails_closed_at_127
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=30))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic span budget patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=1)
     snapshot = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=10))
     spans = tuple(
@@ -254,8 +251,7 @@ def test_changed_future_span_bounds_cannot_hide_a_sealed_candidate(
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=30))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic tamper patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=1)
     snapshot = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=10))
     receipt, _job, duplicate = _accept(

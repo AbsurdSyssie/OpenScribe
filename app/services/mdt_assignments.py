@@ -18,6 +18,7 @@ from app.models_mdt_deletion import MDTContributionErasedRange
 from app.models_mdt_control import MDTControlState
 from app.models_mdt_results import MDTTranscriptionResult
 from app.models_mdt_timeline import MDTSelectionTimeline
+from app.models_mdt_automation import MDTGenerationIntent
 from app.services.content_crypto import (
     decrypt_json_for_owner, encrypt_json_for_existing_owner,
     is_encrypted_envelope, keyed_digest_for_existing_owner,
@@ -232,25 +233,31 @@ def read_mdt_result_assignments(db: Session, *, actor_user_id: UUID, transcript_
 
 
 def reassign_mdt_text_range(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
-                            meeting_id: UUID, result_id: UUID, controller_epoch: int,
+                            meeting_id: UUID, result_id: UUID, controller_epoch: int | None,
                             start: int, end: int, new_label: UUID | None | str,
-                            expected_revision: int, now=None) -> dict[str, object]:
+                            expected_revision: int, now=None,
+                            closed_owner: bool = False) -> dict[str, object]:
     """Save one complete immutable range revision; caller owns transaction."""
-    assert_mdt_host_controller(
-        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
-        meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
-    )
+    if type(closed_owner) is not bool or (closed_owner and controller_epoch is not None):
+        raise AppError(422, "mdt_assignment_invalid", "Assignment request is invalid")
+    if not closed_owner:
+        assert_mdt_host_controller(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+        )
     owner, root, meeting = _scope(
         db, actor_user_id=actor_user_id, transcript_id=transcript_id, meeting_id=meeting_id,
     )
-    if meeting.status != "open":
+    if meeting.status != ("closed" if closed_owner else "open"):
         raise _fail_unavailable()
     assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
     control = db.scalar(select(MDTControlState).where(
         MDTControlState.meeting_id == meeting.id,
     ).with_for_update().execution_options(populate_existing=True))
-    if control is None:
+    if control is None and not closed_owner:
         raise AppError(409, "mdt_capture_state_unknown", "Capture state is unavailable")
+    if closed_owner and control is not None and control.capture_state != "stopped":
+        raise _fail_unavailable()
     # Lock source→receipt→job→attempt→result before decrypting its contents.
     _lock_result_chain(db, result_id=result_id, root_id=root.id, meeting_id=meeting.id)
     result = read_mdt_transcription_result(
@@ -270,9 +277,9 @@ def reassign_mdt_text_range(db: Session, *, actor_user_id: UUID, transcript_id: 
         db, owner_id=owner.id, result_id=result_id, text=result["text"], lock=True,
         initial=_initial_assignment_seed(result.get("assignment_seed"), result["text"]),
     )
-    if control.capture_state == "recording" and not selection_known:
+    if not closed_owner and control.capture_state == "recording" and not selection_known:
         raise AppError(409, "mdt_patient_workspace_locked", "Select a patient or No patient selected before editing during capture")
-    if control.capture_state == "recording" and selected_patient is not None:
+    if not closed_owner and control.capture_state == "recording" and selected_patient is not None:
         if new_label not in (selected_patient, NotPatientRelated.value):
             raise AppError(409, "mdt_patient_workspace_locked", "Pause capture or select No patient selected before editing another patient")
         touched = [r for r in prior if r.start < end and r.end > start]
@@ -286,10 +293,11 @@ def reassign_mdt_text_range(db: Session, *, actor_user_id: UUID, transcript_id: 
     )
     # Revalidate control after all source and assignment locks, immediately
     # before append, so an expired/replaced controller cannot publish a range.
-    assert_mdt_host_controller(
-        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
-        meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
-    )
+    if not closed_owner:
+        assert_mdt_host_controller(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+        )
     current = now or utcnow()
     if current.tzinfo is None or root.retention_expires_at <= current:
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
@@ -333,17 +341,27 @@ def reassign_mdt_text_range(db: Session, *, actor_user_id: UUID, transcript_id: 
                 end=original_end, new_patient_id=new_label,
             )
 
-    if affected_patients:
+    if affected_patients and not closed_owner:
         assert_mdt_host_controller(
             db, actor_user_id=actor_user_id, transcript_id=transcript_id,
             meeting_id=meeting.id, controller_epoch=controller_epoch, now=now,
         )
+    if closed_owner:
+        _fresh_owner, fresh_root, fresh_meeting = _scope(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id, meeting_id=meeting_id,
+        )
+        if (fresh_meeting.status != "closed" or fresh_meeting.id != meeting_id
+                or transcript_is_expired(fresh_root, now=now or utcnow())):
+            raise AppError(409, "mdt_closed_owner_scope_stale", "Closed meeting access has expired or changed")
+        assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
     return {"result_id": result_id, "revision": new_revision, "ranges": _public_ranges(updated),
             "affected_patient_ids": sorted(map(str, affected_patients))}
 
 
 def extract_mdt_patient_source(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
-                               meeting_id: UUID, patient_id: UUID) -> dict[str, object]:
+                               meeting_id: UUID, patient_id: UUID,
+                               automatic_intent_id: UUID | None = None,
+                               allow_incomplete: bool = False) -> dict[str, object]:
     """Return one patient's assigned speech and a stable, keyed source fence.
 
     The caller must retain this transaction through snapshot persistence. The
@@ -355,10 +373,24 @@ def extract_mdt_patient_source(db: Session, *, actor_user_id: UUID, transcript_i
     )
     if not _same_room_patient(db, meeting_id=meeting.id, patient_id=patient_id):
         raise AppError(404, "mdt_patient_not_found", "Patient was not found")
+    attribution_style = meeting.attribution_style
+    if attribution_style not in {"role", "role_name"}:
+        raise AppError(500, "mdt_attribution_style_invalid", "Saved meeting attribution setting is invalid")
     control = db.scalar(select(MDTControlState).where(
         MDTControlState.meeting_id == meeting.id,
     ).with_for_update().execution_options(populate_existing=True))
-    if control is not None and control.capture_state == "recording":
+    intent = None
+    if automatic_intent_id is not None:
+        intent = db.scalar(select(MDTGenerationIntent).where(
+            MDTGenerationIntent.id == automatic_intent_id,
+            MDTGenerationIntent.meeting_id == meeting_id,
+            MDTGenerationIntent.patient_id == patient_id,
+            (MDTGenerationIntent.state.in_(("pending", "waiting"))
+             | ((MDTGenerationIntent.state == "held") & allow_incomplete)),
+        ).with_for_update())
+        if intent is None or (intent.due_at > utcnow() and not allow_incomplete):
+            raise AppError(409, "mdt_generation_intent_stale", "Automatic generation intent is no longer available")
+    if control is not None and control.capture_state == "recording" and intent is None:
         selection = db.scalar(select(MDTSelectionTimeline).where(
             MDTSelectionTimeline.meeting_id == meeting.id,
         ).with_for_update().execution_options(populate_existing=True))
@@ -390,7 +422,48 @@ def extract_mdt_patient_source(db: Session, *, actor_user_id: UUID, transcript_i
             db, owner_id=owner.id, result_id=source_row.id, text=result["text"], lock=True,
             initial=_initial_assignment_seed(result.get("assignment_seed"), result["text"]),
         )
-        selected = []
+        turn_ranges = [{"start": start, "end": end} for start, end in result["turn_spans"]]
+        speaker_turns = [
+            {**bounds, "speaker_id": turn.get("speaker_id")}
+            for bounds, turn in zip(turn_ranges, result["turns"], strict=True)
+        ]
+        from app.services.mdt_speaker_attributions import project_mdt_speaker_attribution_detail
+        attribution_detail = project_mdt_speaker_attribution_detail(
+            db, owner_user_id=owner.id, result=result,
+            turn_ranges=turn_ranges, speaker_turns=speaker_turns,
+        )
+        attributed_turns = []
+        for turn in attribution_detail["speaker_turns"]:
+            original_turn = live_to_original(coordinate_map, turn["start"], turn["end"])
+            if len(original_turn) != 1:
+                raise AppError(500, "mdt_result_invalid", "Saved transcript turn crosses an erased gap")
+            turn_start, turn_end = original_turn[0]
+            attributed_turns.append((turn_start, turn_end, turn.get("effective_role"), turn.get("effective_name")))
+        attributed_turns.sort(key=lambda row: (row[0], row[1]))
+        attribution_revision = attribution_detail["attribution_revision"]
+
+        def segment_attributions(segment_start: int, segment_end: int) -> list[dict[str, object]]:
+            spans: list[dict[str, object]] = []
+            cursor = segment_start
+            for turn_start, turn_end, role, name in attributed_turns:
+                left, right = max(segment_start, turn_start), min(segment_end, turn_end)
+                if left >= right:
+                    continue
+                if left > cursor:
+                    spans.append({"start": cursor - segment_start, "end": left - segment_start,
+                                  "role": None, "name": None})
+                if left < cursor:
+                    raise AppError(500, "mdt_result_invalid", "Saved transcript speaker turns overlap")
+                valid_role = role if isinstance(role, str) and role else None
+                valid_name = name if attribution_style == "role_name" and valid_role is not None and isinstance(name, str) and name else None
+                spans.append({"start": left - segment_start, "end": right - segment_start,
+                              "role": valid_role, "name": valid_name})
+                cursor = right
+            if cursor < segment_end:
+                spans.append({"start": cursor - segment_start, "end": segment_end - segment_start,
+                              "role": None, "name": None})
+            return spans
+
         for part in ranges:
             if part.label == patient_id:
                 original_intervals = live_to_original(coordinate_map, part.start, part.end)
@@ -399,19 +472,135 @@ def extract_mdt_patient_source(db: Session, *, actor_user_id: UUID, transcript_i
                     if len(live_intervals) != 1 or live_intervals[0][1] - live_intervals[0][0] != original_end - original_start:
                         raise AppError(500, "mdt_result_invalid", "Saved transcript coordinate map is invalid")
                     live_start, live_end = live_intervals[0]
+                    segment_text = result["text"][live_start:live_end]
                     segment = {
                         "result_id": str(source_row.id), "source_id": str(source_row.source_id),
                         "capture_epoch": source_row.capture_epoch, "sequence_no": source_row.sequence_no,
                         "start": original_start, "end": original_end,
-                        "text": result["text"][live_start:live_end],
+                        "text": segment_text,
+                        "attribution_revision": attribution_revision,
+                        "attributions": segment_attributions(original_start, original_end),
                     }
-                    selected.append(segment)
                     segments.append(segment)
-    canonical_payload = json.dumps({"version": 1, "patient_id": str(patient_id), "segments": segments},
+    canonical_payload = json.dumps({"version": 2, "patient_id": str(patient_id),
+                                    "attribution_style": attribution_style, "segments": segments},
                                    ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     fingerprint = keyed_digest_for_existing_owner(
         db, owner_user_id=owner.id, purpose=_DIGEST_PURPOSE, value=canonical_payload,
     )
     return {"patient_id": patient_id, "segments": segments,
+            "attribution_style": attribution_style,
             "text": "\n".join(segment["text"] for segment in segments),
             "source_fingerprint": fingerprint}
+
+
+def reconcile_mdt_provisional_assignments_after_undo(
+    db: Session, *, actor_user_id: UUID, transcript_id: UUID, meeting_id: UUID,
+    switch_at, undone_at,
+) -> int:
+    """Reproject saved provisional ranges through corrected timeline history.
+
+    Only offsets that still equal the immutable provisional seed are changed;
+    explicit host assignment edits and erasures remain untouched.
+    """
+    owner, root, meeting = _scope(
+        db, actor_user_id=actor_user_id, transcript_id=transcript_id, meeting_id=meeting_id,
+    )
+    rows = list(db.scalars(select(MDTTranscriptionResult).join(
+        MDTAudioReceipt, MDTAudioReceipt.id == MDTTranscriptionResult.receipt_id,
+    ).where(
+        MDTTranscriptionResult.meeting_id == meeting_id,
+        MDTAudioReceipt.coverage_first_earliest_at < undone_at,
+        MDTAudioReceipt.coverage_last_latest_at > switch_at,
+    ).order_by(MDTTranscriptionResult.source_id, MDTTranscriptionResult.capture_epoch,
+               MDTTranscriptionResult.sequence_no)))
+    changed_count = 0
+    from app.services.mdt_result_timing import map_provider_turns
+    from app.services.mdt_results import _selection_snapshot
+    for hint in rows:
+        _lock_result_chain(db, result_id=hint.id, root_id=root.id, meeting_id=meeting.id)
+        receipt = db.scalar(select(MDTAudioReceipt).where(
+            MDTAudioReceipt.id == hint.receipt_id,
+        ).with_for_update())
+        if receipt is None:
+            continue
+        result = read_mdt_transcription_result(
+            db, actor_user_id=owner.id, transcript_id=root.id, meeting_id=meeting.id,
+            result_id=hint.id, include_assignment_seed=True,
+        )
+        text = result.get("text")
+        turns = result.get("turns")
+        if not isinstance(text, str) or not isinstance(turns, list):
+            continue
+        original_seed = _initial_assignment_seed(result.get("assignment_seed"), text)
+        if original_seed is None:
+            continue
+        evidence = receipt.timing_evidence_json if isinstance(receipt.timing_evidence_json, dict) else {}
+        selection_revision = evidence.get("selection_revision")
+        timeline_events, timeline_valid = _selection_snapshot(
+            db, meeting_id=meeting.id, selection_revision=selection_revision,
+        )
+        projected_turns, new_seed = map_provider_turns(
+            source_id=hint.source_id, capture_epoch=hint.capture_epoch,
+            sample_count=receipt.sample_count, timing_spans=receipt.timing_spans_json,
+            timing_evidence=evidence, turns=turns, timeline_events=timeline_events,
+            timeline_valid=timeline_valid, now=undone_at,
+        )
+        del projected_turns
+        revision, current = _latest(
+            db, owner_id=owner.id, result_id=hint.id, text=text, lock=True,
+            initial=original_seed,
+        )
+        if len(new_seed) == 0 or len(current) == 0:
+            continue
+        points = sorted({0, len(text), *(r.start for r in original_seed), *(r.end for r in original_seed),
+                         *(r.start for r in current), *(r.end for r in current),
+                         *(r.start for r in new_seed), *(r.end for r in new_seed)})
+        merged: list[AssignmentRange] = []
+        def labels_at(parts):
+            index = 0
+            def at(start):
+                nonlocal index
+                while index + 1 < len(parts) and parts[index].end <= start:
+                    index += 1
+                return parts[index].label if index < len(parts) and parts[index].start <= start < parts[index].end else None
+            return at
+        old_at, current_at, new_at = labels_at(original_seed), labels_at(current), labels_at(new_seed)
+        for start, end in zip(points, points[1:]):
+            if end <= start:
+                continue
+            old_label = old_at(start)
+            current_label = current_at(start)
+            new_label = new_at(start)
+            label = new_label if current_label == old_label else current_label
+            if merged and merged[-1].end == start and merged[-1].label == label:
+                merged[-1] = AssignmentRange(merged[-1].start, end, label)
+            else:
+                merged.append(AssignmentRange(start, end, label))
+        updated = validate_assignment_partition(text, tuple(merged))
+        if updated == current:
+            continue
+        row_id = uuid4()
+        db.add(MDTResultAssignmentRevision(
+            id=row_id, result_id=hint.id, revision=revision + 1,
+            ranges_encrypted=encrypt_json_for_existing_owner(
+                db, owner_user_id=owner.id, table="mdt_result_assignment_revisions",
+                field="ranges_encrypted", record_id=row_id, plaintext=_encode(updated),
+            ),
+        ))
+        old_labels = {part.label for part in current if isinstance(part.label, UUID)}
+        new_labels = {part.label for part in updated if isinstance(part.label, UUID)}
+        affected = old_labels | new_labels
+        if affected:
+            bump_mdt_patient_source_revisions(db, meeting_id=meeting.id, patient_ids=affected)
+        current_at, updated_at = labels_at(current), labels_at(updated)
+        for start, end in zip(points, points[1:]):
+            old_label = current_at(start)
+            new_label = updated_at(start)
+            if old_label != new_label and isinstance(new_label, UUID):
+                mark_mdt_assignment_changed_snapshots(
+                    db, meeting_id=meeting.id, result_id=hint.id, start=start,
+                    end=end, new_patient_id=new_label,
+                )
+        changed_count += 1
+    return changed_count

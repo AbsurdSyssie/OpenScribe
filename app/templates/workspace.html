@@ -9,7 +9,7 @@
   {% if active_workspace_section == 'smart-phrases' %}<link rel="stylesheet" href="/static/css/settings-smart-phrases.css?v=20260724-import-celebration">{% endif %}
   {% if active_workspace_section == 'help' %}<link rel="stylesheet" href="/static/css/workspace-help.css?v=20261018-help-responsive-diagram">{% endif %}
   {% if active_workspace_section == 'mdt' %}
-  <link rel="stylesheet" href="/static/css/mdt-host.css?v=20261215-meeting-toolbar">
+  <link rel="stylesheet" href="/static/css/mdt-host.css?v={{ mdt_host_versions.css }}">
   <link rel="stylesheet" href="/static/css/mdt-review.css">
   {% endif %}
   {% if scribe_terms_required %}<link rel="stylesheet" href="/static/css/scribe-terms.css?v=20261121-terms-dialog">{% endif %}
@@ -68,7 +68,8 @@
   {% elif active_workspace_section == 'mdt' %}
     {% include "_csrf_script.html" %}
     <script src="/static/js/mdt-review.js" defer></script>
-    <script src="/static/js/mdt-host.js?v=20261215-meeting-actions" defer></script>
+    <script src="/static/js/mdt-host.js?v={{ mdt_host_versions.js }}" defer></script>
+    <script src="/static/js/mdt-host-roles.js?v={{ mdt_host_versions.roles }}" defer></script>
   {% else %}<script src="/static/js/generated-password.js?v=20260712-infield-controls"></script>{% include "_template_editor_script.html" %}{% include "_csrf_script.html" %}{% if scribe_terms_required %}<script src="/static/js/scribe-terms.js?v=20261121-dialog-focus" defer></script>{% endif %}{% endif %}
   <script type="module" src="/static/js/workspace/app.js?v=20261018-help-pointer-resize"></script>
   {% if active_workspace_section not in ['scribe', 'mdt'] %}<script type="module" src="/static/js/settings/app.js?v=20260918-library-help"></script><script type="module" src="/static/js/settings/controls.js?v=20261022-diarization-preferences"></script>{% endif %}

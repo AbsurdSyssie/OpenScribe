@@ -37,7 +37,7 @@ def _create_room_with_controller(client, owner):
     assert response.status_code == 201
     room = response.json()
     controller_response = client.post(
-        f"/api/v1/mdt/meetings/{room['transcript_id']}/{room['meeting_id']}/host-control",
+        f"/api/v1/mdt/meetings/{room['transcript_id']}/{room['meeting_id']}/open",
     )
     assert controller_response.status_code == 200
     controller = controller_response.json()
@@ -51,6 +51,12 @@ def _create_room_with_controller(client, owner):
         },
     )
     assert patient.status_code == 201
+    selection = client.patch(
+        f"/api/v1/mdt/meetings/{room['transcript_id']}/{room['meeting_id']}/selection",
+        headers={"X-MDT-Controller-Epoch": str(controller["controller_epoch"])},
+        json={"selected_patient_id": patient.json()["id"], "expected_revision": 0},
+    )
+    assert selection.status_code == 200
     return room, controller["controller_epoch"], patient.json()
 
 
@@ -62,12 +68,12 @@ def _create_guest_invitation(client, room, controller_epoch):
     assert out_of_range.status_code == 422
     response = client.post(
         f"/api/v1/mdt/meetings/{room['transcript_id']}/invitations",
-        json={},
+        json={"require_pin": False},
         headers={"X-MDT-Controller-Epoch": str(controller_epoch)},
     )
     assert response.status_code == 201
     assert response.headers["cache-control"] == "no-store"
-    assert response.json().keys() == {"invitation_id", "expires_at"}
+    assert response.json().keys() == {"invitation_id", "expires_at", "invitation_url", "pin"}
     link = urlsplit(response.headers["location"])
     assert link.query == ""
     values = parse_qs(link.fragment)
@@ -86,14 +92,21 @@ def _guest_headers(guest: TestClient, csrf: str, *, origin: str = "http://testse
     return {"Origin": origin, "X-CSRF-Token": csrf}
 
 
-def _guest_join(guest, room, selector, token, csrf):
+def _guest_join(guest, room, selector, token, csrf, pin=None):
+    headers = {
+        **_guest_headers(guest, csrf),
+        "Authorization": f"MDTInvite {selector}.{token}",
+    }
+    prejoin = guest.post(
+        f"/api/v1/mdt/access/meetings/{room['transcript_id']}/{room['meeting_id']}/prejoin",
+        json={"pin": pin}, headers=headers,
+    )
+    assert prejoin.status_code == 200 and prejoin.json()["status"] == "ready"
+    role_id = prejoin.json()["roles"][0]["id"]
     return guest.post(
         f"/api/v1/mdt/access/meetings/{room['transcript_id']}/{room['meeting_id']}/join",
-        json={"display_name": "Synthetic room participant"},
-        headers={
-            **_guest_headers(guest, csrf),
-            "Authorization": f"MDTInvite {selector}.{token}",
-        },
+        json={"display_name": "Synthetic room participant", "role_id": role_id, "pin": pin},
+        headers=headers,
     )
 
 
@@ -188,8 +201,8 @@ def test_two_browser_invitation_wait_approval_and_room_projection(
     }
     assert room_view.json()["capture_state"] == "idle"
     assert room_view.json()["host_connected"] is True
-    assert room_view.json()["selection_known"] is False
-    assert room_view.json()["selected_patient_id"] is None
+    assert room_view.json()["selection_known"] is True
+    assert room_view.json()["selected_patient_id"] == patient["id"]
     assert "controller_epoch" not in room_view.text and "host_lease_expires_at" not in room_view.text
     assert invite_token not in room_view.text and invite_selector not in room_view.text
     stored_patient = db_session.get(MDTPatientAgendaEntry, UUID(patient["id"]))
@@ -200,7 +213,7 @@ def test_two_browser_invitation_wait_approval_and_room_projection(
     selection_path = f"/api/v1/mdt/meetings/{room['transcript_id']}/{room['meeting_id']}/selection"
     selection_headers = {"X-MDT-Controller-Epoch": str(controller_epoch)}
     assert client.patch(selection_path, headers=selection_headers, json={
-        "expected_revision": 0, "selected_patient_id": str(patient["id"]),
+        "expected_revision": 1, "selected_patient_id": str(patient["id"]),
     }).status_code == 200
     selection_view = guest.get(f"/api/v1/mdt/access/meetings/{room['transcript_id']}/{room['meeting_id']}").json()
     assert selection_view["selection_known"] is True
@@ -285,7 +298,11 @@ def test_host_participant_roster_is_bounded_owner_only_and_controller_fenced(cli
     assert waiting.json().keys() == {"items", "next_cursor"}
     assert waiting.json()["items"][0]["state"] == "waiting"
     assert waiting.json()["items"][0]["display_name"] == "Synthetic room participant"
-    assert waiting.json()["items"][0].keys() == {"participant_id", "display_name", "state", "created_at"}
+    assert waiting.json()["items"][0].keys() == {
+        "participant_id", "display_name", "state", "created_at", "role_id", "role", "optional_name",
+    }
+    assert waiting.json()["items"][0]["role_id"] is not None
+    assert waiting.json()["items"][0]["optional_name"] == "Synthetic room participant"
     assert invite_token not in waiting.text and invite_selector not in waiting.text
 
     participant_url = f"{roster_url}/{waiting_id}"

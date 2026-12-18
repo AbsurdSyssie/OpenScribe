@@ -1,3 +1,4 @@
+import hashlib
 import os
 import subprocess
 from functools import lru_cache
@@ -65,6 +66,16 @@ def _format_quota_units(value: int, resource: str) -> str:
 
 def _format_lifetime_audio_hours(seconds: int) -> str:
     return f"{int(seconds) / 3600:,.2f} hours"
+
+
+# The inline agenda markup depends on the matching host script and styles.
+templates.env.globals["mdt_host_versions"] = {
+    ext: hashlib.sha256((Path(__file__).resolve().parents[1] / "static" / ext / f"mdt-host.{ext}").read_bytes()).hexdigest()[:16]
+    for ext in ("css", "js")
+}
+templates.env.globals["mdt_host_versions"]["roles"] = hashlib.sha256(
+    (Path(__file__).resolve().parents[1] / "static" / "js" / "mdt-host-roles.js").read_bytes()
+).hexdigest()[:16]
 
 
 templates.env.filters["quota_units"] = _format_quota_units

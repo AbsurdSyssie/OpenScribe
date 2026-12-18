@@ -8,11 +8,20 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
   const status = panel.querySelector("[data-draft-status]");
   const output = panel.querySelector("[data-draft-output]");
   const copy = panel.querySelector("[data-draft-copy]");
+  const reviewed = panel.querySelector("[data-draft-reviewed]");
+  const regenerate = panel.querySelector("[data-draft-regenerate]");
+  const regenerateIncomplete = panel.querySelector("[data-draft-incomplete-regenerate]");
+  const incompleteWarning = panel.querySelector("[data-draft-incomplete-warning]");
+  const markerStatus = panel.querySelector("[data-draft-marker-status]");
   const warning = panel.querySelector("[data-draft-warning]");
   const sourceChanged = panel.querySelector("[data-draft-source-changed]");
   const assignmentChanged = panel.querySelector("[data-draft-assignment-changed]");
   const contributionDeleted = panel.querySelector("[data-draft-contribution-deleted]");
   const sourceUnknown = panel.querySelector("[data-draft-source-unknown]");
+  const generationWarning = panel.querySelector("[data-draft-generation-warning]");
+  const attributionWarning = panel.querySelector("[data-draft-attribution-warning]");
+  const copyStale = panel.querySelector("[data-draft-copy-stale]");
+  const copyCaveat = panel.querySelector("[data-draft-copy-caveat]");
   const coverage = panel.querySelector("[data-draft-coverage]");
   const edit = panel.querySelector("[data-draft-edit]");
   const editor = panel.querySelector("[data-draft-editor]");
@@ -25,12 +34,17 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
   let active = null;
   let expectedDraft = null;
   let displayedDraft = null;
+  let displayedRevision = null;
+  let displayedWarnings = {};
   let versions = new Map();
   let nextCursor = null;
   let loadingPage = false;
   let detailOperation = 0;
   let draftEdit = null;
   let warningTimer;
+  let incompleteSwitchRevision = null;
+  let incompletePending = false;
+  let incompleteAvailabilityKnown = false;
 
   function clearEdit() {
     const previous = draftEdit;
@@ -44,6 +58,13 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     select.disabled = versions.size === 0;
     refreshButton.disabled = false;
     copy.disabled = displayedDraft === null;
+    reviewed.disabled = displayedDraft === null || !scope;
+    regenerate.hidden = !scope || scope.closed !== true;
+    regenerate.disabled = displayedDraft === null || !patient || !scope || scope.closed !== true
+      || !incompleteAvailabilityKnown || incompleteSwitchRevision !== null;
+    regenerateIncomplete.hidden = !scope || scope.closed !== true || incompleteSwitchRevision === null;
+    regenerateIncomplete.disabled = incompletePending || !incompleteAvailabilityKnown || incompleteSwitchRevision === null;
+    if (incompleteWarning) incompleteWarning.hidden = regenerateIncomplete.hidden;
     edit.disabled = displayedDraft === null || !scope || !canEdit(scope, patient?.id);
   }
 
@@ -58,8 +79,14 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     clearEdit();
     expectedDraft = null;
     displayedDraft = null;
+    displayedRevision = null;
+    displayedWarnings = {};
+    incompletePending = false;
     copy.disabled = true;
+    reviewed.disabled = true;
+    regenerate.disabled = true;
     edit.disabled = true;
+    markerStatus.textContent = "";
     output.replaceChildren();
     coverage?.replaceChildren();
     renderWarnings();
@@ -72,6 +99,11 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     clearTimeout(warningTimer);
     patient = null;
     scope = null;
+    incompleteSwitchRevision = null;
+    incompleteAvailabilityKnown = false;
+    regenerateIncomplete.hidden = true;
+    regenerateIncomplete.disabled = true;
+    if (incompleteWarning) incompleteWarning.hidden = true;
     versions = new Map();
     nextCursor = null;
     loadingPage = false;
@@ -91,12 +123,71 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     return `/api/v1/mdt/meetings/${scope.transcript}/${scope.meeting}/patients/${patient.id}/drafts${suffix}`;
   }
 
+  async function refreshClosedIncompleteAvailability() {
+    if (!active || !patient || scope?.closed !== true || !current(active)) {
+      incompleteSwitchRevision = null;
+      regenerateIncomplete.hidden = true;
+      regenerateIncomplete.disabled = true;
+      if (incompleteWarning) incompleteWarning.hidden = true;
+      return;
+    }
+    const ticket = active;
+    const patientId = patient.id;
+    incompleteAvailabilityKnown = false;
+    regenerate.disabled = true;
+    regenerateIncomplete.disabled = true;
+    try {
+      const { data } = await request(
+        `/api/v1/mdt/meetings/${scope.transcript}/${scope.meeting}/patients/${patientId}/generations`,
+        { signal: ticket.signal },
+      );
+      if (!current(ticket) || patient?.id !== patientId || scope?.closed !== true) return;
+      if (data?.meeting_id !== scope.meeting || data.patient_id !== patientId
+          || typeof data.incomplete_generation_available !== "boolean"
+          || (data.incomplete_generation_available
+            ? !Number.isSafeInteger(data.incomplete_switch_revision) || data.incomplete_switch_revision < 1
+            : data.incomplete_switch_revision !== null)) {
+        throw new Error("Invalid incomplete generation availability");
+      }
+      incompleteSwitchRevision = data.incomplete_generation_available
+        ? data.incomplete_switch_revision : null;
+      incompleteAvailabilityKnown = true;
+    } catch {
+      if (!current(ticket) || patient?.id !== patientId) return;
+      incompleteSwitchRevision = null;
+    }
+    regenerate.disabled = displayedDraft === null || incompleteSwitchRevision !== null || !incompleteAvailabilityKnown;
+    regenerateIncomplete.hidden = incompleteSwitchRevision === null;
+    regenerateIncomplete.disabled = incompletePending || !incompleteAvailabilityKnown || incompleteSwitchRevision === null;
+    if (incompleteWarning) incompleteWarning.hidden = regenerateIncomplete.hidden;
+  }
+
   function renderWarnings(draft = {}) {
     warning.hidden = draft.removed_participant_source !== true;
     sourceChanged.hidden = draft.source_changed !== true || draft.patient_assignment_changed === true;
     assignmentChanged.hidden = draft.patient_assignment_changed !== true;
     if (contributionDeleted) contributionDeleted.hidden = draft.contribution_deleted !== true;
     sourceUnknown.hidden = draft.source_status_unknown !== true;
+    generationWarning.hidden = draft.generation_warning !== "partial_transcription_confirmed";
+    const attribution = draft.attribution_warning;
+    const attributionStatus = attribution?.status;
+    const unknownSpeakers = Number.isSafeInteger(draft.unknown_speaker_count) && draft.unknown_speaker_count > 0;
+    attributionWarning.hidden = !attributionStatus || (attributionStatus === "clear" && !unknownSpeakers);
+    attributionWarning.textContent = attributionStatus === "changed" || attributionStatus === "unknown_and_changed"
+      ? "Speaker attribution changed since this draft was generated."
+      : (attributionStatus === "unknown" || unknownSpeakers)
+        ? "Some speech has no verified speaker attribution, or its attribution history is unavailable." : "";
+    copyStale.hidden = draft.updated_since_last_copied !== true;
+    copyCaveat.hidden = draft.owner_copied !== true && draft.updated_since_last_copied !== true;
+    displayedWarnings = {
+      removed: draft.removed_participant_source === true,
+      source: draft.source_changed === true || draft.patient_assignment_changed === true || draft.source_status_unknown === true,
+      deleted: draft.contribution_deleted === true,
+      attribution: ["changed", "unknown", "unknown_and_changed"].includes(attributionStatus) || unknownSpeakers,
+      generation: draft.generation_warning === "partial_transcription_confirmed",
+      coverage: draft.recording_coverage_status_unknown === true
+        || (Array.isArray(draft.recording_coverage_warnings) && draft.recording_coverage_warnings.length > 0),
+    };
     if (coverage && (typeof draft.recording_coverage_status_unknown === "boolean"
         || Array.isArray(draft.recording_coverage_warnings))) {
       renderMdtCoverage(coverage, {
@@ -155,9 +246,16 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
         appendText("p", data.text);
       }
       displayedDraft = draftId;
+      displayedRevision = Number.isSafeInteger(data.content_revision) && data.content_revision >= 1
+        ? data.content_revision : null;
+      if (displayedRevision === null) throw new Error("Invalid draft revision");
       renderWarnings(data);
+      reviewed.disabled = false;
+      reviewed.textContent = data.owner_reviewed === true ? "Reviewed" : "Mark reviewed";
       copy.disabled = false;
       edit.disabled = !canEdit(scope, patient.id);
+      markerStatus.textContent = data.owner_reviewed === true ? "This content revision is marked reviewed."
+        : data.owner_copied === true ? "This content revision is marked copied." : "";
       status.textContent = "";
     } catch {
       if (current(ticket) && operation === detailOperation && select.value === draftId) {
@@ -189,7 +287,9 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
       for (const version of sorted) {
         const option = document.createElement("option");
         option.value = version.id;
-        option.textContent = `Version ${version.version}${version.id === sorted[0].id ? " (latest)" : ""}`;
+        const state = version.updated_since_last_copied === true ? " · updated since copied"
+          : version.owner_reviewed === true ? " · reviewed" : "";
+        option.textContent = `Version ${version.version}${version.id === sorted[0].id ? " (latest)" : ""}${state}`;
         select.append(option);
       }
       select.disabled = sorted.length === 0;
@@ -213,24 +313,125 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
   }
 
   async function copyDraft() {
-    if (!active || draftEdit || !displayedDraft || !current(active)) return;
+    if (!active || draftEdit || !displayedDraft || !Number.isSafeInteger(displayedRevision) || !current(active)) return;
+    if (Object.values(displayedWarnings).some(Boolean)
+        && !window.confirm("This draft has review warnings. Review them before using the copied text. Continue?")) return;
     const ticket = active;
     const draftId = displayedDraft;
     const patientId = patient.id;
     const operation = detailOperation;
     copy.disabled = true;
     try {
-      const { data } = await request(path(`/${draftId}/clipboard`), { signal: ticket.signal, allowMissingDraft: true });
+      const { data } = await request(path(`/${draftId}/clipboard?expected_content_revision=${displayedRevision}`), { signal: ticket.signal, allowMissingDraft: true });
       if (!current(ticket) || draftEdit || operation !== detailOperation || displayedDraft !== draftId || select.value !== draftId) return;
-      if (data?.draft_id !== draftId || data?.patient_id !== patientId || typeof data.text !== "string") {
-        throw new Error("Wrong clipboard scope");
+      if (data?.draft_id !== draftId || data?.patient_id !== patientId
+          || data?.content_revision !== displayedRevision || typeof data.text !== "string") {
+        throw new Error("Wrong clipboard scope or stale content");
       }
       await navigator.clipboard.writeText(data.text);
+      if (!current(ticket) || draftEdit || operation !== detailOperation || displayedDraft !== draftId) return;
+      const { data: acknowledged } = await request(path(`/${draftId}/copied`), {
+        method: "POST", signal: ticket.signal,
+        body: JSON.stringify({ expected_content_revision: displayedRevision }), allowMissingDraft: true,
+      });
+      if (acknowledged?.draft_id !== draftId || acknowledged.content_revision !== displayedRevision) throw new Error("Copy acknowledgement was stale");
+      markerStatus.textContent = "This content revision is marked copied. Copying does not confirm entry into a clinical record.";
+      copyCaveat.hidden = false;
+      copyStale.hidden = true;
       if (current(ticket) && !draftEdit && operation === detailOperation && displayedDraft === draftId) status.textContent = "Copied the patient identity and draft.";
     } catch {
-      if (current(ticket) && !draftEdit && operation === detailOperation && displayedDraft === draftId) status.textContent = "The draft could not be copied.";
+      if (current(ticket) && !draftEdit && operation === detailOperation && displayedDraft === draftId) {
+        status.textContent = "The draft could not be copied, or it changed before the copy was acknowledged.";
+      }
     } finally {
       if (current(ticket) && !draftEdit && operation === detailOperation && displayedDraft === draftId) copy.disabled = false;
+    }
+  }
+
+  async function markReviewed() {
+    if (!active || draftEdit || !displayedDraft || !Number.isSafeInteger(displayedRevision) || !current(active)) return;
+    const ticket = active, draftId = displayedDraft, revision = displayedRevision, operation = detailOperation;
+    reviewed.disabled = true;
+    try {
+      const { data } = await request(path(`/${draftId}/reviewed`), {
+        method: "POST", signal: ticket.signal,
+        body: JSON.stringify({ expected_content_revision: revision }), allowMissingDraft: true,
+      });
+      if (!current(ticket) || draftEdit || operation !== detailOperation || displayedDraft !== draftId) return;
+      if (data?.draft_id !== draftId || data.content_revision !== revision || data.owner_reviewed !== true) throw new Error("Stale review acknowledgement");
+      reviewed.textContent = "Reviewed";
+      markerStatus.textContent = "This content revision is marked reviewed.";
+    } catch {
+      if (current(ticket) && operation === detailOperation && displayedDraft === draftId) status.textContent = "The draft changed or could not be marked reviewed. Refresh and review it again.";
+    } finally {
+      if (current(ticket) && operation === detailOperation && displayedDraft === draftId) reviewed.disabled = false;
+    }
+  }
+
+  async function regenerateClosed() {
+    if (!active || !displayedDraft || !patient || scope?.closed !== true || !incompleteAvailabilityKnown
+        || incompleteSwitchRevision !== null || !current(active)) return;
+    const ticket = active, patientId = patient.id, operation = detailOperation;
+    regenerate.disabled = true;
+    status.textContent = "Queueing a new draft from the current saved speech…";
+    try {
+      const { data } = await request(`/api/v1/mdt/meetings/${ticket.transcript}/${ticket.meeting}/patients/${patientId}/closed-generate`, {
+        method: "POST", signal: ticket.signal, body: "{}", allowMissingDraft: true,
+      });
+      if (!current(ticket) || operation !== detailOperation || patient?.id !== patientId) return;
+      if (data?.meeting_id !== ticket.meeting || data?.patient_id !== patientId
+          || typeof data?.draft_id !== "string" || data?.status !== "queued") throw new Error("Invalid generation acknowledgement");
+      status.textContent = "A new draft was queued from the current saved speech. Earlier versions remain available.";
+    } catch {
+      if (current(ticket) && operation === detailOperation && patient?.id === patientId) {
+        status.textContent = "A new draft could not be queued. Refresh and check the saved speech and template.";
+      }
+    } finally {
+      if (current(ticket) && operation === detailOperation && patient?.id === patientId) regenerate.disabled = false;
+    }
+  }
+
+  async function generateClosedIncomplete() {
+    if (!active || !patient || scope?.closed !== true || !incompleteAvailabilityKnown || !current(active)
+        || !Number.isSafeInteger(incompleteSwitchRevision) || incompletePending) return;
+    const patientId = patient.id;
+    const patientName = patient.patient_name || "this patient";
+    const revision = incompleteSwitchRevision;
+    if (!window.confirm(
+      `Transcription for ${patientName} is incomplete or unresolved. Generate a draft from assigned speech only? The draft will carry an incomplete-source warning for clinician review. The meeting stays closed and guest access remains ended.`
+    )) return;
+    const ticket = active;
+    incompletePending = true;
+    regenerateIncomplete.disabled = true;
+    status.textContent = "Queueing an incomplete draft for review…";
+    try {
+      const { data } = await request(
+        `/api/v1/mdt/meetings/${scope.transcript}/${scope.meeting}/patients/${patientId}/closed-generate`,
+        {
+          method: "POST", signal: ticket.signal,
+          body: JSON.stringify({ expected_switch_revision: revision, confirm_incomplete: true }),
+          allowMissingDraft: true,
+        },
+      );
+      if (!current(ticket) || patient?.id !== patientId) return;
+      if (data?.meeting_id !== scope.meeting || data?.patient_id !== patientId
+          || typeof data?.draft_id !== "string" || data?.status !== "queued") {
+        throw new Error("Invalid incomplete generation acknowledgement");
+      }
+      status.textContent = "Incomplete draft queued with a warning for clinician review. Guest access remains ended.";
+      incompleteSwitchRevision = null;
+      regenerateIncomplete.hidden = true;
+      if (incompleteWarning) incompleteWarning.hidden = true;
+    } catch {
+      if (current(ticket) && patient?.id === patientId) {
+        status.textContent = "The incomplete draft could not be queued. Refresh the meeting status and try again.";
+        void refreshClosedIncompleteAvailability();
+      }
+    } finally {
+      if (current(ticket) && patient?.id === patientId) {
+        incompletePending = false;
+        regenerateIncomplete.disabled = !incompleteAvailabilityKnown || incompleteSwitchRevision === null;
+      }
     }
   }
 
@@ -273,7 +474,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     status.textContent = "Loading draft editor…";
     try {
       const { data } = await request(path(`/${operation.draftId}/edit`), {
-        headers: { "X-MDT-Controller-Epoch": String(scope.controllerEpoch) },
+        headers: scope.closed === true ? {} : { "X-MDT-Controller-Epoch": String(scope.controllerEpoch) },
         signal: operation.controller.signal, allowMissingDraft: true,
       });
       if (!editIsCurrent(operation)) return;
@@ -302,7 +503,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
       status.textContent = "";
     } catch (error) {
       if (editIsCurrent(operation)) {
-        if (error.code === "mdt_host_controller_stale") { onControllerLost(); return; }
+        if (scope.closed !== true && error.code === "mdt_host_controller_stale") { onControllerLost(); return; }
         clearEdit();
         next.disabled = false;
         status.textContent = "The draft editor could not be opened.";
@@ -321,8 +522,9 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
     save.disabled = true;
     cancel.disabled = true;
     try {
-      const { data } = await request(path(`/${operation.draftId}/edit`), {
-        method: "PATCH", headers: { "X-MDT-Controller-Epoch": String(scope.controllerEpoch) },
+      const editPath = scope.closed === true ? `/${operation.draftId}/closed-edit` : `/${operation.draftId}/edit`;
+      const { data } = await request(path(editPath), {
+        method: "PATCH", headers: scope.closed === true ? {} : { "X-MDT-Controller-Epoch": String(scope.controllerEpoch) },
         signal: operation.controller.signal, body: JSON.stringify(payload), allowMissingDraft: true,
       });
       if (!editIsCurrent(operation)) return;
@@ -332,7 +534,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
       await loadDraft(operation.draftId);
     } catch (error) {
       if (editIsCurrent(operation)) {
-        if (error.code === "mdt_host_controller_stale") { onControllerLost(); return; }
+        if (scope.closed !== true && error.code === "mdt_host_controller_stale") { onControllerLost(); return; }
         if (error.status === 409 && error.code !== "mdt_draft_stale") {
           clearEdit();
           next.disabled = false;
@@ -352,10 +554,16 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
   panel.querySelector("[data-draft-close]").addEventListener("click", () => {
     if (!hasUnsavedChanges() || window.confirm("Discard unsaved draft edits?")) close();
   });
-  panel.querySelector("[data-draft-refresh]").addEventListener("click", () => void refresh());
+  panel.querySelector("[data-draft-refresh]").addEventListener("click", () => {
+    void refresh();
+    void refreshClosedIncompleteAvailability();
+  });
   next.addEventListener("click", () => void refresh({ older: true }));
   select.addEventListener("change", () => void loadDraft(select.value));
   copy.addEventListener("click", () => void copyDraft());
+  reviewed.addEventListener("click", () => void markReviewed());
+  regenerate.addEventListener("click", () => void regenerateClosed());
+  regenerateIncomplete.addEventListener("click", () => void generateClosedIncomplete());
   edit.addEventListener("click", () => void openEditor());
   save.addEventListener("click", () => void saveEditor());
   cancel.addEventListener("click", () => {
@@ -381,7 +589,7 @@ export function createMdtHostDraftReview({ panel, request, isCurrent, canEdit, o
       panel.hidden = false;
       select.disabled = true;
       status.textContent = "Loading draft versions…";
-      void refresh();
+      void refresh().finally(() => { void refreshClosedIncompleteAvailability(); });
       warningTimer = setTimeout(checkWarnings, 12_000);
     },
   };

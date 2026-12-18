@@ -9,7 +9,7 @@ from app.models_mdt_capture import MDTAudioReceipt
 from app.models_mdt_clock import MDTClockChallenge
 from app.models_mdt_source_connection import MDTSourceConnection
 from app.services.mdt_capture import create_mdt_source
-from app.services.mdt_control import acquire_host_controller, transition_capture
+from app.services.mdt_control import transition_capture
 from app.services.mdt_rooms import create_mdt_meeting
 from app.services.mdt_source_connections import (
     assert_mdt_source_connection,
@@ -23,9 +23,9 @@ def _setup(db_session, make_user, suffix: str):
         db_session, owner, name="Synthetic connection", meeting_date=date(2026, 12, 11),
     )
     now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=10)
-    controller = acquire_host_controller(
-        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now,
+    from tests.mdt_capture_fixtures import open_room_with_selected_patient
+    controller, _patient_id = open_room_with_selected_patient(
+        db_session, owner=owner, room=room, now=now,
     )
     source = create_mdt_source(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],

@@ -15,6 +15,8 @@ from app.services.mdt_generation_preferences import (
     resolve_effective_mdt_template,
     set_mdt_meeting_default_template,
     set_mdt_patient_template_selection,
+    set_mdt_preparation_default_template,
+    set_mdt_preparation_patient_template_selection,
 )
 from app.services.mdt_rooms import add_mdt_patient, create_mdt_meeting
 from app.services.mdt_timeline import select_mdt_patient
@@ -97,6 +99,44 @@ def test_meeting_default_patient_override_and_explicit_inheritance(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], patient_id=patient_b,
     ).template.id == override.id
+
+
+def test_preparation_template_changes_need_no_live_controller_and_lock_after_open(
+    db_session, make_user, make_template,
+):
+    owner = make_user(email=f"mdt-template-preparation-{uuid4()}@example.com")
+    room = create_mdt_meeting(
+        db_session, owner, name="Synthetic preparation", meeting_date=date(2026, 12, 11),
+        is_new_room=True,
+    )
+    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"], patient_name=None)
+    default = _template(make_template, owner, name="Synthetic preparation default")
+    selected = _template(make_template, owner, name="Synthetic preparation override")
+
+    projection = set_mdt_preparation_default_template(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], template_id=default.id,
+    )
+    projection = set_mdt_preparation_patient_template_selection(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], patient_id=patient["id"],
+        selection_mode="selected", template_id=selected.id,
+    )
+    assert projection["default_template_id"] == default.id
+    assert projection["patients"][0]["effective_template_id"] == selected.id
+
+    from app.services.mdt_control import open_mdt_meeting
+    opened = open_mdt_meeting(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], now=utcnow(),
+    )
+    assert opened["phase"] == "open"
+    with pytest.raises(AppError) as no_longer_preparing:
+        set_mdt_preparation_default_template(
+            db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], template_id=None,
+        )
+    assert no_longer_preparing.value.code == "mdt_preparation_closed"
 
 
 def test_recording_limits_patient_preference_mutations_to_active_patient_or_no_patient(

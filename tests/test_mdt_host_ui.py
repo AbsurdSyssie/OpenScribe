@@ -1,7 +1,14 @@
+import hashlib
+from pathlib import Path
 from uuid import uuid4
 
 from app.models import LegalDocumentKind, ScribeTermsAcceptance
 from tests.test_legal_content import _publish
+
+
+def test_finish_discussion_remains_available_while_paused():
+    script = (Path(__file__).parents[1] / "app/static/js/mdt-host.js").read_text()
+    assert 'nodes.finishDiscussion.disabled = !connected || controllerSyncPending || captureActionPending;' in script
 
 
 def test_mdt_host_pages_require_session_and_scribe_terms(client, db_session, make_team, make_user):
@@ -32,7 +39,11 @@ def test_mdt_host_pages_require_session_and_scribe_terms(client, db_session, mak
         assert 'href="/mdt" aria-label="MDT meetings" data-recording-navigation aria-current="page"' in html
         assert 'data-workspace-drawer-toggle' in html
         assert 'id="new-session-form"' in html
-        assert "/static/js/mdt-host.js" in html
+        for ext in ("css", "js"):
+            asset = f"/static/{ext}/mdt-host.{ext}"
+            content = (Path(__file__).parents[1] / "app" / asset.lstrip("/")).read_bytes()
+            assert f'{asset}?v={hashlib.sha256(content).hexdigest()[:16]}"' in html
+        assert 'id="patient-row"' in html
         assert "/static/js/workspace/app.js" in html
         assert "data-workspace-scribe-shell" not in html
         assert "/static/js/settings/app.js" not in html

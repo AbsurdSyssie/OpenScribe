@@ -1,3 +1,4 @@
+from datetime import timedelta
 from pathlib import Path
 import runpy
 from uuid import uuid4
@@ -19,7 +20,7 @@ from app.services.mdt_control import acquire_host_controller
 from app.services.mdt_control import transition_capture
 from app.services.mdt_rooms import add_mdt_patient
 from app.services.mdt_results import persist_mdt_transcription_result
-from app.services.mdt_timeline import select_mdt_patient
+from app.services.mdt_timeline import select_mdt_patient, undo_mdt_patient_switch
 from tests.test_mdt_results import _accepted_receipt, _persist_args
 from app.services.quotas import settle_provider_attempt_audio
 
@@ -145,6 +146,7 @@ def test_assignment_revisions_encrypted_and_patient_fingerprint_isolated(db_sess
     )
     assert readback["text"] == "Alpha beta."
 
+
     select_mdt_patient(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], controller_epoch=controller_epoch,
@@ -167,3 +169,95 @@ def test_assignment_revisions_encrypted_and_patient_fingerprint_isolated(db_sess
             start=0, end=5, new_label=patient_b, expected_revision=excluded_active["revision"],
         )
     assert cannot_restore_during_capture.value.code == "mdt_patient_workspace_locked"
+
+
+def test_closed_owner_can_correct_assignment_without_controller_but_not_stale_or_open_room(
+    db_session, make_user,
+):
+    from app.services.mdt_control import close_mdt_meeting
+
+    owner = make_user(email=f"mdt-closed-assignment-{uuid4()}@example.com")
+    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)
+    result, _ = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job, result="Synthetic phrase."),
+    )
+    settle_provider_attempt_audio(
+        db_session, attempt_id=attempt.id, measured_audio_seconds=attempt.measured_audio_seconds,
+        outcome=AttemptOutcome.succeeded,
+    )
+    patient_id = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic patient",
+    )["id"]
+    epoch = acquire_host_controller(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], now=utcnow(),
+    )["controller_epoch"]
+    close_mdt_meeting(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=epoch,
+    )
+    db_session.commit()
+    closed = reassign_mdt_text_range(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], result_id=result.id, controller_epoch=None,
+        closed_owner=True, start=0, end=len("Synthetic phrase."), new_label=patient_id,
+        expected_revision=0,
+    )
+    assert closed["revision"] == 1
+    with pytest.raises(AppError):
+        reassign_mdt_text_range(
+            db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], result_id=result.id, controller_epoch=epoch,
+            closed_owner=True, start=0, end=1, new_label=None, expected_revision=1,
+        )
+    with pytest.raises(StaleAssignmentRevision):
+        reassign_mdt_text_range(
+            db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], result_id=result.id, controller_epoch=None,
+            closed_owner=True, start=0, end=1, new_label=None, expected_revision=0,
+        )
+
+
+def test_a_to_b_undo_reconciles_saved_provisional_assignments(db_session, make_user):
+    owner = make_user(email=f"mdt-assignment-undo-{uuid4()}@example.com")
+    room, source, receipt, job, attempt = _accepted_receipt(db_session, owner)
+    result, _ = persist_mdt_transcription_result(
+        db_session, **_persist_args(room, source, receipt, job, result="Synthetic boundary speech."),
+    )
+    settle_provider_attempt_audio(
+        db_session, attempt_id=attempt.id, measured_audio_seconds=attempt.measured_audio_seconds,
+        outcome=AttemptOutcome.succeeded,
+    )
+    patient_a = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic A",
+    )["id"]
+    patient_b = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic B",
+    )["id"]
+    start = utcnow() + timedelta(seconds=10)
+    epoch = acquire_host_controller(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], now=start,
+    )["controller_epoch"]
+    switch_at = start + timedelta(milliseconds=10)
+    undone_at = start + timedelta(seconds=1)
+    receipt.coverage_first_earliest_at = start
+    receipt.coverage_last_latest_at = start + timedelta(seconds=2)
+    db_session.commit()
+    select_mdt_patient(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=epoch, selected_patient_id=patient_a,
+        now=start + timedelta(milliseconds=1),
+    )
+    departed = select_mdt_patient(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=epoch, selected_patient_id=patient_b,
+        now=switch_at,
+    )
+    corrected = undo_mdt_patient_switch(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=epoch,
+        expected_revision=departed["revision"], now=undone_at,
+    )
+    assert corrected["selected_patient_id"] == patient_a
+    assert corrected["revision"] > departed["revision"]

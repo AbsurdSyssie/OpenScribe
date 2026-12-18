@@ -237,17 +237,27 @@ def _selection_snapshot(
         return (), True
     if timeline is None or timeline.last_event_order < selection_revision or timeline.revision < selection_revision:
         return (), False
-    events = tuple(tuple(row) for row in db.execute(select(
+    rows = list(db.execute(select(
         MDTPatientSwitchEvent.selected_at, MDTPatientSwitchEvent.event_order,
-        MDTPatientSwitchEvent.selected_patient_id,
+        MDTPatientSwitchEvent.selected_patient_id, MDTPatientSwitchEvent.undone_at,
     ).where(
         MDTPatientSwitchEvent.meeting_id == meeting_id,
         MDTPatientSwitchEvent.event_order <= selection_revision,
     ).order_by(MDTPatientSwitchEvent.event_order, MDTPatientSwitchEvent.id)))
-    valid = len(events) == selection_revision and all(
-        event[1] == index for index, event in enumerate(events, start=1)
+    valid = len(rows) == selection_revision and all(
+        row.event_order == index for index, row in enumerate(rows, start=1)
     )
-    return events, valid
+    effective: list[tuple[Any, int, UUID | None]] = []
+    selected: UUID | None = None
+    for row in rows:
+        # Undo corrects the historical boundary while retaining the immutable
+        # original event. Keep its timestamp/order but restore the prior state;
+        # this also fixes results published after a late transcription.
+        if row.undone_at is None:
+            selected = row.selected_patient_id
+        effective.append((row.selected_at, row.event_order,
+                          selected if row.undone_at is not None else row.selected_patient_id))
+    return tuple(effective), valid
 
 
 def persist_mdt_transcription_result(
@@ -470,6 +480,8 @@ def persist_mdt_transcription_result(
     }
     if assigned_patients:
         bump_mdt_patient_source_revisions(db, meeting_id=meeting.id, patient_ids=assigned_patients)
+    from app.services.mdt_generation_automation import reconsider_mdt_generation_intents_after_retry
+    reconsider_mdt_generation_intents_after_retry(db, receipt=receipt, now=now or utcnow())
     job.status = TranscriptIngestionJobStatus.completed
     job.completed_at = now or utcnow()
     job.error_code = None

@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, Field, StrictBool, StrictStr
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -16,6 +17,8 @@ from app.main import (
     require_full_context,
 )
 from app.models import Transcript
+from app.models_mdt_access import MDTWaitingEntry
+from app.models_mdt_roles import MDTMeetingRole
 from app.routes.mdt_access_api import (
     GUEST_COOKIE, _browser_binding, _guest_liveness,
     _no_store, _parse_grant, _require_guest_csrf,
@@ -35,10 +38,12 @@ from app.services.mdt_capture import (
 from app.services.mdt_control import assert_mdt_host_controller, transition_capture
 from app.services.mdt_source_projection import list_mdt_source_projection, read_mdt_source_resume
 from app.services.mdt_source_settings import require_mdt_diarization_provider, set_mdt_source_diarization
+from app.services.mdt_rooms import _decrypt
 
 
 class CaptureTransitionRequest(BaseModel):
     action: Literal["start", "pause", "resume", "stop"]
+    expected_selection_revision: int | None = Field(default=None, ge=0, le=MAX_CONTROLLER_EPOCH, strict=True)
 
     model_config = {"extra": "forbid"}
 
@@ -52,6 +57,12 @@ class CaptureProjection(BaseModel):
     host_lease_expires_at: datetime | None = None
     host_last_seen_at: datetime | None = None
     host_disconnected_at: datetime | None = None
+    phase: Literal["preparing", "open", "recording", "paused", "review", "closed"]
+    is_new_room: bool
+    opened_at: datetime | None = None
+    review_started_at: datetime | None = None
+    guests_suspended: bool
+    revision: int = Field(ge=0, le=MAX_CONTROLLER_EPOCH)
 
     model_config = {"extra": "forbid"}
 
@@ -84,7 +95,7 @@ SharedName = Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_L
 class GuestSourceCreate(BaseModel):
     source_label: Annotated[StrictStr, Field(min_length=1, max_length=MDT_MAX_LABEL_LENGTH)]
     participant_muted: StrictBool = False
-    shared_names: list[SharedName] = Field(default_factory=list, max_length=MDT_MAX_SOURCE_ROSTER)
+    shared_names: list[SharedName] = Field(default_factory=list, max_length=MDT_MAX_SOURCE_ROSTER - 1)
 
     model_config = {"extra": "forbid"}
 
@@ -212,6 +223,8 @@ def host_transition_capture(
     result = transition_capture(
         db, actor_user_id=context.user.id, transcript_id=transcript_id,
         meeting_id=meeting_id, controller_epoch=controller_epoch, action=payload.action,
+        expected_selection_revision=payload.expected_selection_revision,
+        require_selection_ack=True,
     )
     return CaptureProjection(**result)
 
@@ -406,11 +419,38 @@ def guest_register_source(
     if live.get("room_status") != "open":
         db.commit()
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    entry = db.scalar(select(MDTWaitingEntry).where(
+        MDTWaitingEntry.id == guest.waiting_entry_id,
+        MDTWaitingEntry.meeting_id == meeting_id,
+        MDTWaitingEntry.status == "approved",
+    ))
+    if entry is None:
+        db.commit()
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    owner_id = db.scalar(select(Transcript.owner_user_id).where(Transcript.id == transcript_id))
+    role = db.scalar(select(MDTMeetingRole).where(
+        MDTMeetingRole.id == entry.role_id,
+        MDTMeetingRole.meeting_id == meeting_id,
+    )) if entry.role_id is not None else None
+    role_label = _decrypt(
+        db, owner_id=owner_id, table="mdt_meeting_roles", field="label_encrypted",
+        record_id=role.id, stored=role.label_encrypted,
+    ) if role is not None else None
+    optional_name = _decrypt(
+        db, owner_id=owner_id, table="mdt_waiting_entries", field="display_name",
+        record_id=entry.id, stored=entry.display_name_encrypted,
+    )
+    participant_label = " · ".join(value for value in (role_label, optional_name) if value)
+    if not participant_label:
+        db.commit()
+        raise AppError(500, "mdt_source_invalid", "Saved participant details are unavailable")
     result = create_mdt_source(
         db, transcript_id=transcript_id, meeting_id=meeting_id,
         source_label=payload.source_label, source_kind="participant", guest=guest,
         participant_muted=payload.participant_muted,
-        roster=tuple(MDTRosterInput(name) for name in payload.shared_names),
+        roster=(MDTRosterInput(participant_label, guest.waiting_entry_id), *(
+            MDTRosterInput(name) for name in payload.shared_names
+        )),
     )
     return SourceCreated(**result)
 

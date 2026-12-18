@@ -74,7 +74,9 @@ def test_host_edit_is_scoped_to_room_patient_epoch_and_expected_revision(
     assert client.get(f"{base}/{patient_a}/drafts/{draft_b}/edit").status_code == 404
 
     # A reconnect fences the old epoch even with a current document revision.
-    new_epoch = acquire_host_controller(db_session, actor_user_id=owner.id, **keys)["controller_epoch"]
+    new_epoch = acquire_host_controller(
+        db_session, actor_user_id=owner.id, takeover=True, **keys,
+    )["controller_epoch"]
     fenced = client.patch(path_a, headers=headers, json={
         "expected_updated_at": saved.json()["updated_at"],
         "edited_output_text": "Synthetic stale controller",

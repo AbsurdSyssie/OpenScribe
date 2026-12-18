@@ -1042,6 +1042,7 @@ from .routes import mdt_deletion_api as _mdt_deletion_api
 from .routes import mdt_draft_review_api as _mdt_draft_review_api
 from .routes import mdt_coverage_api as _mdt_coverage_api
 from .routes import mdt_generation_api as _mdt_generation_api
+from .routes import mdt_roles_api as _mdt_roles_api
 from .routes import mdt_guest_ui as _mdt_guest_ui
 from .routes import mdt_host_ui as _mdt_host_ui
 from .routes import web_admin as _web_admin  # noqa: F401
@@ -1065,6 +1066,7 @@ app.include_router(_mdt_deletion_api.router)
 app.include_router(_mdt_draft_review_api.router)
 app.include_router(_mdt_coverage_api.router)
 app.include_router(_mdt_generation_api.router)
+app.include_router(_mdt_roles_api.router)
 app.include_router(_mdt_guest_ui.router)
 app.include_router(_mdt_host_ui.router)
 app.include_router(_deepgram_live.router)

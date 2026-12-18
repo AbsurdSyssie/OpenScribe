@@ -2897,6 +2897,12 @@ class GeneratedDocument(Base):
             "regeneration_revision_no >= 1",
             name="ck_generated_documents_regeneration_revision_positive",
         ),
+        CheckConstraint(
+            "mdt_content_revision >= 1 AND "
+            "(mdt_reviewed_revision IS NULL OR mdt_reviewed_revision <= mdt_content_revision) AND "
+            "(mdt_copied_revision IS NULL OR mdt_copied_revision <= mdt_content_revision)",
+            name="ck_generated_documents_mdt_review_revisions",
+        ),
         Index("ix_generated_documents_regeneration_parent", "parent_generated_document_id"),
         Index("ix_generated_documents_regeneration_lineage", "regeneration_lineage_id"),
         Index(
@@ -2927,6 +2933,11 @@ class GeneratedDocument(Base):
     transcript_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("transcripts.id"), nullable=False)
     transcript_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("transcript_versions.id"), nullable=True)
     mdt_patient_source_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # MDT review markers point to an exact content revision. Copy/review event
+    # timestamps and history are intentionally not retained.
+    mdt_content_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    mdt_reviewed_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mdt_copied_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     redaction_run_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("redaction_runs.id"), nullable=True)
     consultation_split_batch_topic_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     consultation_split_topic_uuid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
@@ -3414,6 +3425,7 @@ def transcript_expiry(days: int) -> datetime:
 # Register owner-scoped telehealth metadata with the shared SQLAlchemy Base.
 # Keep these new capture tables independent of legacy ingestion-job ordering.
 from .models_telehealth import TelehealthCaptureSession, TelehealthCapturePart  # noqa: E402,F401
+from .models_mdt_roles import MDTLocalAttendee, MDTMeetingRole, MDTTeamRoles  # noqa: E402,F401
 from .models_mdt import MDTMeeting, MDTPatientAgendaEntry  # noqa: E402,F401
 from .models_mdt_coverage import MDTCaptureWindow  # noqa: E402,F401
 from .models_mdt_access import MDTInvitation, MDTRoomCredential, MDTWaitingEntry  # noqa: E402,F401
@@ -3433,3 +3445,4 @@ from .models_mdt_deletion import (  # noqa: E402,F401
     MDTContributionErasedRange, MDTContributionSnapshotWarning,
 )
 from .models_team_transfer import TeamTransferRequest, ConsultationFormerTeam, CaptureActivityLease  # noqa: E402,F401
+from .models_mdt_automation import MDTGenerationIntent  # noqa: E402,F401

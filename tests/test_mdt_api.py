@@ -55,11 +55,25 @@ def test_mdt_api_requires_scribe_terms_and_returns_no_store_clinical_projections
     listing = client.get("/api/v1/mdt/meetings")
     assert listing.status_code == 200
     assert listing.headers["cache-control"] == "no-store"
-    assert listing.json()["items"] == [room]
+    listed_room = listing.json()["items"][0]
+    listed_room_fields = {key: value for key, value in room.items() if key not in {"invitation_pin", "invitation_url"}}
+    assert listed_room == {
+        **listed_room_fields,
+        "phase": "preparing",
+        "is_new_room": True,
+        "opened_at": None,
+        "review_started_at": None,
+        "review_focus_patient_id": None,
+        "review_focus_revision": 0,
+        "revision": 0,
+        "retention_warning": False,
+        "guests_suspended": False,
+    }
 
     detail = client.get(f"/api/v1/mdt/meetings/{transcript_id}")
     assert detail.status_code == 200 and detail.headers["cache-control"] == "no-store"
-    assert detail.json() == room
+    assert detail.json() == listed_room
+    assert "invitation_pin" not in detail.json() and "invitation_url" not in detail.json()
 
     invalid_nhs = client.post(
         f"/api/v1/mdt/meetings/{transcript_id}/patients",
@@ -83,6 +97,16 @@ def test_mdt_api_requires_scribe_terms_and_returns_no_store_clinical_projections
     assert patient_response.headers["cache-control"] == "no-store"
     patient = patient_response.json()
     assert patient["nhs_number"] == "9990000018"
+
+    unnamed_response = client.post(
+        f"/api/v1/mdt/meetings/{transcript_id}/patients", json={"hospital_id": "HOSP-2048"},
+        headers=_unsafe_headers(client),
+    )
+    assert unnamed_response.status_code == 201
+    unnamed = unnamed_response.json()
+    assert unnamed["position"] == 2
+    assert unnamed["patient_name"] == "Patient 2"
+    assert unnamed["patient_name_is_fallback"] is True
 
     other_room = client.post(
         "/api/v1/mdt/meetings",
@@ -108,9 +132,18 @@ def test_mdt_api_requires_scribe_terms_and_returns_no_store_clinical_projections
     assert updated.json()["patient_name"] == "Synthetic Patient Updated"
     assert updated.json()["hospital_id"] is None
 
+    cleared = client.patch(
+        f"/api/v1/mdt/meetings/{transcript_id}/patients/{patient['id']}",
+        json={"patient_name": "   "}, headers=_unsafe_headers(client),
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["patient_name"] == "Patient 1"
+    assert cleared.json()["patient_name_is_fallback"] is True
+
     agenda = client.get(f"/api/v1/mdt/meetings/{transcript_id}/patients")
     assert agenda.status_code == 200 and agenda.headers["cache-control"] == "no-store"
-    assert agenda.json()["items"][0]["patient_name"] == "Synthetic Patient Updated"
+    assert agenda.json()["items"][0]["patient_name"] == "Patient 1"
+    assert agenda.json()["items"][0]["patient_name_is_fallback"] is True
 
 
 def test_mdt_api_is_owner_only_even_for_same_team_leader(client, db_session, make_team, make_user):

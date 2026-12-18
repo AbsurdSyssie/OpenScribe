@@ -11,8 +11,15 @@
     <button class="button button-secondary" type="button" data-draft-older hidden>Show older versions</button>
     <button class="button button-secondary" type="button" data-draft-refresh>Refresh drafts</button>
     <button class="button button-secondary" type="button" data-draft-edit disabled>Edit draft</button>
+    <button class="button button-secondary" type="button" data-draft-regenerate hidden>Regenerate from saved speech</button>
+    <button class="button button-secondary" type="button" data-draft-incomplete-regenerate hidden disabled>Generate incomplete draft</button>
+    <button class="button button-secondary" type="button" data-draft-reviewed disabled>Mark reviewed</button>
     <button class="button button-primary" type="button" data-draft-copy disabled>Copy note</button>
   </div>
+  <p class="duplicate-warning" data-draft-incomplete-warning hidden>
+    Transcription did not complete for this patient. A new draft can use assigned speech only and will carry an incomplete-source warning for clinician review.
+  </p>
+  <p class="section-copy" data-draft-marker-status role="status"></p>
   <div data-draft-editor hidden>
     <div data-draft-fields></div>
     <div class="actions">
@@ -26,6 +33,10 @@
     <p class="duplicate-warning" data-draft-assignment-changed hidden>Patient assignment changed.</p>
     <p class="duplicate-warning" data-draft-contribution-deleted hidden>A contribution used by this draft was deleted. The draft text is preserved for review.</p>
     <p class="section-copy" data-draft-source-unknown hidden>Source change history is unavailable for this version.</p>
+    <p class="duplicate-warning" data-draft-generation-warning hidden>Partial transcription was confirmed when this draft was generated.</p>
+    <p class="duplicate-warning" data-draft-attribution-warning hidden></p>
+    <p class="duplicate-warning" data-draft-copy-stale hidden>Updated since last copied. Review and copy this version again.</p>
+    <p class="section-copy" data-draft-copy-caveat hidden>Copying is not confirmation that this note was entered in a clinical record.</p>
     <div class="section-copy" data-draft-coverage></div>
   </div>
   <p class="section-copy" role="status" data-draft-status></p>

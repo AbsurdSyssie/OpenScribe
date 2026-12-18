@@ -1,5 +1,15 @@
 # Discovered issues
 
+### MDT-STRUCTURED-SECTIONS — 2026-12-16
+
+- Future stretch goal at `9580f35`. Let an MDT define its own ordered note sections and guidance for each section so the model can return a validated structure. Hosts can continue using their existing templates and free-form prompts for now.
+- See the post-MVP backlog in `plans/mdt-mode.md` and `app/services/templates.py` (`_structured_section_definitions_snapshot`, `_allowed_structured_section_keys`). Agree the authoring and validation contract before changing allowed keys. Preserve the template version used for each draft.
+
+### MDT-TEMPLATE-DISCOVERY — 2026-12-16
+
+- Future stretch goal at `9580f35`. Let authors mark templates for MDT use. Both the meeting default and patient override pickers currently use the host’s available templates in `app/static/js/mdt-host-generation.js` (`load`, `fill`).
+- Decide whether to list marked templates first or show only marked templates in MDT mode. Define how filtering handles teams with no marked templates and existing selections. Keep the current picker for now. A flag must never expand template access.
+
 ### STT-OPENAI-REALTIME — 2026-12-15
 
 - Future stretch goal. Add opt-in OpenAI Realtime WebSocket transcription for compatible STT providers.

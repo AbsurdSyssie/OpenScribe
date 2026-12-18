@@ -24,7 +24,11 @@ def _host_capture_window(client, db_session, make_team, make_user):
         "roster": [{"display_name": "Synthetic speaker"}],
     })
     assert source.status_code == 201
-    capture = client.post(f"{room_path}/capture", headers=headers, json={"action": "start"})
+    selection = client.get(f"{room_path}/selection")
+    assert selection.status_code == 200
+    capture = client.post(f"{room_path}/capture", headers=headers, json={
+        "action": "start", "expected_selection_revision": selection.json()["revision"],
+    })
     assert capture.status_code == 200
     source_path = f"{room_path}/sources/{source.json()['source_id']}"
     connection = client.post(f"{source_path}/connection", headers=headers, json={

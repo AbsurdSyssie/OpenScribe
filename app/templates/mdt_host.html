@@ -18,6 +18,16 @@
           <input id="meeting-date" type="date" required aria-describedby="create-meeting-error">
         </div>
       </div>
+      <div class="meeting-fields">
+        <div class="field">
+          <label for="meeting-pin-required">Require an invitation PIN</label>
+          <input id="meeting-pin-required" type="checkbox" checked>
+        </div>
+        <div class="field">
+          <label for="meeting-attribution-style">Speaker attribution</label>
+          <select id="meeting-attribution-style"><option value="role">Role only</option><option value="role_name">Role and name</option></select>
+        </div>
+      </div>
       <p class="create-error" id="create-meeting-error" role="alert" aria-live="assertive" hidden></p>
       <div class="create-footer">
         <button class="button button-secondary" id="cancel-create" type="button">Cancel</button>
@@ -86,6 +96,16 @@
             <button class="text-button" id="select-no-patient" type="button" disabled>General discussion</button>
           </div>
         </section>
+        <section class="control-panel" aria-label="Meeting lifecycle">
+          <p class="section-copy" id="lifecycle-copy">Meeting phase unavailable.</p>
+          <div class="actions">
+            <button class="button button-primary" id="open-meeting" type="button" hidden>Open meeting</button>
+            <button class="button button-secondary" id="finish-discussion" type="button" hidden>Finish discussion and review</button>
+            <button class="button button-primary" id="resume-discussion" type="button" hidden>Resume discussion</button>
+            <button class="button button-secondary" id="restore-guests" type="button" hidden>Restore guest access</button>
+            <button class="text-button" id="takeover-host" type="button" hidden>Take over host control</button>
+          </div>
+        </section>
         <section class="control-panel host-capture-toolbar" aria-labelledby="control-heading">
           <h3 id="control-heading" class="capture-visually-hidden">Recording and room</h3>
           <div class="capture-controls" role="group" aria-label="Host capture controls">
@@ -134,36 +154,16 @@
             <div class="section-heading">
               <div>
                 <h3 id="agenda-heading">Patient agenda</h3>
-                <p class="section-copy">Add each person individually. Identifier fields are optional.</p>
+                <p class="section-copy">All patient details are optional.</p>
               </div>
               <div class="agenda-heading-actions">
-                <button class="text-button" id="mdt-default-template" type="button" disabled>Meeting default template</button>
-                <details class="agenda-add" id="add-patient-details">
-                  <summary>Add patient</summary>
-                  <div class="agenda-add-fields">
-                    <div class="field-grid patient-fields">
-                      <div class="field">
-                        <label for="patient-name">Patient name</label>
-                        <input id="patient-name" type="text" maxlength="255" autocomplete="off">
-                      </div>
-                      <div class="field">
-                        <label for="hospital-id">Hospital ID</label>
-                        <input id="hospital-id" type="text" maxlength="128" autocomplete="off">
-                      </div>
-                      <div class="field">
-                        <label for="nhs-number">NHS number</label>
-                        <input id="nhs-number" type="text" maxlength="32" inputmode="numeric" autocomplete="off">
-                      </div>
-                      <div class="field">
-                        <label for="patient-dob">Date of birth</label>
-                        <input id="patient-dob" type="date">
-                      </div>
-                    </div>
-                    <div class="actions">
-                      <button class="button button-secondary" id="add-patient" type="button">Add to agenda</button>
-                    </div>
-                  </div>
-                </details>
+                <label class="inline-template-control" for="agenda-default-template">Default template</label>
+                <select id="agenda-default-template" disabled><option value="">Loading templates…</option></select>
+                <button class="button button-secondary button-small" id="save-agenda-default-template" type="button" disabled>Save default</button>
+                <button class="button button-primary" id="new-patient" type="button" aria-controls="patient-row" aria-expanded="false" disabled>
+                  <i data-lucide="plus" aria-hidden="true"></i>
+                  Add patient
+                </button>
               </div>
             </div>
             <p class="discussion-selection" id="discussion-selection" aria-live="polite"></p>
@@ -171,7 +171,34 @@
             <div class="agenda-columns" aria-hidden="true">
               <span>#</span><span>Patient / hospital ID</span><span>Clinical note</span><span>Discussion</span>
             </div>
-            <ol class="agenda-list" id="agenda-list" aria-label="Patient agenda"></ol>
+            <ol class="agenda-list" id="agenda-list" aria-label="Patient agenda">
+              <li class="agenda-entry" id="patient-row" hidden>
+                <form id="patient-form" aria-label="New patient" autocomplete="off">
+                  <div class="field-grid patient-fields">
+                    <div class="field">
+                      <label for="patient-name">Patient name</label>
+                      <input id="patient-name" type="text" maxlength="255" autocomplete="off">
+                    </div>
+                    <div class="field">
+                      <label for="hospital-id">Hospital ID</label>
+                      <input id="hospital-id" type="text" maxlength="128" autocomplete="off">
+                    </div>
+                    <div class="field">
+                      <label for="nhs-number">NHS number</label>
+                      <input id="nhs-number" type="text" maxlength="32" inputmode="numeric" autocomplete="off">
+                    </div>
+                    <div class="field">
+                      <label for="patient-dob">Date of birth</label>
+                      <input id="patient-dob" type="date">
+                    </div>
+                  </div>
+                  <div class="actions">
+                    <button class="button button-primary" id="add-patient" type="submit">Add to agenda</button>
+                    <button class="text-button" id="cancel-patient" type="button">Cancel</button>
+                  </div>
+                </form>
+              </li>
+            </ol>
           </section>
         </div>
         <div id="host-panel-notes" class="host-tab-panel" role="tabpanel" aria-labelledby="host-tab-notes" hidden>
@@ -205,16 +232,54 @@
               </div>
             </div>
             <div class="invite-actions">
-              <button class="button button-secondary" id="create-invite" type="button" disabled>Create invitation link</button>
+              <button class="button button-secondary" id="redisplay-invite" type="button" disabled>Show current link</button>
+              <button class="button button-secondary" id="create-invite" type="button" disabled>Rotate invitation link</button>
               <button class="button button-secondary" id="copy-invite" type="button" hidden>Copy link</button>
               <button class="text-button" id="clear-invite" type="button" hidden>Clear link</button>
             </div>
             <label class="invite-field" id="invite-field" hidden for="invite-link">Invitation link, shown only in this page</label>
             <input class="invite-input" id="invite-link" type="text" readonly hidden autocomplete="off" spellcheck="false">
+            <label class="invite-field" id="invite-pin-field" hidden for="invite-pin">One-time PIN</label>
+            <input class="invite-input" id="invite-pin" type="text" readonly hidden autocomplete="off" spellcheck="false">
             <div class="admission-notice">
               <strong>Before admitting</strong>
               <p>Approved participants can view patient identifiers and draft versions for every patient on this agenda, including entries added later.</p>
             </div>
+            <section class="content-section" aria-labelledby="meeting-role-heading">
+              <div class="section-heading"><div><h4 id="meeting-role-heading">Meeting roles</h4>
+                <p class="section-copy">Roles describe attendance and do not grant access. Meeting roles are saved with this meeting.</p></div></div>
+              <ul id="meeting-role-list" class="roster-list" aria-label="Meeting role choices"></ul>
+              <form id="meeting-role-add-form" class="inline-form">
+                <label for="meeting-role-add-label">Add meeting-only role</label>
+                <div class="inline-form-row"><input id="meeting-role-add-label" type="text" maxlength="80" autocomplete="off">
+                  <button class="button button-secondary" id="meeting-role-add" type="submit">Add role</button></div>
+              </form>
+              <div class="field">
+                <label for="meeting-role-attribution-style">Speaker attribution</label>
+                <select id="meeting-role-attribution-style"><option value="role">Role only</option><option value="role_name">Role and name</option></select>
+                <button class="text-button" id="save-attribution-style" type="button">Save attribution</button>
+              </div>
+            </section>
+            <section class="content-section" aria-labelledby="local-attendees-heading">
+              <div class="section-heading"><div><h4 id="local-attendees-heading">Local attendees</h4>
+                <p class="section-copy">Add people who share the host microphone before connecting it. Each gets a stable roster identity.</p></div></div>
+              <ul id="local-attendee-list" class="roster-list" aria-label="Local meeting attendees"></ul>
+              <form id="local-attendee-form" class="inline-form">
+                <div class="meeting-fields">
+                  <div class="field"><label for="local-attendee-role">Role</label><select id="local-attendee-role" required><option value="">Choose a role</option></select></div>
+                  <div class="field"><label for="local-attendee-name">Name <span class="optional-label">(optional)</span></label><input id="local-attendee-name" type="text" maxlength="120" autocomplete="off"></div>
+                </div>
+                <button class="button button-secondary" id="add-local-attendee" type="submit">Add attendee</button>
+              </form>
+            </section>
+            <section class="content-section" id="team-role-library" aria-labelledby="team-role-library-heading" hidden>
+              <div class="section-heading"><div><h4 id="team-role-library-heading">Team role library</h4>
+                <p class="section-copy">Team leaders can change role labels used when future meetings are created. Existing meetings keep their saved labels.</p></div></div>
+              <label for="team-role-labels">Role labels, one per line</label>
+              <textarea id="team-role-labels" rows="6" maxlength="2600"></textarea>
+              <button class="button button-secondary" id="save-team-role-library" type="button">Save team role library</button>
+            </section>
+            <p class="section-copy" id="roles-status" role="status" aria-live="polite"></p>
             <div class="section-heading waiting-heading">
               <div>
                 <h4>Waiting for admission</h4>

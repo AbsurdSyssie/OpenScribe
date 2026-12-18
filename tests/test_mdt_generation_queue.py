@@ -7,16 +7,56 @@ from sqlalchemy import func, select
 from app.errors import AppError
 from app.models import (
     AttemptOutcome, GeneratedDocument, GeneratedDocumentStatus, ProviderAttempt,
-    TaskDispatchOutbox, TeamRole, TemplateMode, TemplateScope, Transcript, TranscriptVersion, utcnow,
+    TaskDispatchOutbox, TeamRole, TemplateMode, TemplateScope, Transcript, TranscriptVersion,
+    TranscriptIngestionJobStatus, utcnow,
 )
 from app.models_mdt_snapshots import MDTPatientSourceSnapshot, MDTPatientSnapshotPayload
+from app.models_mdt_automation import MDTGenerationIntent
+from app.models_mdt_timeline import MDTPatientSwitchEvent
 from app.services.mdt_assignments import reassign_mdt_text_range
 from app.services.mdt_control import acquire_host_controller
 from app.services.mdt_generation import queue_mdt_patient_draft
 from app.services.mdt_results import persist_mdt_transcription_result
 from app.services.mdt_rooms import add_mdt_patient
 from app.services.quotas import settle_provider_attempt_audio
+from app.services.quotas import settle_provider_attempt_audio
 from tests.test_mdt_results import _accepted_receipt, _persist_args
+
+
+def test_manual_generation_checks_failed_receipts_across_revisited_patient_intervals(
+    db_session, make_team, make_user,
+):
+    team = make_team(name=f"MDT incomplete intervals {uuid4()}")
+    owner = make_user(email=f"mdt-incomplete-intervals-{uuid4()}@example.com", team=team)
+    room, _source, receipt, job, _attempt = _accepted_receipt(db_session, owner)
+    patient_a = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic A",
+    )["id"]
+    patient_b = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic B",
+    )["id"]
+    epoch = acquire_host_controller(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], now=utcnow(),
+    )["controller_epoch"]
+    start = utcnow() - timedelta(seconds=10)
+    events = [(patient_a, start), (patient_b, start + timedelta(seconds=2)),
+              (patient_a, start + timedelta(seconds=4)), (None, start + timedelta(seconds=6))]
+    for order, (patient_id, selected_at) in enumerate(events, start=1):
+        db_session.add(MDTPatientSwitchEvent(
+            id=uuid4(), meeting_id=room["meeting_id"], selected_patient_id=patient_id,
+            selected_at=selected_at, event_order=order,
+        ))
+    job.status = TranscriptIngestionJobStatus.failed
+    db_session.commit()
+
+    with pytest.raises(AppError) as incomplete:
+        queue_mdt_patient_draft(
+            db_session, owner, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], patient_id=patient_a,
+            controller_epoch=epoch,
+        )
+    assert incomplete.value.code == "mdt_transcription_incomplete"
 
 
 def test_host_mdt_queue_binds_exact_snapshot_and_never_uses_ordinary_sources(
@@ -88,6 +128,66 @@ def test_host_mdt_queue_binds_exact_snapshot_and_never_uses_ordinary_sources(
     assert document.retention_expires_at > utcnow() - timedelta(seconds=1)
     assert len(published) == 1
     assert reservations == [[source_text, "Use only the saved patient source."]]
+
+    db_session.commit()
+    instant = utcnow()
+    document.status = GeneratedDocumentStatus.ready
+    _retry_room, _retry_source, _retry_receipt, failed_retry_job, _retry_attempt = _accepted_receipt(
+        db_session, owner, room=room, source=source, sequence_no=1,
+    )
+    failed_retry_job.status = TranscriptIngestionJobStatus.failed
+    db_session.add_all([
+        MDTPatientSwitchEvent(
+            id=uuid4(), meeting_id=room["meeting_id"], selected_patient_id=patient_id,
+            selected_at=instant - timedelta(seconds=10), event_order=1,
+        ),
+        MDTPatientSwitchEvent(
+            id=uuid4(), meeting_id=room["meeting_id"], selected_patient_id=None,
+            selected_at=instant - timedelta(seconds=8), event_order=2,
+        ),
+    ])
+    db_session.add(MDTGenerationIntent(
+        id=uuid4(), meeting_id=room["meeting_id"], patient_id=patient_id,
+        switch_revision=999, capture_interval_order=999, due_at=instant,
+        state="held", reason="failed_transcription", created_at=instant, updated_at=instant,
+    ))
+    db_session.commit()
+    with pytest.raises(AppError) as incomplete:
+        queue_mdt_patient_draft(
+            db_session, owner, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+            patient_id=patient_id, controller_epoch=epoch, template_id=template.id,
+        )
+    assert incomplete.value.code == "mdt_transcription_incomplete"
+    partial = queue_mdt_patient_draft(
+        db_session, owner, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        patient_id=patient_id, controller_epoch=epoch, template_id=template.id,
+        expected_switch_revision=999, confirmed_incomplete=True,
+    )
+    assert partial.id != document.id
+    assert partial.generation_snapshot_json["mdt_generation_warning"] == "partial_transcription_confirmed"
+    failed_retry_job.status = TranscriptIngestionJobStatus.processing
+    db_session.flush()
+    assert failed_retry_job.status is TranscriptIngestionJobStatus.processing
+    assert failed_retry_job.completed_at is None
+    assert _retry_attempt.status.value == "submitted"
+    persist_mdt_transcription_result(
+        db_session,
+        **_persist_args(
+            room, source, _retry_receipt, failed_retry_job,
+            result="Synthetic retry transcript resolving the failed receipt.",
+        ),
+    )
+    settle_provider_attempt_audio(
+        db_session, attempt_id=_retry_attempt.id,
+        measured_audio_seconds=_retry_attempt.measured_audio_seconds,
+        outcome=AttemptOutcome.succeeded,
+    )
+    db_session.commit()
+    recovered = queue_mdt_patient_draft(
+        db_session, owner, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        patient_id=patient_id, controller_epoch=epoch, template_id=template.id,
+    )
+    assert recovered.generation_snapshot_json.get("mdt_generation_warning") is None
     assert document.mdt_patient_source_snapshot_id is not None
     assert db_session.scalar(select(ProviderAttempt.id).where(
         ProviderAttempt.generated_document_id == document.id,
@@ -96,8 +196,8 @@ def test_host_mdt_queue_binds_exact_snapshot_and_never_uses_ordinary_sources(
         TaskDispatchOutbox.source_id == document.id,
     )) is not None
     payloads = db_session.scalars(select(MDTPatientSnapshotPayload)).all()
-    assert len(payloads) == 1
-    assert source_text not in payloads[0].payload_encrypted
+    assert len(payloads) == 3
+    assert all(source_text not in payload.payload_encrypted for payload in payloads)
 
     transcript = db_session.get(Transcript, room["transcript_id"])
     version_id = uuid4()

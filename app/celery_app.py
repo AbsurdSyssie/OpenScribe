@@ -44,6 +44,7 @@ celery_app.conf.update(
         "openscribe.process_consultation_split_execution": {"queue": "generation"},
         "openscribe.process_consultation_split_intent": {"queue": "generation"},
         "openscribe.process_transcript_ingestion_job": {"queue": "ingestion"},
+        "openscribe.reconcile_mdt_generation_intents": {"queue": "generation"},
     },
     beat_schedule={
         "delete-expired-transcripts-every-10-seconds": {
@@ -90,6 +91,11 @@ celery_app.conf.update(
             "task": "openscribe.process_task_dispatch_outbox",
             "schedule": 10.0,
             "options": {"expires": 10.0},
+        },
+        "reconcile-mdt-generation-intents-every-5-seconds": {
+            "task": "openscribe.reconcile_mdt_generation_intents",
+            "schedule": 5.0,
+            "options": {"expires": 5.0},
         },
         "process-quota-lifecycle-every-10-seconds": {
             "task": "openscribe.process_quota_lifecycle",

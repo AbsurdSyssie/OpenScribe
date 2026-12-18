@@ -17,6 +17,7 @@ from app.services.mdt_timeline import (
     read_mdt_selection,
     resolve_mdt_capture_interval,
     select_mdt_patient,
+    undo_mdt_patient_switch,
 )
 from app.services.mdt_assignment_ranges import AssignmentStatus
 
@@ -32,9 +33,10 @@ def _patient(db, owner, transcript_id, name):
     return add_mdt_patient(db, owner, transcript_id=transcript_id, patient_name=name)["id"]
 
 
-def _controller(db, owner, transcript_id, meeting_id, now):
+def _controller(db, owner, transcript_id, meeting_id, now, *, takeover=False):
     return acquire_host_controller(
-        db, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id, now=now,
+        db, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
+        now=now, takeover=takeover,
     )["controller_epoch"]
 
 
@@ -73,6 +75,24 @@ def test_selection_before_recording_and_deliberate_none_are_persisted(db_session
     assert no_patient["selection_known"] is True
     assert no_patient["selected_patient_id"] is None
     assert no_patient["event_order"] == 2
+
+
+def test_a_to_general_discussion_can_be_undone(db_session, make_user):
+    owner = make_user(email=f"mdt-timeline-general-undo-{uuid4()}@example.com")
+    transcript_id, meeting_id = _room(db_session, owner)
+    patient_a = _patient(db_session, owner, transcript_id, "Synthetic A")
+    start = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=10)
+    epoch = _controller(db_session, owner, transcript_id, meeting_id, start)
+    _select(db_session, owner, transcript_id, meeting_id, epoch, patient_a, start + timedelta(milliseconds=1))
+    general = _select(db_session, owner, transcript_id, meeting_id, epoch, None,
+                      start + timedelta(milliseconds=2))
+
+    corrected = undo_mdt_patient_switch(
+        db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
+        controller_epoch=epoch, expected_revision=general["revision"], now=start + timedelta(seconds=1),
+    )
+
+    assert corrected["selected_patient_id"] == patient_a
 
 
 def test_a_to_b_to_a_history_projects_by_capture_time_and_crossings_need_review(db_session, make_user):
@@ -244,7 +264,8 @@ def test_wrong_patient_room_stale_controller_and_non_owner_are_denied(db_session
     with pytest.raises(AppError):
         _select(db_session, other, transcript_id, meeting_id, epoch, None, start + timedelta(seconds=1))
     db_session.rollback()
-    replacement = _controller(db_session, owner, transcript_id, meeting_id, start + timedelta(seconds=1))
+    replacement = _controller(db_session, owner, transcript_id, meeting_id,
+                              start + timedelta(seconds=1), takeover=True)
     with pytest.raises(AppError):
         _select(db_session, owner, transcript_id, meeting_id, epoch, None, start + timedelta(seconds=2))
     db_session.rollback()

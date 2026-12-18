@@ -18,15 +18,25 @@
       <div id="guest-prejoin-intro">
         <h1>MDT guest room</h1>
         <p class="intro">Join the meeting when your invitation is ready. The host controls admission to the room.</p>
+        <p class="room-meta" id="prejoin-meeting-summary" hidden></p>
       </div>
 
       <section class="surface" id="join-panel" aria-labelledby="join-heading">
         <h2 id="join-heading">Join this meeting</h2>
         <form id="join-form" autocomplete="off">
+          <div class="field" id="guest-pin-field" hidden>
+            <label for="invitation-pin">Invitation PIN</label>
+            <input id="invitation-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" aria-describedby="pin-help">
+            <small id="pin-help">Enter the six-digit PIN shared separately by the host.</small>
+          </div>
+          <div class="field" id="guest-role-field" hidden>
+            <label for="guest-role">Your role</label>
+            <select id="guest-role" autocomplete="off"><option value="">Choose a role</option></select>
+          </div>
           <div class="field">
-            <label for="display-name">Your name</label>
-            <input id="display-name" type="text" maxlength="120" required autocomplete="name" aria-describedby="name-help">
-            <small id="name-help">This helps the host identify your request to join.</small>
+            <label for="display-name">Your name <span class="optional-label">(optional)</span></label>
+            <input id="display-name" type="text" maxlength="120" autocomplete="name" aria-describedby="name-help">
+            <small id="name-help">The host sees your selected role and, if provided, your name.</small>
           </div>
           <label class="microphone-choice">
             <input id="join-microphone" type="checkbox" autocomplete="off">
@@ -39,7 +49,7 @@
 
       <section class="surface" id="waiting-panel" aria-labelledby="waiting-heading" hidden>
         <h2 id="waiting-heading">Waiting for the host</h2>
-        <p>The host will admit you when the meeting is ready.</p>
+        <p id="waiting-message">The host will admit you when the meeting is ready.</p>
         <div class="actions"><button class="button button-secondary" type="button" data-leave>Leave room</button></div>
       </section>
 
@@ -103,7 +113,7 @@
                   <h3 id="draft-review-heading"></h3>
                   <p id="view-identifiers" class="patient-identifiers"></p>
                 </div>
-                <button class="button button-secondary" id="return-to-discussion" type="button" hidden>Return to current patient</button>
+                <button class="button button-secondary" id="return-to-discussion" type="button" hidden>Return to host review</button>
               </div>
               <div class="draft-versions">
                 <select id="draft-version" aria-label="Draft version"></select>
@@ -112,6 +122,8 @@
               </div>
               <p id="draft-review-status" role="status" aria-live="polite"></p>
               <div class="section-copy" id="guest-draft-coverage"></div>
+              <p class="duplicate-warning" id="guest-draft-generation-warning" hidden>Partial transcription was confirmed when this draft was generated.</p>
+              <ul class="duplicate-warning" id="guest-draft-warnings" aria-label="Draft warnings" hidden></ul>
               <article id="draft-document" aria-label="Saved draft" tabindex="0"></article>
             </section>
             <div class="empty" id="note-empty"><h3>Select a patient</h3><p>Saved clinical drafts appear here when available.</p></div>

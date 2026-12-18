@@ -15,7 +15,6 @@ from app.services.mdt_capture_anchors import acknowledge_mdt_clock_challenge, is
 from app.services.mdt_ingestion import accept_mdt_audio_chunk
 from app.services.mdt_source_connections import open_mdt_source_connection
 from app.services.mdt_recording_coverage import host_recording_coverage, reconcile_snapshot_recording_coverage
-from app.services.mdt_rooms import add_mdt_patient
 from app.services.mdt_timeline import select_mdt_patient
 from app.services.telehealth_audio import TelehealthSourceSpan
 from tests.test_mdt_access import _admit_guest
@@ -24,13 +23,14 @@ from tests.test_mdt_ingestion import _accept, _seed_clock_anchors, _setup
 def _setup_window(db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, suffix):
     owner, room, source_id, started, _config, _written, now = _setup(
         db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, suffix=suffix,
+        agenda_patient_names=("Synthetic coverage A", "Synthetic coverage B"),
     )
-    # Capture starts without an implicit roster selection. Establish a real
-    # deliberate No patient state before any fixture adds agenda entries.
+    # The first capture explicitly selects a synthetic patient. Move to a
+    # deliberate No patient state before the fixture adds discussion entries.
     select_mdt_patient(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], controller_epoch=started["controller_epoch"],
-        selected_patient_id=None, expected_revision=0, now=now + timedelta(seconds=2),
+        selected_patient_id=None, expected_revision=1, now=now + timedelta(seconds=2),
     )
     scope = {
         "transcript_id": room["transcript_id"], "meeting_id": room["meeting_id"],
@@ -59,7 +59,7 @@ def _select(db, owner, room, started, patient_id, selected_at, *, revision):
     return select_mdt_patient(
         db, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], controller_epoch=started["controller_epoch"],
-        selected_patient_id=patient_id, expected_revision=revision, now=selected_at,
+        selected_patient_id=patient_id, expected_revision=revision + 1, now=selected_at,
     )
 
 
@@ -154,10 +154,7 @@ def test_late_sealed_receipts_reconcile_gap_per_snapshot_with_cutoff_and_idempot
         generation_id=other_window["generation_id"],
         first_frame=other_window["first_timeline_frame"],
     )
-    patient_a = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                                patient_name="Synthetic A")["id"]
-    patient_b = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                                patient_name="Synthetic B")["id"]
+    patient_a, patient_b = room["_test_patient_ids"]
     _select(db_session, owner, room, started, patient_a, now + timedelta(seconds=8, milliseconds=400), revision=1)
     _select(db_session, owner, room, started, patient_b, now + timedelta(seconds=8, milliseconds=600), revision=2)
     _select(db_session, owner, room, started, patient_a, now + timedelta(seconds=8, milliseconds=700), revision=3)
@@ -243,8 +240,7 @@ def test_late_reconnect_endpoint_after_cutoff_is_clipped_to_old_patient_interval
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=20))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic late endpoint patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=1)
     cutoff = now + timedelta(seconds=8, milliseconds=800)
     snapshot = _snapshot(db_session, room, patient, cutoff=cutoff)
@@ -303,8 +299,7 @@ def test_unverified_receipt_is_unknown_and_does_not_create_a_warning(
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=20))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic unknown patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8), revision=1)
     unverified, _job, _duplicate = _accept(
         db_session, owner, room, source_id, started, b"\x40\x00" * 8_000,
@@ -330,8 +325,7 @@ def test_tampered_sealed_timing_or_index_hint_is_unknown_not_a_certain_warning(
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=25))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic tamper patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=600), revision=1)
     _first, second = _accept_delayed_gap_receipts(
         db_session, owner, room, source_id, started, now=now,
@@ -359,8 +353,7 @@ def test_tampered_internal_span_bound_is_unknown_not_silently_skipped(
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=20))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic span bound patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=600), revision=1)
     spans = (TelehealthSourceSpan(0, 8_000, 32_000, 40_000),
              TelehealthSourceSpan(8_000, 16_000, 48_000, 56_000))
@@ -387,8 +380,7 @@ def test_legacy_markers_remain_unknown_and_active_empty_window_has_no_sticky_war
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=20))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic legacy patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=5), revision=1)
     active = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=6))
     state = reconcile_snapshot_recording_coverage(db_session, owner_id=owner.id, header=active)

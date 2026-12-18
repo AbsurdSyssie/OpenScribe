@@ -150,10 +150,45 @@ def test_agenda_fields_are_encrypted_and_round_trip_through_owner_service(db_ses
     assert "Synthetic Patient" not in stored.patient_name_encrypted
     assert "9990000018" not in stored.nhs_number_encrypted
     assert list_mdt_agenda(db_session, owner, transcript_id=room["transcript_id"]) == [{
-        "id": patient["id"], "position": 1, "patient_name": "Synthetic Patient",
+        "id": patient["id"], "position": 1, "patient_number": 1, "deferred": False,
+        "patient_name": "Synthetic Patient",
+        "patient_name_is_fallback": False,
         "hospital_id": "HOSP-1042", "nhs_number": "9990000018", "date_of_birth": "1980-04-03",
+        "has_discussion": False,
     }]
     assert read_mdt_meeting(db_session, owner, transcript_id=room["transcript_id"])["name"] == "Synthetic case conference"
+
+
+@pytest.mark.parametrize("patient_name", [None, "", "   "])
+def test_optional_patient_name_uses_position_fallback_and_can_be_cleared(db_session, make_user, patient_name):
+    owner = make_user(email=f"mdt-no-name-{uuid4()}@example.com")
+    room = create_mdt_meeting(db_session, owner, name="Synthetic room", meeting_date=date(2026, 12, 11))
+    patient = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name=patient_name,
+    )
+    assert patient["position"] == 1
+    assert patient["patient_name"] == "Patient 1"
+    assert patient["patient_name_is_fallback"] is True
+    stored = db_session.get(MDTPatientAgendaEntry, patient["id"])
+    assert stored is not None
+    assert is_encrypted_envelope(stored.patient_name_encrypted)
+    assert list_mdt_agenda(db_session, owner, transcript_id=room["transcript_id"])[0]["patient_name_is_fallback"] is True
+
+    renamed = update_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_id=patient["id"],
+        patient_name="Synthetic Named", hospital_id=None, nhs_number=None, date_of_birth=None,
+        fields_set={"patient_name"},
+    )
+    assert renamed["patient_name"] == "Synthetic Named"
+    assert renamed["patient_name_is_fallback"] is False
+    for empty_name in (None, "", "   "):
+        cleared = update_mdt_patient(
+            db_session, owner, transcript_id=room["transcript_id"], patient_id=patient["id"],
+            patient_name=empty_name, hospital_id=None, nhs_number=None, date_of_birth=None,
+            fields_set={"patient_name"},
+        )
+        assert cleared["patient_name"] == "Patient 1"
+        assert cleared["patient_name_is_fallback"] is True
 
 
 @pytest.mark.parametrize(
@@ -256,13 +291,16 @@ def test_deleting_root_cascades_to_meeting_and_agenda(db_session, make_user):
     assert db_session.scalar(select(MDTPatientAgendaEntry.id)) is None
 
 
-def test_recording_scopes_agenda_edits_to_the_patient_in_discussion(db_session, make_user):
+def test_recording_locks_agenda_edits_until_capture_is_paused(db_session, make_user):
     owner = make_user(email=f"mdt-agenda-scope-{uuid4()}@example.com")
     room = create_mdt_meeting(db_session, owner, name="Synthetic scoped meeting", meeting_date=date(2026, 12, 11))
     scope = dict(actor_user_id=owner.id, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"])
     patient_a = add_mdt_patient(db_session, owner, transcript_id=scope["transcript_id"], patient_name="Synthetic A")
     patient_b = add_mdt_patient(db_session, owner, transcript_id=scope["transcript_id"], patient_name="Synthetic B")
-    control = acquire_host_controller(db_session, **scope)
+    from tests.mdt_capture_fixtures import open_room_with_selected_patient
+    control, _selected_patient = open_room_with_selected_patient(
+        db_session, owner=owner, room=room, patient_id=patient_a["id"],
+    )
     scope["controller_epoch"] = control["controller_epoch"]
 
     def rename(row):
@@ -273,17 +311,17 @@ def test_recording_scopes_agenda_edits_to_the_patient_in_discussion(db_session, 
         )
 
     transition_capture(db_session, **scope, action="start")
-    with pytest.raises(AppError) as unknown_selection:
+    with pytest.raises(AppError) as active_patient:
         rename(patient_a)
-    assert unknown_selection.value.code == "mdt_patient_scope_conflict"
-    select_mdt_patient(db_session, **scope, selected_patient_id=patient_a["id"])
+    assert active_patient.value.code == "mdt_agenda_locked"
     db_session.commit()
     with pytest.raises(AppError) as wrong_patient:
         rename(patient_b)
-    assert wrong_patient.value.code == "mdt_patient_scope_conflict"
+    assert wrong_patient.value.code == "mdt_agenda_locked"
     with pytest.raises(AppError) as adding_during_discussion:
         add_mdt_patient(db_session, owner, transcript_id=scope["transcript_id"], patient_name="Synthetic C")
-    assert adding_during_discussion.value.code == "mdt_patient_scope_conflict"
+    assert adding_during_discussion.value.code == "mdt_agenda_locked"
+    transition_capture(db_session, **scope, action="pause")
     assert rename(patient_a)["patient_name"] == "Synthetic amended name"
 
     select_mdt_patient(db_session, **scope, selected_patient_id=None)

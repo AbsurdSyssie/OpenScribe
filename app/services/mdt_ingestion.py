@@ -755,3 +755,85 @@ def accept_mdt_audio_chunk(
     db.refresh(receipt)
     db.refresh(job)
     return receipt, job, False
+
+
+def retry_mdt_transcription_job(
+    db: Session, owner: User, *, transcript_id: UUID, meeting_id: UUID,
+    job_id: UUID, controller_epoch: int,
+) -> TranscriptIngestionJob:
+    """Host-authorized retry of one failed MDT receipt using retained source audio."""
+    from app.models import TranscriptIngestionJobStatus, utcnow
+    from app.services.mdt_control import assert_mdt_host_controller
+    from app.services.mdt_contribution_deletion import receipt_has_contribution_erasure
+    from app.services.mdt_rooms import _meeting_scope
+    from app.services.team_transfer import assert_owner_transfer_admission_open
+    from app.services.transcripts import _retry_source_available, ingestion_retry_source_expired
+
+    assert_mdt_host_controller(
+        db, actor_user_id=owner.id, transcript_id=transcript_id,
+        meeting_id=meeting_id, controller_epoch=controller_epoch,
+    )
+    locked_owner = db.scalar(select(User).where(User.id == owner.id).with_for_update()
+                              .execution_options(populate_existing=True))
+    if locked_owner is None or locked_owner.is_system_admin or locked_owner.team_id is None:
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    root, meeting = _meeting_scope(db, owner=locked_owner, transcript_id=transcript_id, lock=True)
+    if (root.owner_user_id != locked_owner.id or root.team_id != locked_owner.team_id
+            or meeting.id != meeting_id or meeting.status != "open"):
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    assert_owner_transfer_admission_open(db, owner_user_id=locked_owner.id)
+    source = db.scalar(select(MDTSource).where(
+        MDTSource.meeting_id == meeting.id,
+        MDTSource.id == select(MDTAudioReceipt.source_id).where(
+            MDTAudioReceipt.ingestion_job_id == job_id,
+            MDTAudioReceipt.meeting_id == meeting.id,
+        ).scalar_subquery(),
+    ).with_for_update())
+    receipt = db.scalar(select(MDTAudioReceipt).where(
+        MDTAudioReceipt.meeting_id == meeting.id,
+        MDTAudioReceipt.ingestion_job_id == job_id,
+    ).with_for_update())
+    job = db.scalar(select(TranscriptIngestionJob).where(
+        TranscriptIngestionJob.id == job_id,
+        TranscriptIngestionJob.transcript_id == root.id,
+        TranscriptIngestionJob.owner_user_id == locked_owner.id,
+    ).with_for_update())
+    if source is None or receipt is None or job is None or receipt.source_id != source.id:
+        raise AppError(404, "mdt_transcription_retry_unavailable", "Failed meeting audio is unavailable")
+    if job.status is not TranscriptIngestionJobStatus.failed:
+        raise AppError(409, "mdt_transcription_retry_unavailable", "This transcription is not available to retry")
+    if receipt_has_contribution_erasure(db, receipt.id):
+        raise AppError(409, "mdt_transcription_retry_unavailable", "Erased meeting audio cannot be retried")
+    now = utcnow()
+    if (root.retention_expires_at <= now or ingestion_retry_source_expired(job, now=now)
+            or not _retry_source_available(job, now=now)):
+        raise AppError(409, "ingestion_retry_expired", "Failed audio is no longer available to retry")
+    # Recheck controller and retention immediately before reserving a new
+    # attempt; a definite pre-dispatch failure remains quota-free.
+    assert_mdt_host_controller(
+        db, actor_user_id=locked_owner.id, transcript_id=root.id,
+        meeting_id=meeting.id, controller_epoch=controller_epoch, now=now,
+    )
+    if root.retention_expires_at <= utcnow():
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    job.active_attempt_number += 1
+    job.status = TranscriptIngestionJobStatus.queued
+    job.error_code = None
+    job.error_message = None
+    job.started_at = None
+    job.completed_at = None
+    job.next_retry_at = now
+    db.add(job)
+    _queue_ingestion_attempt_and_dispatch(
+        db, job=job, transcript=root,
+        measured_duration_seconds=float(job.source_audio_duration_seconds or job.declared_duration_seconds or 1),
+    )
+    assert_mdt_host_controller(
+        db, actor_user_id=locked_owner.id, transcript_id=root.id,
+        meeting_id=meeting.id, controller_epoch=controller_epoch,
+    )
+    db.commit()
+    db.refresh(job)
+    if job.celery_task_id:
+        try_publish_task_dispatch_safely(job.celery_task_id)
+    return job

@@ -11,22 +11,36 @@ from sqlalchemy import select
 from app.errors import AppError
 from app.models import CaptureActivityLease, TeamTransferRequest, Transcript, TranscriptIngestionMode
 from app.models_mdt import MDTMeeting
+from app.models_mdt_automation import MDTGenerationIntent
 from app.models_mdt_control import MDTControlState
+from app.models_mdt_timeline import MDTSelectionTimeline
 from app.services.mdt_control import (
     acquire_host_controller,
     assert_mdt_capture_acceptance,
     close_mdt_meeting,
     enforce_mdt_room_liveness,
+    finish_mdt_discussion,
     heartbeat_host_controller,
     transition_capture,
+    resume_mdt_discussion,
 )
 from app.services.mdt_rooms import create_mdt_meeting
 from app.services.transcripts import _create_transcript_row
+from app.services.mdt_timeline import select_mdt_patient
 
 
 def _room(db_session, owner):
     result = create_mdt_meeting(db_session, owner, name="Synthetic MDT", meeting_date=date(2026, 12, 11))
     return result["transcript_id"], result["meeting_id"]
+
+
+def _open_for_capture(db_session, owner, transcript_id, meeting_id, now):
+    from tests.mdt_capture_fixtures import open_room_with_selected_patient
+    opened, _patient_id = open_room_with_selected_patient(
+        db_session, owner=owner,
+        room={"transcript_id": transcript_id, "meeting_id": meeting_id}, now=now,
+    )
+    return opened
 
 
 def test_mdt_control_migration_is_head_relative_and_content_free():
@@ -42,7 +56,7 @@ def test_controller_reconnect_fences_old_epoch_and_capture_starts_explicitly(db_
     owner = make_user(email=f"mdt-control-{uuid4()}@example.com")
     transcript_id, meeting_id = _room(db_session, owner)
     start = datetime.now(timezone.utc) + timedelta(seconds=10)
-    first = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id, now=start)
+    first = _open_for_capture(db_session, owner, transcript_id, meeting_id, start)
     assert first["capture_state"] == "idle"
     started = transition_capture(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
                                  controller_epoch=first["controller_epoch"], action="start", now=start + timedelta(seconds=1))
@@ -52,7 +66,7 @@ def test_controller_reconnect_fences_old_epoch_and_capture_starts_explicitly(db_
     )) == start + timedelta(seconds=1)
 
     second = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
-                                     now=start + timedelta(seconds=2))
+                                     now=start + timedelta(seconds=2), takeover=True)
     assert second["controller_epoch"] == first["controller_epoch"] + 1
     assert second["capture_state"] == "paused"
     with pytest.raises(AppError) as stale:
@@ -61,14 +75,92 @@ def test_controller_reconnect_fences_old_epoch_and_capture_starts_explicitly(db_
     assert stale.value.code == "mdt_host_controller_stale"
 
 
+def test_finish_persists_current_patient_intent_once_and_creates_final_null_boundary(db_session, make_user):
+    owner = make_user(email=f"mdt-finish-intent-{uuid4()}@example.com")
+    transcript_id, meeting_id = _room(db_session, owner)
+    start = datetime.now(timezone.utc) + timedelta(seconds=10)
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, start)
+    patient_id = db_session.scalar(select(MDTSelectionTimeline.selected_patient_id).where(
+        MDTSelectionTimeline.meeting_id == meeting_id,
+    ))
+
+    finish_mdt_discussion(
+        db_session, actor_user_id=owner.id, transcript_id=transcript_id,
+        meeting_id=meeting_id, controller_epoch=control["controller_epoch"],
+        now=start + timedelta(seconds=1),
+    )
+    timeline = db_session.get(MDTSelectionTimeline, meeting_id)
+    intents = list(db_session.scalars(select(MDTGenerationIntent).where(
+        MDTGenerationIntent.meeting_id == meeting_id,
+    )))
+    assert timeline.selected_patient_id is None
+    assert len(intents) == 1
+    assert intents[0].patient_id == patient_id
+    assert intents[0].state == "pending"
+
+    finish_mdt_discussion(
+        db_session, actor_user_id=owner.id, transcript_id=transcript_id,
+        meeting_id=meeting_id, controller_epoch=control["controller_epoch"],
+        now=start + timedelta(seconds=2),
+    )
+    assert len(list(db_session.scalars(select(MDTGenerationIntent).where(
+        MDTGenerationIntent.meeting_id == meeting_id,
+    )))) == 1
+
+
+def test_terminal_stop_cannot_reenter_review_and_first_resume_needs_selection(db_session, make_user):
+    owner = make_user(email=f"mdt-finish-guards-{uuid4()}@example.com")
+    transcript_id, meeting_id = _room(db_session, owner)
+    start = datetime.now(timezone.utc) + timedelta(seconds=10)
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, start)
+    transition_capture(
+        db_session, actor_user_id=owner.id, transcript_id=transcript_id,
+        meeting_id=meeting_id, controller_epoch=control["controller_epoch"],
+        action="start", now=start + timedelta(seconds=1),
+    )
+    transition_capture(
+        db_session, actor_user_id=owner.id, transcript_id=transcript_id,
+        meeting_id=meeting_id, controller_epoch=control["controller_epoch"],
+        action="stop", now=start + timedelta(seconds=2),
+    )
+    with pytest.raises(AppError) as stopped:
+        finish_mdt_discussion(
+            db_session, actor_user_id=owner.id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=control["controller_epoch"],
+            now=start + timedelta(seconds=3),
+        )
+    assert stopped.value.code == "mdt_capture_terminal"
+
+    # A fresh idle room can enter review, but cannot leave it for a first
+    # discussion until the owner explicitly selects a patient.
+    other_transcript, other_meeting = _room(db_session, owner)
+    other = _open_for_capture(db_session, owner, other_transcript, other_meeting, start + timedelta(minutes=1))
+    timeline = db_session.get(MDTSelectionTimeline, other_meeting)
+    select_mdt_patient(
+        db_session, actor_user_id=owner.id, transcript_id=other_transcript,
+        meeting_id=other_meeting, controller_epoch=other["controller_epoch"],
+        selected_patient_id=None, expected_revision=timeline.revision,
+        now=start + timedelta(minutes=1, seconds=1),
+    )
+    finish_mdt_discussion(
+        db_session, actor_user_id=owner.id, transcript_id=other_transcript,
+        meeting_id=other_meeting, controller_epoch=other["controller_epoch"],
+        now=start + timedelta(minutes=1, seconds=2),
+    )
+    with pytest.raises(AppError) as missing_selection:
+        resume_mdt_discussion(
+            db_session, actor_user_id=owner.id, transcript_id=other_transcript,
+            meeting_id=other_meeting, controller_epoch=other["controller_epoch"],
+            now=start + timedelta(minutes=1, seconds=3),
+        )
+    assert missing_selection.value.code == "mdt_patient_selection_required"
+
+
 def test_phase_clock_regression_is_rejected_and_heartbeat_preserves_newer_baseline(db_session, make_user):
     owner = make_user(email=f"mdt-phase-clock-{uuid4()}@example.com")
     transcript_id, meeting_id = _room(db_session, owner)
     start = datetime.now(timezone.utc) + timedelta(seconds=10)
-    control = acquire_host_controller(
-        db_session, actor_user_id=owner.id, transcript_id=transcript_id,
-        meeting_id=meeting_id, now=start,
-    )
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, start)
     transition_capture(
         db_session, actor_user_id=owner.id, transcript_id=transcript_id,
         meeting_id=meeting_id, controller_epoch=control["controller_epoch"],
@@ -97,7 +189,7 @@ def test_phase_clock_regression_is_rejected_and_heartbeat_preserves_newer_baseli
     assert state.updated_at == start + timedelta(seconds=5)
     replacement = acquire_host_controller(
         db_session, actor_user_id=owner.id, transcript_id=transcript_id,
-        meeting_id=meeting_id, now=start + timedelta(seconds=4),
+        meeting_id=meeting_id, now=start + timedelta(seconds=4), takeover=True,
     )
     assert replacement["controller_epoch"] == control["controller_epoch"] + 1
     assert replacement["capture_state"] == "paused"
@@ -108,7 +200,7 @@ def test_lease_expiry_pauses_capture_and_late_heartbeat_cannot_revive_it(db_sess
     owner = make_user(email=f"mdt-lease-{uuid4()}@example.com")
     transcript_id, meeting_id = _room(db_session, owner)
     start = datetime.now(timezone.utc) + timedelta(seconds=10)
-    control = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id, now=start)
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, start)
     started = transition_capture(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
                                  controller_epoch=control["controller_epoch"], action="start", now=start + timedelta(seconds=1))
     lease_expiry = started["host_lease_expires_at"]
@@ -127,7 +219,7 @@ def test_abandoned_room_closes_after_disconnected_lease_and_never_reopens(db_ses
     owner = make_user(email=f"mdt-abandoned-{uuid4()}@example.com")
     transcript_id, meeting_id = _room(db_session, owner)
     start = datetime.now(timezone.utc) + timedelta(seconds=10)
-    control = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id, now=start)
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, start)
     started = transition_capture(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
                                  controller_epoch=control["controller_epoch"], action="start", now=start + timedelta(seconds=1))
     lease_expiry = started["host_lease_expires_at"]
@@ -163,9 +255,9 @@ def test_explicit_close_is_idempotent_and_fences_controller(db_session, make_use
     owner = make_user(email=f"mdt-close-{uuid4()}@example.com")
     transcript_id, meeting_id = _room(db_session, owner)
     now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=10)
-    control = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id, now=now)
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, now)
     replacement = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id,
-                                         meeting_id=meeting_id, now=now + timedelta(seconds=1))
+                                         meeting_id=meeting_id, now=now + timedelta(seconds=1), takeover=True)
     with pytest.raises(AppError) as stale_close:
         close_mdt_meeting(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
                           controller_epoch=control["controller_epoch"], now=now + timedelta(seconds=2))
@@ -192,7 +284,7 @@ def test_capture_acceptance_requires_live_owner_epoch_and_recording_state(db_ses
     owner = make_user(email=f"mdt-accept-{uuid4()}@example.com")
     transcript_id, meeting_id = _room(db_session, owner)
     now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=10)
-    control = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id, now=now)
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, now)
     with pytest.raises(AppError):
         assert_mdt_capture_acceptance(db_session, transcript_id=transcript_id, meeting_id=meeting_id,
                                       capture_epoch=control["capture_epoch"], now=now + timedelta(seconds=1))
@@ -219,10 +311,8 @@ def test_only_one_mdt_room_can_capture_for_owner_and_stopped_room_releases_guard
     first_transcript, first_meeting = _room(db_session, owner)
     second_transcript, second_meeting = _room(db_session, owner)
     now = datetime.now(timezone.utc)
-    first_control = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=first_transcript,
-                                            meeting_id=first_meeting, now=now)
-    second_control = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=second_transcript,
-                                             meeting_id=second_meeting, now=now)
+    first_control = _open_for_capture(db_session, owner, first_transcript, first_meeting, now)
+    second_control = _open_for_capture(db_session, owner, second_transcript, second_meeting, now)
     transition_capture(db_session, actor_user_id=owner.id, transcript_id=first_transcript, meeting_id=first_meeting,
                        controller_epoch=first_control["controller_epoch"], action="start", now=now + timedelta(seconds=1))
     with pytest.raises(AppError) as active:
@@ -244,8 +334,7 @@ def test_ordinary_capture_lease_blocks_mdt_start_but_expired_lease_does_not(db_s
         structured_context_json=None, ingestion_mode=TranscriptIngestionMode.whole_file,
     )
     now = datetime.now(timezone.utc)
-    control = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id,
-                                     meeting_id=meeting_id, now=now)
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, now)
     lease = CaptureActivityLease(
         id=uuid4(), owner_user_id=owner.id, transcript_id=ordinary.id, source="web_audio",
         lease_expires_at=now + timedelta(seconds=30), created_at=now, updated_at=now,
@@ -268,8 +357,7 @@ def test_pending_transfer_blocks_new_recording_but_allows_stop_and_close(db_sess
     owner = make_user(email=f"mdt-transfer-control-{uuid4()}@example.com")
     transcript_id, meeting_id = _room(db_session, owner)
     now = datetime.now(timezone.utc)
-    control = acquire_host_controller(db_session, actor_user_id=owner.id, transcript_id=transcript_id,
-                                      meeting_id=meeting_id, now=now)
+    control = _open_for_capture(db_session, owner, transcript_id, meeting_id, now)
     transition_capture(db_session, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id,
                        controller_epoch=control["controller_epoch"], action="start", now=now + timedelta(seconds=1))
     transfer = TeamTransferRequest(

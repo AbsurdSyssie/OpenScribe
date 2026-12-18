@@ -21,15 +21,16 @@ from app.models_mdt_deletion import MDTContributionDeletion, MDTContributionEras
 from app.models_mdt_control import MDTControlState
 from app.services.mdt_capture import create_mdt_source, set_mdt_source_mute
 from app.services.mdt_capture_anchors import acknowledge_mdt_clock_challenge, issue_mdt_clock_challenge
-from app.services.mdt_control import acquire_host_controller, transition_capture
+from app.services.mdt_control import transition_capture
 from app.services.mdt_ingestion import accept_mdt_audio_chunk
-from app.services.mdt_rooms import create_mdt_meeting
+from app.services.mdt_rooms import add_mdt_patient, create_mdt_meeting
 from app.services.telehealth_audio import TelehealthSourceSpan
 from app.services.transcripts import process_transcript_ingestion_job
 
 
 def _setup(db_session, make_user, make_stt_config, make_stt_selection, monkeypatch, *, suffix: str,
-           diarization_enabled: bool = False):
+           diarization_enabled: bool = False,
+           agenda_patient_names: tuple[str, ...] = ()):
     owner = make_user(email=f"mdt-ingestion-{suffix}-{uuid4()}@example.com")
     admin = make_user(email=f"mdt-ingestion-admin-{suffix}-{uuid4()}@example.com", is_system_admin=True)
     config = make_stt_config(team=owner.team, actor=admin)
@@ -38,10 +39,14 @@ def _setup(db_session, make_user, make_stt_config, make_stt_selection, monkeypat
         db_session, owner, name=f"Synthetic M3B {suffix}",
         meeting_date=date(2026, 12, 11),
     )
+    if agenda_patient_names:
+        room["_test_patient_ids"] = [add_mdt_patient(
+            db_session, owner, transcript_id=room["transcript_id"], patient_name=name,
+        )["id"] for name in agenda_patient_names]
     now = datetime.now(timezone.utc) + timedelta(seconds=10)
-    controller = acquire_host_controller(
-        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now,
+    from tests.mdt_capture_fixtures import open_room_with_selected_patient
+    controller, _patient_id = open_room_with_selected_patient(
+        db_session, owner=owner, room=room, now=now,
     )
     source = create_mdt_source(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],

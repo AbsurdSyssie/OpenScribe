@@ -25,6 +25,8 @@ from app.services.mdt_access import (
     revoke_participant,
 )
 from app.services.mdt_rooms import create_mdt_meeting
+from app.services.mdt_roles import list_roles
+from app.services.mdt_control import acquire_host_controller
 from app.services.team_transfer_scope import move_consultation_scope
 from app.services.mdt_access import (
     AuthorizedGuest,
@@ -71,7 +73,7 @@ def test_expiry_caps_invites_and_credentials_to_root_and_maximum_ttl():
     now = datetime(2026, 12, 11, tzinfo=timezone.utc)
     root_expiry = now + timedelta(days=30)
 
-    assert _cap_expiry(None, root_expiry=root_expiry, now=now, maximum=INVITATION_MAX_TTL) == now + INVITATION_MAX_TTL
+    assert _cap_expiry(None, root_expiry=root_expiry, now=now, maximum=INVITATION_MAX_TTL) == root_expiry
     assert _cap_expiry(None, root_expiry=root_expiry, now=now, maximum=ROOM_CREDENTIAL_MAX_TTL) == now + ROOM_CREDENTIAL_MAX_TTL
     assert _cap_expiry(None, root_expiry=now + timedelta(minutes=5), now=now, maximum=ROOM_CREDENTIAL_MAX_TTL) == now + timedelta(minutes=5)
 
@@ -79,7 +81,7 @@ def test_expiry_caps_invites_and_credentials_to_root_and_maximum_ttl():
 def test_expiry_rejects_extension_past_root_or_maximum_ttl():
     now = datetime(2026, 12, 11, tzinfo=timezone.utc)
     with pytest.raises(AppError):
-        _cap_expiry(now + timedelta(hours=2), root_expiry=now + timedelta(days=30), now=now,
+        _cap_expiry(now + timedelta(days=31), root_expiry=now + timedelta(days=30), now=now,
                     maximum=INVITATION_MAX_TTL)
     with pytest.raises(AppError):
         _cap_expiry(now + timedelta(minutes=1), root_expiry=now, now=now,
@@ -90,7 +92,15 @@ def _create_room(db_session, make_user, make_team, label: str):
     team = make_team(name=f"MDT access {label} {uuid4()}")
     owner = make_user(email=f"mdt-access-{label}-{uuid4()}@example.com", team=team)
     room = create_mdt_meeting(db_session, owner, name=f"Synthetic {label}", meeting_date=datetime(2026, 12, 11).date())
+    acquire_host_controller(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"],
+    )
     return owner, room
+
+
+def _role_id(db_session, owner, room):
+    return list_roles(db_session, owner_id=owner.id, meeting_id=room["meeting_id"])[0]["id"]
 
 
 def _admit_guest(db_session, owner, room, *, display_name: str, browser: str):
@@ -99,7 +109,7 @@ def _admit_guest(db_session, owner, room, *, display_name: str, browser: str):
     )
     waiting = enter_waiting_room(
         db_session, invitation_selector=invite.selector, invitation_token=invite.token,
-        browser_binding=browser, display_name=display_name,
+        browser_binding=browser, display_name=display_name, role_id=_role_id(db_session, owner, room),
     )
     approve_waiting_entry(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
@@ -122,7 +132,7 @@ def test_waiting_approval_exchange_and_room_bound_guest_authorization(
     )
     waiting = enter_waiting_room(
         db_session, invitation_selector=invite.selector, invitation_token=invite.token,
-        browser_binding=browser, display_name="Synthetic attendee",
+        browser_binding=browser, display_name="Synthetic attendee", role_id=_role_id(db_session, owner, room),
     )
 
     assert list_waiting_entries(
@@ -195,7 +205,7 @@ def _new_waiting(db_session, owner, room, *, display_name: str, browser: str):
     )
     return enter_waiting_room(
         db_session, invitation_selector=invite.selector, invitation_token=invite.token,
-        browser_binding=browser, display_name=display_name,
+        browser_binding=browser, display_name=display_name, role_id=_role_id(db_session, owner, room),
     )
 
 
@@ -401,6 +411,7 @@ def test_stale_invitation_identity_is_refreshed_before_waiting_room_exchange(
             enter_waiting_room(
                 db_session, invitation_selector=invite.selector, invitation_token=invite.token,
                 browser_binding="stale-invite-browser", display_name="Synthetic attendee",
+                role_id=_role_id(db_session, owner, room),
             )
     finally:
         other_session.close()

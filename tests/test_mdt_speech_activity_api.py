@@ -30,14 +30,28 @@ def _start_host_capture(client, db_session, make_team, make_user):
     owner, _ = _host_setup(client, db_session, make_team, make_user)
     transcript_id, meeting_id = _room(owner, db_session)
     base = _path(transcript_id, meeting_id)
-    host_epoch = client.post(base).json()["controller_epoch"]
+    opened = client.post(f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}/open")
+    assert opened.status_code == 200
+    host_epoch = opened.json()["controller_epoch"]
     headers = {"X-MDT-Controller-Epoch": str(host_epoch)}
     room_path = f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}"
+    patient = client.post(f"/api/v1/mdt/meetings/{transcript_id}/patients", json={
+        "patient_name": "Synthetic capture patient",
+    })
+    assert patient.status_code == 201
+    selection = client.patch(f"{room_path}/selection", headers=headers, json={
+        "selected_patient_id": patient.json()["id"], "expected_revision": 0,
+    })
+    assert selection.status_code == 200
     source = client.post(f"{room_path}/sources", headers=headers,
                          json={"source_label": "Synthetic microphone", "roster": [
                              {"display_name": "Synthetic attendee"},
                          ]}).json()
-    capture = client.post(f"{room_path}/capture", headers=headers, json={"action": "start"}).json()
+    capture_response = client.post(f"{room_path}/capture", headers=headers, json={
+        "action": "start", "expected_selection_revision": selection.json()["revision"],
+    })
+    assert capture_response.status_code == 200
+    capture = capture_response.json()
     source_path = f"{room_path}/sources/{source['source_id']}"
     connection = client.post(f"{source_path}/connection", headers=headers,
                              json={"capture_epoch": capture["capture_epoch"]}).json()
@@ -164,7 +178,13 @@ def test_guest_publisher_cannot_touch_peer_source_but_admitted_viewer_sees_sourc
 
     alice, alice_headers, alice_base, alice_source = admit("Synthetic guest microphone A")
     bob, bob_headers, bob_base, bob_source = admit("Synthetic guest microphone B")
-    started = client.post(f"{host_path}/capture", headers=host_headers, json={"action": "start"}).json()
+    selection = client.get(f"{host_path}/selection")
+    assert selection.status_code == 200
+    started_response = client.post(f"{host_path}/capture", headers=host_headers, json={
+        "action": "start", "expected_selection_revision": selection.json()["revision"],
+    })
+    assert started_response.status_code == 200
+    started = started_response.json()
     epoch = started["capture_epoch"]
     path_a = f"{alice_base}/sources/{alice_source}"
     path_b = f"{bob_base}/sources/{bob_source}"
@@ -241,7 +261,7 @@ def test_expired_root_and_replaced_controller_do_not_touch_activity_cache(
     initial = client.get(f"{room_path}/speech-activity")
     assert initial.status_code == 200 and initial.json()["sources"][0]["active"] is True
 
-    replacement = client.post(_path(transcript_id, meeting_id))
+    replacement = client.post(f"{_path(transcript_id, meeting_id)}?takeover=true")
     assert replacement.status_code == 200
     calls_before_stale = cache._redis.eval_calls
     stale = client.post(f"{source_path}/speech-activity/publish", headers=headers, json={**body, "sequence": 2})
@@ -318,7 +338,7 @@ def test_guest_activity_closure_during_projection_denies_and_commits(
     initial_now = datetime.now(timezone.utc)
     state = db_session.scalar(select(MDTControlState).where(MDTControlState.meeting_id == room["meeting_id"]))
     state.capture_state = "paused"
-    state.host_lease_expires_at = None
+    state.host_lease_expires_at = initial_now + timedelta(hours=1)
     state.host_disconnected_at = initial_now - timedelta(minutes=30) + timedelta(seconds=1)
     db_session.commit()
     clock = [initial_now]

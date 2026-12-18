@@ -28,6 +28,33 @@ def _session_factory(db_session):
     return bind.engine if hasattr(bind, "engine") else bind
 
 
+def test_attributed_generation_input_uses_frozen_role_and_optional_name():
+    from app.services.mdt_generation_preparation import _render_attributed_source
+
+    source = {
+        "attribution_style": "role_name",
+        "segments": [{"text": "Decision made.", "attributions": [
+            {"start": 0, "end": 9, "role": "Consultant", "name": "Synthetic attendee"},
+            {"start": 9, "end": 14, "role": None, "name": None},
+        ]}],
+    }
+    rendered = _render_attributed_source(source)
+    assert "[Speaker role: Consultant; name: Synthetic attendee]" in rendered
+    assert "[Unidentified speaker]" in rendered
+    role_only = {**source, "attribution_style": "role_name", "segments": [{
+        "text": "Decision made.", "attributions": [
+            {"start": 0, "end": 9, "role": "Consultant", "name": None},
+            {"start": 9, "end": 14, "role": None, "name": None},
+        ],
+    }]}
+    assert "[Speaker role: Consultant]" in _render_attributed_source(role_only)
+    assert "Synthetic attendee" not in _render_attributed_source(role_only)
+    source["attribution_style"] = "role"
+    with pytest.raises(AppError) as invalid_name:
+        _render_attributed_source(source)
+    assert invalid_name.value.code == "mdt_generation_source_invalid"
+
+
 @pytest.mark.parametrize("mode", [TemplateMode.freeform, TemplateMode.structured])
 @pytest.mark.real_db_connections
 def test_preparation_redacts_only_saved_patient_source_and_builds_supported_schema(
@@ -119,7 +146,7 @@ def test_preparation_redacts_only_saved_patient_source_and_builds_supported_sche
     prepared = prepare_mdt_generation_messages(
         db_session, actor_user_id=owner.id, document_id=document.id,
     )
-    assert captured == [(assigned_text, team.id, 1)]
+    assert captured == [(f"[Unidentified speaker]\n{assigned_text}", team.id, 1)]
     assert prepared.redacted_source == "[PHI-1] attended."
     assert "Synthetic Person" not in prepared.system_message + prepared.user_message
     assert patient_name not in prepared.system_message + prepared.user_message

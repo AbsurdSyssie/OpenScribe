@@ -22,6 +22,7 @@ class MDTPatientSourceSnapshot(Base):
     __table_args__ = (
         CheckConstraint("source_revision >= 0", name="ck_mdt_patient_source_snapshot_revision_nonnegative"),
         CheckConstraint("recording_coverage_version IS NULL OR recording_coverage_version = 1", name="ck_mdt_patient_snapshot_coverage_version"),
+        CheckConstraint("attribution_style IS NULL OR attribution_style IN ('role', 'role_name')", name="ck_mdt_patient_snapshot_attribution_style"),
         CheckConstraint(
             "patient_source_change_revision IS NULL OR patient_source_change_revision >= 0",
             name="ck_mdt_patient_source_snapshot_change_revision_nonnegative",
@@ -49,6 +50,8 @@ class MDTPatientSourceSnapshot(Base):
     patient_source_change_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     patient_assignment_changed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     recording_coverage_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # NULL identifies a legacy snapshot that predates role attribution.
+    attribution_style: Mapped[str | None] = mapped_column(String(12), nullable=True)
     source_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
@@ -89,6 +92,7 @@ class MDTPatientSnapshotSegment(Base):
     start_offset: Mapped[int] = mapped_column(Integer, nullable=False)
     end_offset: Mapped[int] = mapped_column(Integer, nullable=False)
     assignment_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    attribution_revision: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
     source_segment_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
@@ -102,4 +106,6 @@ class MDTPatientSnapshotPayload(Base):
         UUID(as_uuid=True), ForeignKey("mdt_patient_snapshot_segments.id", ondelete="CASCADE"), primary_key=True,
     )
     payload_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    # Role/name spans are encrypted and deleted with the same segment payload.
+    attribution_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

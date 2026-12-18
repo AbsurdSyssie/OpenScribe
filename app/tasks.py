@@ -323,3 +323,17 @@ def process_provider_secret_cleanup_jobs_task(*, batch_size: int = 100) -> int:
 def process_team_transfers_task(*, batch_size: int = 50) -> int:
     with SessionLocal() as db:
         return process_team_transfers(db, batch_size=batch_size)
+
+
+@celery_app.task(name="openscribe.reconcile_mdt_generation_intents")
+def reconcile_mdt_generation_intents_task(*, batch_size: int = 50) -> int:
+    from app.services.mdt_generation_automation import reconcile_due_mdt_generation_intents
+    with SessionLocal() as db:
+        try:
+            return reconcile_due_mdt_generation_intents(db, batch_size=batch_size)
+        except Exception:
+            db.rollback()
+            _log_generation_task_failure(
+                task="generation", record_id=None, phase="service", reason_code="unexpected_error",
+            )
+            return 0

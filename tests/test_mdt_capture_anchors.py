@@ -22,8 +22,10 @@ from app.services.mdt_capture_anchors import (
     load_mdt_clock_anchors,
 )
 from app.services.mdt_capture_clock import MAX_CLOCK_ANCHORS
-from app.services.mdt_control import acquire_host_controller, transition_capture
+from app.services.mdt_control import transition_capture
 from app.services.mdt_rooms import create_mdt_meeting
+from app.services.mdt_roles import list_roles
+from tests.mdt_capture_fixtures import open_room_with_selected_patient
 
 
 def _setup(db_session, make_user, *, suffix: str):
@@ -32,9 +34,8 @@ def _setup(db_session, make_user, *, suffix: str):
         db_session, owner, name=f"Synthetic clock {suffix}", meeting_date=date(2026, 12, 11),
     )
     now = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=10)
-    controller = acquire_host_controller(
-        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now,
+    controller, _patient_id = open_room_with_selected_patient(
+        db_session, owner=owner, room=room, now=now,
     )
     source = create_mdt_source(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
@@ -69,6 +70,7 @@ def _guest_source(db_session, owner, room, *, label: str, now: datetime):
     waiting = enter_waiting_room(
         db_session, invitation_selector=invitation.selector, invitation_token=invitation.token,
         browser_binding=browser, display_name=f"Synthetic guest {label}", now=now,
+        role_id=list_roles(db_session, owner_id=owner.id, meeting_id=room["meeting_id"])[0]["id"],
     )
     approve_waiting_entry(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],

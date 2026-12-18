@@ -36,7 +36,7 @@ def test_source_revision_projection_and_legacy_unknown_state(
     draft_id = _draft(db_session, owner, room, patient_id, 1, "Synthetic saved source")
     document = db_session.get(GeneratedDocument, draft_id)
     snapshot = db_session.get(MDTPatientSourceSnapshot, document.mdt_patient_source_snapshot_id)
-    snapshot.patient_source_change_revision = 0
+    captured_revision = snapshot.patient_source_change_revision
     db_session.commit()
 
     current = read_ready_mdt_patient_draft(
@@ -49,7 +49,7 @@ def test_source_revision_projection_and_legacy_unknown_state(
 
     assert bump_mdt_patient_source_revisions(
         db_session, meeting_id=room["meeting_id"], patient_ids=[patient_id, patient_id],
-    ) == {patient_id: 1}
+    ) == {patient_id: captured_revision + 1}
     db_session.commit()
     changed = read_ready_mdt_patient_draft(
         db_session, owner=owner, transcript_id=room["transcript_id"],
@@ -59,6 +59,8 @@ def test_source_revision_projection_and_legacy_unknown_state(
     assert changed["source_status_unknown"] is False
 
     legacy_id = _draft(db_session, owner, room, patient_id, 2, "Synthetic legacy source")
+    legacy_document = db_session.get(GeneratedDocument, legacy_id)
+    db_session.get(MDTPatientSourceSnapshot, legacy_document.mdt_patient_source_snapshot_id).patient_source_change_revision = None
     db_session.commit()
     legacy = read_ready_mdt_patient_draft(
         db_session, owner=owner, transcript_id=room["transcript_id"],

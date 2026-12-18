@@ -11,8 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.main import AuthenticatedContext, error_responses, require_api_csrf, require_full_context
-from app.services.mdt_control import acquire_host_controller, close_mdt_meeting, heartbeat_host_controller
-from app.services.mdt_timeline import read_mdt_selection, select_mdt_patient
+from app.services.mdt_control import (
+    acquire_host_controller, close_mdt_meeting, finish_mdt_discussion,
+    heartbeat_host_controller, open_mdt_meeting, restore_mdt_guests,
+    resume_mdt_discussion,
+)
+from app.services.mdt_timeline import read_mdt_selection, select_mdt_patient, undo_mdt_patient_switch
 
 
 MAX_CONTROLLER_EPOCH = 9_223_372_036_854_775_807
@@ -27,6 +31,12 @@ class MDTControllerProjection(BaseModel):
     host_lease_expires_at: datetime | None = None
     host_last_seen_at: datetime | None = None
     host_disconnected_at: datetime | None = None
+    phase: Literal["preparing", "open", "recording", "paused", "review", "closed"]
+    is_new_room: bool
+    opened_at: datetime | None = None
+    review_started_at: datetime | None = None
+    guests_suspended: bool
+    revision: int = Field(ge=0, le=MAX_CONTROLLER_EPOCH)
 
     model_config = {"extra": "forbid"}
 
@@ -42,6 +52,15 @@ class MDTSelectionProjection(BaseModel):
     selected_at: datetime | None
     event_order: int | None
     revision: int = Field(ge=0, le=MAX_CONTROLLER_EPOCH)
+    undo_deadline_at: datetime | None = None
+    undo_switch_revision: int | None = None
+    departed_patient_id: UUID | None = None
+
+    model_config = {"extra": "forbid"}
+
+
+class MDTSelectionUndo(BaseModel):
+    expected_revision: int = Field(ge=1, le=MAX_CONTROLLER_EPOCH, strict=True)
 
     model_config = {"extra": "forbid"}
 
@@ -74,14 +93,66 @@ def acquire_controller(
     transcript_id: UUID,
     meeting_id: UUID,
     response: Response,
+    takeover: bool = False,
     context: AuthenticatedContext = Depends(require_full_context),
     db: Session = Depends(get_db),
 ):
     _no_store(response)
     result = acquire_host_controller(
         db, actor_user_id=context.user.id, transcript_id=transcript_id, meeting_id=meeting_id,
+        takeover=takeover,
     )
     return MDTControllerAcquired(**result)
+
+
+@router.post("/meetings/{transcript_id}/{meeting_id}/open", response_model=MDTControllerAcquired, responses=error_responses)
+def open_meeting(
+    transcript_id: UUID, meeting_id: UUID, response: Response,
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    return MDTControllerAcquired(**open_mdt_meeting(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id, meeting_id=meeting_id,
+    ))
+
+
+@router.post("/meetings/{transcript_id}/{meeting_id}/finish", response_model=MDTControllerProjection, responses=error_responses)
+def finish_discussion(
+    transcript_id: UUID, meeting_id: UUID, response: Response,
+    controller_epoch: int = Header(..., alias="X-MDT-Controller-Epoch", ge=1, le=MAX_CONTROLLER_EPOCH),
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    return MDTControllerProjection(**finish_mdt_discussion(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id, meeting_id=meeting_id,
+        controller_epoch=controller_epoch,
+    ))
+
+
+@router.post("/meetings/{transcript_id}/{meeting_id}/resume-discussion", response_model=MDTControllerProjection, responses=error_responses)
+def resume_discussion(
+    transcript_id: UUID, meeting_id: UUID, response: Response,
+    controller_epoch: int = Header(..., alias="X-MDT-Controller-Epoch", ge=1, le=MAX_CONTROLLER_EPOCH),
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    return MDTControllerProjection(**resume_mdt_discussion(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id, meeting_id=meeting_id,
+        controller_epoch=controller_epoch,
+    ))
+
+
+@router.post("/meetings/{transcript_id}/{meeting_id}/restore-guests", response_model=MDTControllerProjection, responses=error_responses)
+def restore_guests(
+    transcript_id: UUID, meeting_id: UUID, response: Response,
+    controller_epoch: int = Header(..., alias="X-MDT-Controller-Epoch", ge=1, le=MAX_CONTROLLER_EPOCH),
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    return MDTControllerProjection(**restore_mdt_guests(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id, meeting_id=meeting_id,
+        controller_epoch=controller_epoch,
+    ))
 
 
 @router.post(
@@ -164,6 +235,29 @@ def update_selection(
         db, actor_user_id=context.user.id, transcript_id=transcript_id, meeting_id=meeting_id,
         controller_epoch=controller_epoch, selected_patient_id=payload.selected_patient_id,
         expected_revision=payload.expected_revision,
+    )
+    db.commit()
+    return MDTSelectionProjection(**result)
+
+
+@router.post(
+    "/meetings/{transcript_id}/{meeting_id}/selection/undo",
+    response_model=MDTSelectionProjection,
+    responses=error_responses,
+)
+def undo_selection(
+    transcript_id: UUID,
+    meeting_id: UUID,
+    payload: MDTSelectionUndo,
+    response: Response,
+    controller_epoch: int = Header(..., alias="X-MDT-Controller-Epoch", ge=1, le=MAX_CONTROLLER_EPOCH),
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    _no_store(response)
+    result = undo_mdt_patient_switch(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id, meeting_id=meeting_id,
+        controller_epoch=controller_epoch, expected_revision=payload.expected_revision,
     )
     db.commit()
     return MDTSelectionProjection(**result)

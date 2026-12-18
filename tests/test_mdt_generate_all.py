@@ -1,18 +1,24 @@
 """Contracts for one-transaction host Generate all requests."""
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
 
 from app.models import (
-    AttemptOutcome, GeneratedDocument, TemplateMode, TemplateScope, utcnow,
+    AttemptOutcome, GeneratedDocument, TemplateMode, TemplateScope,
+    TranscriptIngestionJobStatus, utcnow,
 )
+from app.models_mdt_automation import MDTGenerationIntent
+from app.models_mdt_coverage import MDTCaptureWindow
+from app.models_mdt_timeline import MDTPatientSwitchEvent
 from app.routes.mdt_generation_api import GenerateAllPatientsResponse
 from app.services.mdt_assignments import reassign_mdt_text_range
 from app.services.mdt_control import acquire_host_controller, transition_capture
 from app.services.mdt_generation_preferences import set_mdt_patient_template_selection
 from app.services.mdt_results import persist_mdt_transcription_result
 from app.services.mdt_rooms import add_mdt_patient
+from app.services.mdt_timeline import select_mdt_patient
 from app.services.quotas import settle_provider_attempt_audio
 from tests.test_mdt_results import _accepted_receipt, _persist_args
 
@@ -62,6 +68,10 @@ def test_generate_all_queues_separate_jobs_and_returns_safe_skip_reasons(
         outcome=AttemptOutcome.succeeded,
     )
     db_session.commit()
+    _retry_room, _retry_source, _retry_receipt, failed_job, _failed_attempt = _accepted_receipt(
+        db_session, owner, room=room, source=source, sequence_no=1,
+    )
+    failed_job.status = TranscriptIngestionJobStatus.failed
     patient_with_source = add_mdt_patient(
         db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic patient A",
     )["id"]
@@ -74,10 +84,24 @@ def test_generate_all_queues_separate_jobs_and_returns_safe_skip_reasons(
     patient_without_source = add_mdt_patient(
         db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic patient D",
     )["id"]
+    base = utcnow()
     epoch = acquire_host_controller(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=utcnow(),
+        meeting_id=room["meeting_id"], now=base,
     )["controller_epoch"]
+    select_mdt_patient(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=epoch,
+        selected_patient_id=patient_with_source, expected_revision=0,
+        now=base,
+    )
+    departed = select_mdt_patient(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=epoch,
+        selected_patient_id=patient_without_source, expected_revision=1,
+        now=base + timedelta(milliseconds=1),
+    )
+    db_session.commit()
     transition_capture(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], controller_epoch=epoch, action="start",
@@ -87,6 +111,21 @@ def test_generate_all_queues_separate_jobs_and_returns_safe_skip_reasons(
         meeting_id=room["meeting_id"], controller_epoch=epoch, action="pause",
     )
     assert paused["capture_state"] == "paused"
+    window_id = uuid4()
+    window_start = base + timedelta(milliseconds=1, microseconds=100)
+    window_end = utcnow()
+    db_session.add(MDTCaptureWindow(
+        id=window_id, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        source_id=source.id, capture_epoch=_retry_receipt.capture_epoch,
+        authorized_at=window_start, ended_at=window_end, end_observed_at=window_end,
+        terminal_reason="paused", finalization_outcome="incomplete", clock_regressed=False,
+    ))
+    db_session.flush()
+    _retry_receipt.capture_window_id = window_id
+    _retry_receipt.coverage_first_earliest_at = base + timedelta(milliseconds=1, microseconds=200)
+    _retry_receipt.coverage_last_latest_at = window_end - timedelta(milliseconds=1)
+    failed_job.status = TranscriptIngestionJobStatus.failed
+    db_session.flush()
     reassign_mdt_text_range(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], result_id=result.id, controller_epoch=epoch,
@@ -115,6 +154,13 @@ def test_generate_all_queues_separate_jobs_and_returns_safe_skip_reasons(
         meeting_id=room["meeting_id"], patient_id=patient_without_source,
         controller_epoch=epoch, selection_mode="selected", template_id=template.id,
     )
+    instant = utcnow()
+    db_session.add(MDTGenerationIntent(
+        id=uuid4(), meeting_id=room["meeting_id"], patient_id=patient_without_source,
+        switch_revision=departed["revision"], capture_interval_order=departed["event_order"], due_at=instant,
+        state="held", reason="failed_transcription", created_at=instant, updated_at=instant,
+    ))
+    db_session.commit()
 
     dispatched = []
     # Publication is best effort only after the durable batch transaction.
@@ -133,7 +179,7 @@ def test_generate_all_queues_separate_jobs_and_returns_safe_skip_reasons(
     assert all(row["status"] == "queued" for row in data["queued"])
     assert data["skipped"] == [
         {"patient_id": str(patient_without_template), "reason": "no_template"},
-        {"patient_id": str(patient_without_source), "reason": "no_source"},
+        {"patient_id": str(patient_without_source), "reason": "transcription_incomplete"},
     ]
     assert len(dispatched) == 2
     draft = db_session.get(GeneratedDocument, UUID(data["queued"][0]["draft_id"]))
@@ -166,6 +212,43 @@ def test_generate_all_queues_separate_jobs_and_returns_safe_skip_reasons(
     ).count() == 2
     assert len(dispatched) == 2
 
+    # The failed receipt is in the first A interval. The latest A interval is
+    # after it, but A's click-time snapshot still contains the earlier speech.
+    first_selection = db_session.query(MDTPatientSwitchEvent).filter_by(
+        meeting_id=room["meeting_id"], selected_patient_id=patient_with_source,
+    ).one()
+    d_selection = db_session.query(MDTPatientSwitchEvent).filter_by(
+        meeting_id=room["meeting_id"], selected_patient_id=patient_without_source,
+    ).one()
+    first_selection.selected_at = utcnow() - timedelta(seconds=10)
+    last = first_selection.selected_at + timedelta(seconds=2)
+    d_selection.selected_at = first_selection.selected_at + timedelta(seconds=1)
+    db_session.add_all([
+        MDTPatientSwitchEvent(id=uuid4(), meeting_id=room["meeting_id"],
+                              selected_patient_id=patient_with_second_source,
+                              selected_at=last, event_order=3),
+        MDTPatientSwitchEvent(id=uuid4(), meeting_id=room["meeting_id"],
+                              selected_patient_id=patient_with_source,
+                              selected_at=last + timedelta(seconds=1), event_order=4),
+        MDTPatientSwitchEvent(id=uuid4(), meeting_id=room["meeting_id"], selected_patient_id=None,
+                              selected_at=last + timedelta(seconds=2), event_order=5),
+    ])
+    job.status = TranscriptIngestionJobStatus.failed
+    db_session.commit()
+    from app.services.mdt_generation_automation import patient_transcription_completeness
+    assert patient_transcription_completeness(
+        db_session, meeting_id=room["meeting_id"], patient_id=patient_with_source,
+    ) == "failed_transcription"
+    assert patient_transcription_completeness(
+        db_session, meeting_id=room["meeting_id"], patient_id=patient_with_second_source,
+    ) == "failed_transcription"
+    batch = generation.queue_mdt_all_patient_drafts(
+        db_session, owner, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=epoch,
+    )
+    assert {row["patient_id"]: row["reason"] for row in batch["skipped"]}.get(patient_with_source) == "transcription_incomplete"
+    assert patient_with_source not in {row["patient_id"] for row in batch["queued"]}
+
 
 def test_generate_all_is_rejected_during_patient_selected_recording(
     client, db_session, make_team, make_user,
@@ -181,18 +264,16 @@ def test_generate_all_is_rejected_during_patient_selected_recording(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], now=utcnow(),
     )["controller_epoch"]
+    select_mdt_patient(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=epoch,
+        selected_patient_id=patient_id, expected_revision=0,
+    )
+    db_session.commit()
     transition_capture(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], controller_epoch=epoch, action="start",
     )
-    from app.services.mdt_timeline import select_mdt_patient
-    select_mdt_patient(
-        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], controller_epoch=epoch,
-        selected_patient_id=patient_id,
-    )
-    db_session.commit()
-
     assert client.post("/api/v1/auth/login", json={"email": owner.email, "password": "password-1"}).status_code == 200
     path = f"/api/v1/mdt/meetings/{room['transcript_id']}/{room['meeting_id']}/generate-all"
     response = client.post(path, headers={"X-MDT-Controller-Epoch": str(epoch)}, json={})

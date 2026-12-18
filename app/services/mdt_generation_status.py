@@ -53,9 +53,11 @@ def list_mdt_patient_generation_statuses(
         .order_by(GeneratedDocument.created_at.desc(), GeneratedDocument.id.desc())
         .limit(25)
     ).all()
+    from app.services.mdt_generation_automation import list_mdt_generation_intents
     return {
         "meeting_id": meeting_id,
         "patient_id": patient_id,
+        "automatic_work": list_mdt_generation_intents(db, meeting_id=meeting_id, patient_id=patient_id),
         "items": [
             {
                 "draft_id": document.id,

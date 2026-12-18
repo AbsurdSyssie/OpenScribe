@@ -129,7 +129,13 @@
       if (!isUuid(choice?.roster_entry_id) || typeof choice.display_name !== "string"
           || !choice.display_name.trim() || codePointCount(choice.display_name) > 240
           || choice.display_name.trim() !== choice.display_name || choices.has(choice.roster_entry_id)) return null;
-      choices.set(choice.roster_entry_id, choice.display_name);
+      if ((choice.role !== null && (typeof choice.role !== "string" || !choice.role.trim() || codePointCount(choice.role) > 80))
+          || (choice.name !== null && (typeof choice.name !== "string" || !choice.name.trim() || codePointCount(choice.name) > 120))) return null;
+      choices.set(choice.roster_entry_id, {
+        displayName: choice.display_name,
+        role: choice.role ?? null,
+        name: choice.name ?? null,
+      });
     }
     const mappings = new Map();
     for (const mapping of data.speaker_mappings) {
@@ -149,12 +155,19 @@
           || (!originalLabels.length && original !== null)) return null;
       const effectiveId = turn.effective_roster_entry_id;
       const effectiveName = turn.effective_display_name;
+      const effectiveRole = turn.effective_role ?? null;
+      const effectivePersonName = turn.effective_name ?? null;
+      if ((effectiveRole !== null && (typeof effectiveRole !== "string" || !effectiveRole.trim() || codePointCount(effectiveRole) > 80))
+          || (effectivePersonName !== null && (typeof effectivePersonName !== "string" || !effectivePersonName.trim() || codePointCount(effectivePersonName) > 120))) return null;
       if (effectiveId === null) {
-        if (effectiveName !== null || turn.attribution_kind !== "unassigned") return null;
-      } else if (!choices.has(effectiveId) || effectiveName !== choices.get(effectiveId)
-          || !["mapping", "override"].includes(turn.attribution_kind)
-          || (turn.attribution_kind === "mapping" && (original === null || mappings.get(original) !== effectiveId))) return null;
-      turns.push({ speakerId: original, effectiveId, effectiveName, kind: turn.attribution_kind });
+        if (effectiveName !== null || effectiveRole !== null || effectivePersonName !== null || turn.attribution_kind !== "unassigned") return null;
+      } else {
+        const choice = choices.get(effectiveId);
+        if (!choice || effectiveName !== choice.displayName || effectiveRole !== choice.role
+            || effectivePersonName !== choice.name || !["mapping", "override"].includes(turn.attribution_kind)
+            || (turn.attribution_kind === "mapping" && (original === null || mappings.get(original) !== effectiveId))) return null;
+      }
+      turns.push({ speakerId: original, effectiveId, effectiveName, effectiveRole, effectivePersonName, kind: turn.attribution_kind });
     }
     return { revision: data.attribution_revision, scope: { ...scope }, choices, mappings, turns };
   }
@@ -516,9 +529,11 @@
       const selectedPatientId = knownSelection && typeof selection.selected_patient_id === "string"
         ? selection.selected_patient_id : null;
       const hasController = readEpoch() !== null;
+      const closedOwner = options.isClosedRoom?.() === true;
       const authoritative = CAPTURE_STATES.has(captureState)
         && (captureState !== "recording" || knownSelection);
-      return { captureState, knownSelection, selectedPatientId, hasController, editable: hasController && authoritative };
+      return { captureState, knownSelection, selectedPatientId, hasController, closedOwner,
+        editable: (hasController && authoritative) || closedOwner };
     }
 
     function updatePatientChoices() {
@@ -1025,9 +1040,10 @@
       setStatus("Saving the transcript assignment…");
       const controller = makeRequestController();
       try {
-        const { data } = await options.request(`${basePath}/${encodeURIComponent(resultId)}/assignment`, {
+        const closedOwner = options.isClosedRoom?.() === true;
+        const { data } = await options.request(`${basePath}/${encodeURIComponent(resultId)}/${closedOwner ? "closed-assignment" : "assignment"}`, {
           method: "PATCH",
-          headers: { "X-MDT-Controller-Epoch": String(expectedEpoch) },
+          headers: closedOwner ? {} : { "X-MDT-Controller-Epoch": String(expectedEpoch) },
           body: JSON.stringify(body),
           signal: controller.signal,
         });
@@ -1170,7 +1186,7 @@
 
     async function addSpeakerRosterEntry(nameInput, submitButton) {
       const snapshot = attributionSnapshot();
-      if (!snapshot || resultRequestBusy || !controlState().editable
+      if (!snapshot || resultRequestBusy || !controlState().editable || controlState().closedOwner
           || (deletionUi && !nodes.deleteConfirm.hidden) || deletionRequiresReload
           || speakerAttribution.choices.size >= 64) return;
       const displayName = nameInput.value.trim();
@@ -1244,9 +1260,9 @@
       let reload = false;
       try {
         const { data } = await options.request(
-          `${basePath}/${encodeURIComponent(snapshot.resultId)}/speaker-attribution`, {
+          `${basePath}/${encodeURIComponent(snapshot.resultId)}/${snapshot.controllerEpoch === null ? "closed-speaker-attribution" : "speaker-attribution"}`, {
             method: "PATCH",
-            headers: { "X-MDT-Controller-Epoch": String(snapshot.controllerEpoch) },
+            headers: snapshot.controllerEpoch === null ? {} : { "X-MDT-Controller-Epoch": String(snapshot.controllerEpoch) },
             body: JSON.stringify(body), signal: controller.signal,
           });
         if (!currentAttributionSnapshot(snapshot)) return;
@@ -1299,7 +1315,7 @@
       if (speakerTurnLabels.some((speakerId) => speakerId !== null)) {
         const scopeNote = document.createElement("p");
         scopeNote.className = "mdt-review-label";
-        scopeNote.textContent = "Speaker labels are anonymous and limited to this audio part. They do not identify attendees.";
+        scopeNote.textContent = "Speaker labels are limited to this audio part. Verified mappings show the attendee role and optional name.";
         group.append(scopeNote);
       }
       turnRanges.forEach((turn, index) => {
@@ -1310,8 +1326,11 @@
         const attributed = speakerAttribution?.turns[index];
         const original = speakerId === null || speakerId === undefined
           ? (speakerAttribution ? "Unlabeled turn" : "") : `Speaker ${speakerId}`;
-        const effective = attributed?.effectiveName
-          ? ` · ${attributed.effectiveName} (${attributed.kind === "override" ? "turn override" : "mapped"})` : "";
+        const attributedLabel = attributed?.effectiveRole
+          ? `${attributed.effectiveRole}${attributed.effectivePersonName ? ` · ${attributed.effectivePersonName}` : ""}`
+          : attributed?.effectiveName || "";
+        const effective = attributedLabel
+          ? ` · ${attributedLabel} (${attributed.kind === "override" ? "turn override" : "mapped"})` : "";
         button.textContent = `Turn ${index + 1} · characters ${turn.start + 1}–${turn.end}${original ? ` · ${original}` : ""}${effective}`;
         button.addEventListener("click", () => selectCodePointRange(turn.start, turn.end));
         group.append(button);
@@ -1321,7 +1340,7 @@
         scopeNote.className = "mdt-review-label";
         scopeNote.textContent = "Attribution applies only to this saved audio part. A new receipt needs a fresh mapping.";
         group.append(scopeNote);
-        const choices = [...speakerAttribution.choices.entries()];
+        const choices = [...speakerAttribution.choices.entries()].map(([id, value]) => [id, value.displayName]);
         const speakerIds = [...new Set(speakerAttribution.turns.map((turn) => turn.speakerId).filter(Boolean))];
         for (const speakerId of speakerIds) {
           const label = document.createElement("label");

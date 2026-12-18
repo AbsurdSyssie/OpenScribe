@@ -12,8 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
-from app.models import Transcript, User
+from app.models import Team, Transcript, User, utcnow, transcript_expiry
 from app.models_mdt_control import MDTControlState
+from app.models_mdt_timeline import MDTSelectionTimeline, MDTPatientSwitchEvent
+from app.models_mdt_automation import MDTGenerationIntent
 from app.services.mdt_capture_windows import close_capture_windows
 from app.services.mdt_rooms import _meeting_scope
 from app.services.team_transfer import assert_owner_transfer_admission_open
@@ -98,6 +100,9 @@ def _detect_disconnect(db: Session, meeting: object, state: MDTControlState, now
         state.host_disconnected_at = lease
         if state.capture_state == "recording":
             state.capture_state = "paused"
+        if not state.guests_suspended:
+            state.guests_suspended = True
+            state.revision += 1
         close_capture_windows(
             db, meeting_id=meeting.id, reason="lease_expired",
             ended_at=lease, observed_at=now,
@@ -110,6 +115,10 @@ def _detect_disconnect(db: Session, meeting: object, state: MDTControlState, now
 
 
 def _projection(meeting: object, state: MDTControlState, *, include_controller_epoch: bool = False) -> dict[str, object]:
+    phase = ("closed" if meeting.status == "closed" else
+             "preparing" if meeting.is_new_room and meeting.opened_at is None else
+             "review" if meeting.review_started_at is not None else
+             state.capture_state if state.capture_state in {"recording", "paused"} else "open")
     result: dict[str, object] = {
         "meeting_id": meeting.id,
         "room_status": meeting.status,
@@ -119,6 +128,12 @@ def _projection(meeting: object, state: MDTControlState, *, include_controller_e
         "host_lease_expires_at": state.host_lease_expires_at,
         "host_last_seen_at": state.host_last_seen_at,
         "host_disconnected_at": state.host_disconnected_at,
+        "phase": phase,
+        "is_new_room": meeting.is_new_room,
+        "opened_at": meeting.opened_at,
+        "review_started_at": meeting.review_started_at,
+        "guests_suspended": state.guests_suspended,
+        "revision": max(meeting.revision, state.revision),
     }
     if include_controller_epoch:
         result["controller_epoch"] = state.controller_epoch
@@ -126,7 +141,8 @@ def _projection(meeting: object, state: MDTControlState, *, include_controller_e
 
 
 def acquire_host_controller(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
-                            meeting_id: UUID, now: datetime | None = None) -> dict[str, object]:
+                            meeting_id: UUID, now: datetime | None = None,
+                            takeover: bool = False) -> dict[str, object]:
     """Acquire/reacquire control. New epochs fence every previous tab."""
     try:
         root, meeting, locked_now = _scope(
@@ -140,8 +156,66 @@ def acquire_host_controller(db: Session, *, actor_user_id: UUID, transcript_id: 
         if meeting.status != "open" or root.retention_expires_at <= current:
             db.commit()
             raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+        if meeting.is_new_room or meeting.opened_at is None:
+            raise AppError(409, "mdt_meeting_not_open", "Open the meeting before connecting host control")
+        if (state.host_lease_expires_at is not None and state.host_lease_expires_at > current
+                and not takeover):
+            raise AppError(409, "mdt_host_controller_active", "Another host tab currently controls this meeting")
         # A new controller always starts from an acknowledged paused state if
         # capture had been active; transport must synchronize before resume.
+        if state.capture_state == "recording":
+            close_capture_windows(db, meeting_id=meeting.id, reason="paused", ended_at=current)
+            state.capture_state = "paused"
+        state.controller_epoch += 1
+        state.revision += 1
+        state.host_last_seen_at = current
+        state.host_lease_expires_at = min(root.retention_expires_at, current + HOST_LEASE)
+        state.host_disconnected_at = None
+        state.updated_at = max(_now(state.updated_at), current)
+        result = _projection(meeting, state, include_controller_epoch=True)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
+def open_mdt_meeting(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
+                     meeting_id: UUID, now: datetime | None = None) -> dict[str, object]:
+    """Explicitly open preparation and acquire the first host controller."""
+    try:
+        root, meeting, current = _scope(db, actor_user_id=actor_user_id,
+                                      transcript_id=transcript_id, meeting_id=meeting_id, now=now)
+        assert_owner_transfer_admission_open(db, owner_user_id=root.owner_user_id)
+        state = _state(db, meeting.id, current)
+        current = _effective_phase_now(state, current)
+        _detect_disconnect(db, meeting, state, current)
+        if meeting.status != "open" or root.retention_expires_at <= current:
+            raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+        if state.host_lease_expires_at is not None and state.host_lease_expires_at > current:
+            raise AppError(409, "mdt_host_controller_active", "Another host tab currently controls this meeting")
+        if meeting.is_new_room and meeting.opened_at is None:
+            if root.owner_user_id != actor_user_id or root.team_id is None:
+                raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+            team = db.get(Team, root.team_id)
+            if team is None:
+                raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+            # The existing unexpired root is the gate: opening never revives an
+            # expired root. Snapshot current team policy only on this first open.
+            root.retention_days_applied = team.default_retention_days
+            root.retention_expires_at = transcript_expiry(team.default_retention_days)
+            from app.services.mdt_access import reconcile_invitation_expiry
+            reconcile_invitation_expiry(db, meeting_id=meeting.id,
+                                        root_expiry=root.retention_expires_at, now=current)
+            meeting.is_new_room = False
+            meeting.opened_at = current
+            meeting.revision += 1
+        elif meeting.opened_at is None:
+            # Defensive legacy repair: do not reset retention or infer that an
+            # idle control row may be reset.
+            meeting.opened_at = meeting.created_at
+            meeting.is_new_room = False
+            meeting.revision += 1
         if state.capture_state == "recording":
             close_capture_windows(db, meeting_id=meeting.id, reason="paused", ended_at=current)
             state.capture_state = "paused"
@@ -149,8 +223,122 @@ def acquire_host_controller(db: Session, *, actor_user_id: UUID, transcript_id: 
         state.host_last_seen_at = current
         state.host_lease_expires_at = min(root.retention_expires_at, current + HOST_LEASE)
         state.host_disconnected_at = None
-        state.updated_at = max(_now(state.updated_at), current)
+        state.revision += 1
+        state.updated_at = current
         result = _projection(meeting, state, include_controller_epoch=True)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
+def finish_mdt_discussion(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
+                          meeting_id: UUID, controller_epoch: int,
+                          now: datetime | None = None) -> dict[str, object]:
+    """Drain capture into resumable team review without terminally stopping it."""
+    try:
+        _root, meeting, state, current = _controller_scope(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+        )
+        if meeting.is_new_room or meeting.opened_at is None:
+            raise AppError(409, "mdt_meeting_not_open", "Open the meeting before finishing discussion")
+        if state.capture_state == "stopped":
+            raise AppError(409, "mdt_capture_terminal", "Stopped capture cannot return to team review")
+        if state.capture_state == "recording":
+            close_capture_windows(db, meeting_id=meeting.id, reason="paused", ended_at=current)
+        state.capture_state = "paused"
+        # Finishing discussion closes the active patient's capture interval.
+        # Persist the final boundary and its generation intent in this same
+        # transaction so the last patient is not omitted from automation.
+        timeline = db.scalar(select(MDTSelectionTimeline).where(
+            MDTSelectionTimeline.meeting_id == meeting.id,
+        ).with_for_update().execution_options(populate_existing=True))
+        if timeline is not None and timeline.selected_patient_id is not None:
+            selected_at = max(current, _now(timeline.last_event_at))
+            event_order = timeline.last_event_order + 1
+            revision = timeline.revision + 1
+            db.add(MDTPatientSwitchEvent(
+                id=uuid4(), meeting_id=meeting.id, selected_patient_id=None,
+                selected_at=selected_at, event_order=event_order,
+            ))
+            db.add(MDTGenerationIntent(
+                id=uuid4(), meeting_id=meeting.id,
+                patient_id=timeline.selected_patient_id,
+                switch_revision=revision, capture_interval_order=event_order,
+                due_at=selected_at, state="pending", reason=None,
+                created_at=selected_at, updated_at=selected_at,
+            ))
+            timeline.selected_patient_id = None
+            timeline.last_event_at = selected_at
+            timeline.last_event_order = event_order
+            timeline.revision = revision
+            timeline.updated_at = selected_at
+        meeting.review_started_at = current
+        meeting.revision += 1
+        state.revision += 1
+        from app.services.mdt_generation_automation import mark_mdt_generation_intents_due
+        mark_mdt_generation_intents_due(db, meeting_id=meeting.id, now=current)
+        state.host_last_seen_at = current
+        state.host_lease_expires_at = min(_root.retention_expires_at, current + HOST_LEASE)
+        state.updated_at = current
+        result = _projection(meeting, state)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
+def resume_mdt_discussion(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
+                          meeting_id: UUID, controller_epoch: int,
+                          now: datetime | None = None) -> dict[str, object]:
+    """Leave review; recording still requires an explicit capture start."""
+    try:
+        root, meeting, state, current = _controller_scope(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+        )
+        if meeting.review_started_at is None or state.capture_state != "paused":
+            raise AppError(409, "mdt_review_not_active", "Meeting is not in team review")
+        if state.capture_epoch == 0:
+            selection = db.get(MDTSelectionTimeline, meeting.id)
+            if selection is None or selection.selected_patient_id is None:
+                raise AppError(409, "mdt_patient_selection_required", "Select a patient before resuming the first discussion")
+        assert_owner_transfer_admission_open(db, owner_user_id=root.owner_user_id)
+        _assert_owner_capture_available(db, owner_id=root.owner_user_id, meeting_id=meeting.id)
+        meeting.review_started_at = None
+        meeting.review_focus_patient_id = None
+        meeting.review_focus_revision += 1
+        meeting.revision += 1
+        state.revision += 1
+        state.recording_started_at = None
+        state.host_last_seen_at = current
+        state.host_lease_expires_at = min(root.retention_expires_at, current + HOST_LEASE)
+        state.updated_at = current
+        result = _projection(meeting, state)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
+def restore_mdt_guests(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
+                       meeting_id: UUID, controller_epoch: int,
+                       now: datetime | None = None) -> dict[str, object]:
+    """Explicitly restore guests after the returning host reviews access."""
+    try:
+        _root, meeting, state, current = _controller_scope(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+        )
+        if state.guests_suspended:
+            state.guests_suspended = False
+            state.revision += 1
+            state.updated_at = current
+        result = _projection(meeting, state)
         db.commit()
         return result
     except Exception:
@@ -221,6 +409,8 @@ def assert_mdt_host_controller(db: Session, *, actor_user_id: UUID, transcript_i
 
 def transition_capture(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
                        meeting_id: UUID, controller_epoch: int, action: str,
+                       expected_selection_revision: int | None = None,
+                       require_selection_ack: bool = False,
                        now: datetime | None = None) -> dict[str, object]:
     """Apply explicit start, pause, resume or stop under the current lease."""
     transitions = {
@@ -237,6 +427,23 @@ def transition_capture(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
             controller_epoch=controller_epoch, now=now, reject_phase_clock_regression=True,
         )
         allowed, target = transitions[action]
+        if action in {"start", "resume"} and (meeting.is_new_room or meeting.opened_at is None):
+            raise AppError(409, "mdt_meeting_not_open", "Open the meeting before starting capture")
+        selection = None
+        if action in {"start", "resume"} and state.capture_epoch == 0:
+            selection = db.scalar(select(MDTSelectionTimeline).where(
+                MDTSelectionTimeline.meeting_id == meeting.id,
+            ).with_for_update().execution_options(populate_existing=True))
+            if require_selection_ack and expected_selection_revision is None:
+                raise AppError(409, "mdt_selection_ack_required", "Refresh and acknowledge the patient selection before starting capture")
+            current_revision = selection.revision if selection is not None else 0
+            if expected_selection_revision is not None and expected_selection_revision != current_revision:
+                raise AppError(409, "mdt_selection_stale", "Patient selection changed. Refresh the meeting and try again")
+        if action in {"start", "resume"} and state.capture_epoch == 0:
+            if selection is None or selection.selected_patient_id is None:
+                raise AppError(409, "mdt_patient_selection_required", "Select a patient before starting capture")
+        if action in {"start", "resume"} and meeting.review_started_at is not None:
+            raise AppError(409, "mdt_review_active", "Resume discussion before starting capture")
         if state.capture_state not in allowed:
             raise AppError(409, "mdt_capture_transition_invalid", "Capture state does not allow this action")
         if target == "recording":
@@ -245,6 +452,7 @@ def transition_capture(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
             state.capture_epoch += 1
             state.recording_started_at = current
         state.capture_state = target
+        state.revision += 1
         if action in {"pause", "stop"}:
             close_capture_windows(
                 db, meeting_id=meeting.id,
@@ -303,6 +511,8 @@ def close_mdt_meeting(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
             state.host_lease_expires_at = None
             state.host_disconnected_at = current
             state.updated_at = current
+            state.revision += 1
+            meeting.revision += 1
         result = _projection(meeting, state)
         db.commit()
         return result

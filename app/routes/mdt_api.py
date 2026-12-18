@@ -10,11 +10,15 @@ from app.db import get_db
 from app.main import AuthenticatedContext, error_responses, require_api_csrf, require_full_context
 from app.schemas.mdt import (
     MDTMeetingCreate,
+    MDTMeetingCreated,
     MDTMeetingDetail,
     MDTMeetingList,
+    MDTAgendaReorder,
     MDTPatientAgendaEntryDetail,
     MDTPatientAgendaList,
     MDTPatientCreate,
+    MDTPatientDeferredUpdate,
+    MDTPatientDeferredResponse,
     MDTPatientUpdate,
 )
 from app.services.mdt_rooms import (
@@ -22,10 +26,12 @@ from app.services.mdt_rooms import (
     create_mdt_meeting,
     delete_mdt_meeting,
     list_mdt_agenda,
+    read_mdt_agenda,
     list_mdt_meetings,
     read_mdt_meeting,
     update_mdt_patient,
 )
+from app.services.mdt_agenda import delete_mdt_patient, reorder_mdt_agenda, set_mdt_patient_deferred
 
 
 router = APIRouter(
@@ -34,7 +40,7 @@ router = APIRouter(
 )
 
 
-@router.post("/meetings", response_model=MDTMeetingDetail, status_code=201, responses=error_responses)
+@router.post("/meetings", response_model=MDTMeetingCreated, status_code=201, responses=error_responses)
 def create_meeting(
     payload: MDTMeetingCreate,
     response: Response,
@@ -42,8 +48,12 @@ def create_meeting(
     db: Session = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
-    result = create_mdt_meeting(db, context.user, name=payload.name, meeting_date=payload.meeting_date)
-    return MDTMeetingDetail(**result)
+    result = create_mdt_meeting(
+        db, context.user, name=payload.name, meeting_date=payload.meeting_date,
+        is_new_room=True, require_pin=payload.require_pin,
+        default_template_id=payload.default_template_id, attribution_style=payload.attribution_style,
+    )
+    return MDTMeetingCreated(**result)
 
 
 @router.get("/meetings", response_model=MDTMeetingList, responses=error_responses)
@@ -92,8 +102,23 @@ def list_patients(
     db: Session = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
-    items = [MDTPatientAgendaEntryDetail(**item) for item in list_mdt_agenda(db, context.user, transcript_id=transcript_id)]
-    return MDTPatientAgendaList(items=items)
+    result = read_mdt_agenda(db, context.user, transcript_id=transcript_id)
+    items = [MDTPatientAgendaEntryDetail(**item) for item in result["items"]]
+    return MDTPatientAgendaList(agenda_revision=result["agenda_revision"], items=items)
+
+
+@router.put("/meetings/{transcript_id}/agenda", response_model=MDTPatientAgendaList, responses=error_responses)
+def reorder_patients(
+    transcript_id: UUID, payload: MDTAgendaReorder, response: Response,
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    result = reorder_mdt_agenda(
+        db, context.user, transcript_id=transcript_id, patient_ids=payload.patient_ids,
+        expected_revision=payload.expected_revision,
+    )
+    return MDTPatientAgendaList(agenda_revision=result["agenda_revision"],
+                                items=[MDTPatientAgendaEntryDetail(**item) for item in result["items"]])
 
 
 @router.post(
@@ -138,3 +163,27 @@ def update_patient(
         fields_set=set(payload.model_fields_set),
     )
     return MDTPatientAgendaEntryDetail(**result)
+
+
+@router.patch("/meetings/{transcript_id}/patients/{patient_id}/deferred", response_model=MDTPatientDeferredResponse, responses=error_responses)
+def defer_patient(
+    transcript_id: UUID, patient_id: UUID, payload: MDTPatientDeferredUpdate,
+    response: Response, context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    result = set_mdt_patient_deferred(
+        db, context.user, transcript_id=transcript_id, patient_id=patient_id,
+        deferred=payload.deferred, expected_revision=payload.expected_revision,
+    )
+    return MDTPatientDeferredResponse(agenda_revision=result["agenda_revision"],
+                                      patient=MDTPatientAgendaEntryDetail(**result["patient"]))
+
+
+@router.delete("/meetings/{transcript_id}/patients/{patient_id}", status_code=204, responses=error_responses)
+def remove_patient(
+    transcript_id: UUID, patient_id: UUID, response: Response,
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    delete_mdt_patient(db, context.user, transcript_id=transcript_id, patient_id=patient_id)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})

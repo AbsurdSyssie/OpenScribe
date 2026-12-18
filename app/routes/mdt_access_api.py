@@ -31,6 +31,8 @@ from app.schemas.mdt_access import (
     MDTGuestAgendaEntry,
     MDTGuestJoinRequest,
     MDTGuestMeeting,
+    MDTGuestPrejoinRequest,
+    MDTGuestPrejoinResponse,
     MDTGuestRoomProjection,
     MDTGuestWaitingStatus,
     MDTInvitationCreate,
@@ -48,6 +50,7 @@ from app.services.mdt_access import (
     authorize_guest,
     authorize_waiting,
     create_invitation,
+    read_active_invitation,
     enter_waiting_room,
     leave_room,
     list_waiting_entries,
@@ -56,6 +59,7 @@ from app.services.mdt_access import (
     rename_participant,
     revoke_invitation,
     revoke_participant,
+    verify_invitation_prejoin,
 )
 from app.services.mdt_control import (
     assert_mdt_host_controller,
@@ -235,26 +239,55 @@ def host_create_invitation(
     if live.get("room_status") != "open":
         db.commit()
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
-    _require_active_controller(
-        db, actor_user_id=context.user.id, transcript_id=transcript_id,
-        meeting_id=meeting["meeting_id"], controller_epoch=controller_epoch,
-    )
-    if not live.get("host_connected"):
-        db.commit()
-        raise AppError(409, "mdt_host_not_connected", "Reconnect the host controller before creating an invitation")
+    if live.get("phase") != "preparing":
+        _require_active_controller(
+            db, actor_user_id=context.user.id, transcript_id=transcript_id,
+            meeting_id=meeting["meeting_id"], controller_epoch=controller_epoch,
+        )
+        if not live.get("host_connected"):
+            db.commit()
+            raise AppError(409, "mdt_host_not_connected", "Reconnect the host controller before rotating an invitation")
     grant = create_invitation(
         db, actor_user_id=context.user.id, transcript_id=transcript_id,
         meeting_id=meeting["meeting_id"], expires_at=payload.expires_at,
+        require_pin=payload.require_pin,
     )
-    invitation_id = db.scalar(select(MDTInvitation.id).where(MDTInvitation.selector == grant.selector))
     fragment = urlencode({
         "transcript_id": str(transcript_id),
         "meeting_id": str(meeting["meeting_id"]),
         "invite": f"{grant.selector}.{grant.token}",
     })
-    response.headers["Location"] = f"/mdt/join#{fragment}"
+    invitation_url = f"/mdt/join#{fragment}"
+    response.headers["Location"] = invitation_url
     db.commit()
-    return MDTInvitationCreated(invitation_id=invitation_id, expires_at=grant.expires_at)
+    return MDTInvitationCreated(
+        invitation_id=grant.invitation_id, expires_at=grant.expires_at,
+        invitation_url=invitation_url, pin=grant.pin,
+    )
+
+
+@router.get("/meetings/{transcript_id}/invitations/active", responses=error_responses)
+def host_read_active_invitation(
+    transcript_id: UUID,
+    response: Response,
+    context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    """Explicit owner-only redisplay of the current reusable link and PIN."""
+    _no_store(response)
+    meeting = read_mdt_meeting(db, context.user, transcript_id=transcript_id)
+    projection = read_active_invitation(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id,
+        meeting_id=meeting["meeting_id"],
+    )
+    invitation_url = f"/mdt/join#{urlencode({
+        'transcript_id': str(transcript_id),
+        'meeting_id': str(meeting['meeting_id']),
+        'invite': f'{projection.selector}.{projection.token}',
+    })}"
+    db.commit()
+    return {"invitation_id": projection.invitation_id, "expires_at": projection.expires_at,
+            "invitation_url": invitation_url, "pin": projection.pin}
 
 
 @router.delete(
@@ -307,7 +340,8 @@ def host_list_waiting(
     )
     db.commit()
     return MDTWaitingEntryList(items=[MDTWaitingEntryDetail(
-        waiting_entry_id=row.waiting_entry_id, display_name=row.display_name, created_at=row.created_at,
+        waiting_entry_id=row.waiting_entry_id, display_name=row.display_name,
+        role_id=row.role_id, role=row.role, optional_name=row.optional_name, created_at=row.created_at,
     ) for row in rows])
 
 
@@ -338,7 +372,8 @@ def host_list_participants(
     return MDTParticipantRosterPage(
         items=[MDTParticipantRosterEntry(
             participant_id=row.participant_id, display_name=row.display_name,
-            state=row.state, created_at=row.created_at,
+            state=row.state, created_at=row.created_at, role_id=row.role_id,
+            role=row.role, optional_name=row.optional_name,
         ) for row in page.items],
         next_cursor=page.next_cursor,
     )
@@ -450,7 +485,8 @@ def host_rename_participant(
     db.commit()
     return MDTParticipantRosterEntry(
         participant_id=row.participant_id, display_name=row.display_name,
-        state=row.state, created_at=row.created_at,
+        state=row.state, created_at=row.created_at, role_id=row.role_id,
+        role=row.role, optional_name=row.optional_name,
     )
 
 
@@ -463,11 +499,47 @@ def guest_bootstrap(request: Request, response: Response):
 
 
 @router.post(
+    "/access/meetings/{transcript_id}/{meeting_id}/prejoin",
+    response_model=MDTGuestPrejoinResponse,
+    responses=error_responses,
+)
+@limiter.limit("5/minute")
+def guest_prejoin(
+    transcript_id: UUID,
+    meeting_id: UUID,
+    payload: MDTGuestPrejoinRequest,
+    request: Request,
+    response: Response,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+    _: None = Depends(_require_guest_csrf),
+    db: Session = Depends(get_db),
+):
+    _no_store(response)
+    invite_selector, invite_token = _invitation_authorization(authorization)
+    details = verify_invitation_prejoin(
+        db, transcript_id=transcript_id, meeting_id=meeting_id,
+        invitation_selector=invite_selector, invitation_token=invite_token,
+        pin=payload.pin,
+    )
+    live = enforce_mdt_room_liveness(db, transcript_id=transcript_id, meeting_id=meeting_id)
+    if live.get("room_status") != "open":
+        db.commit()
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    if live.get("guests_suspended") or (
+        live.get("phase") != "preparing" and not live.get("host_connected")
+    ):
+        db.commit()
+        return MDTGuestPrejoinResponse(status="waiting_for_host")
+    db.commit()
+    return MDTGuestPrejoinResponse(status="ready", **details)
+
+
+@router.post(
     "/access/meetings/{transcript_id}/{meeting_id}/join",
     response_model=MDTGuestWaitingStatus,
     responses=error_responses,
 )
-@limiter.limit("60/minute")
+@limiter.limit("5/minute")
 def guest_join(
     transcript_id: UUID,
     meeting_id: UUID,
@@ -492,6 +564,7 @@ def guest_join(
     waiting = enter_waiting_room(
         db, invitation_selector=invite_selector, invitation_token=invite_token,
         browser_binding=browser_binding, display_name=payload.display_name,
+        role_id=payload.role_id, pin=payload.pin,
     )
     live = enforce_mdt_room_liveness(db, transcript_id=transcript_id, meeting_id=meeting_id)
     if live.get("room_status") != "open":
@@ -549,6 +622,10 @@ def guest_waiting_status(
     if entry is None or entry.status not in {"waiting", "approved"}:
         raise AppError(404, "mdt_waiting_credential_invalid", "Waiting-room access is invalid or expired")
     result = MDTGuestWaitingStatus(status=entry.status)
+    if live.get("guests_suspended") or (
+        live.get("phase") != "preparing" and not live.get("host_connected")
+    ):
+        result = MDTGuestWaitingStatus(status="waiting_for_host")
     db.commit()
     return result
 
@@ -617,6 +694,7 @@ def guest_room_projection(
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
     agenda = list_mdt_agenda(db, owner, transcript_id=transcript_id)
     selection = read_mdt_selection(db, actor_user_id=owner.id, transcript_id=transcript_id, meeting_id=meeting_id)
+    meeting = db.get(MDTMeeting, meeting_id)
     result = MDTGuestRoomProjection(
         meeting=MDTGuestMeeting(meeting_id=meeting_id),
         agenda=[MDTGuestAgendaEntry(
@@ -625,10 +703,13 @@ def guest_room_projection(
             date_of_birth=item["date_of_birth"],
         ) for item in agenda],
         room_status="open",
+        phase=live["phase"],
         capture_state=live["capture_state"],
         host_connected=bool(live["host_connected"]),
         selection_known=selection["selection_known"],
         selected_patient_id=selection["selected_patient_id"],
+        review_focus_patient_id=meeting.review_focus_patient_id if meeting else None,
+        review_focus_revision=meeting.review_focus_revision if meeting else 0,
     )
     db.commit()
     return result

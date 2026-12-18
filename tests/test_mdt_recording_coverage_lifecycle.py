@@ -14,14 +14,15 @@ from app.models_mdt_snapshots import MDTPatientSourceSnapshot
 from app.services.mdt_access import authorize_guest, revoke_participant
 from app.services.mdt_capture import create_mdt_source
 from app.services.mdt_recording_coverage import host_recording_coverage, reconcile_snapshot_recording_coverage
-from app.services.mdt_rooms import add_mdt_patient, create_mdt_meeting
+from app.services.mdt_rooms import create_mdt_meeting
 from app.services.mdt_source_connections import open_mdt_source_connection
-from app.services.mdt_control import acquire_host_controller, transition_capture
+from app.services.mdt_control import transition_capture
 from tests.test_mdt_access import _admit_guest
 from tests.test_mdt_ingestion import _accept
 from tests.test_mdt_recording_coverage_cutoff import (
     _accept_delayed_gap_receipts, _select, _setup_window, _snapshot, _warning_rows,
 )
+from tests.mdt_capture_fixtures import open_room_with_selected_patient
 
 
 def test_current_processing_counts_are_scoped_and_separate_from_coverage_warnings(
@@ -48,9 +49,8 @@ def test_current_processing_counts_are_scoped_and_separate_from_coverage_warning
     other_room = create_mdt_meeting(
         db_session, other_owner, name="Synthetic other coverage room", meeting_date=now.date(),
     )
-    other_controller = acquire_host_controller(
-        db_session, actor_user_id=other_owner.id, transcript_id=other_room["transcript_id"],
-        meeting_id=other_room["meeting_id"], now=now + timedelta(seconds=20),
+    other_controller, _other_patient_id = open_room_with_selected_patient(
+        db_session, owner=other_owner, room=other_room, now=now + timedelta(seconds=20),
     )
     other_source = create_mdt_source(
         db_session, transcript_id=other_room["transcript_id"], meeting_id=other_room["meeting_id"],
@@ -72,8 +72,7 @@ def test_current_processing_counts_are_scoped_and_separate_from_coverage_warning
 
     # A snapshot receives only persisted coverage warnings. Processing remains
     # a room-current projection and is never copied into the snapshot summary.
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic processing patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=1)
     snapshot = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=15))
     snapshot_state = reconcile_snapshot_recording_coverage(
@@ -180,8 +179,7 @@ def test_persisted_coverage_warning_scope_and_root_cascade_use_real_gap(
     )
     monkeypatch.setattr("app.services.mdt_recording_coverage.utcnow",
                         lambda: now + timedelta(seconds=20))
-    patient = add_mdt_patient(db_session, owner, transcript_id=room["transcript_id"],
-                              patient_name="Synthetic cascade patient")["id"]
+    patient = room["_test_patient_ids"][0]
     _select(db_session, owner, room, started, patient, now + timedelta(seconds=8, milliseconds=400), revision=1)
     snapshot = _snapshot(db_session, room, patient, cutoff=now + timedelta(seconds=10))
     _accept_delayed_gap_receipts(

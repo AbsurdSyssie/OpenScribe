@@ -12,6 +12,7 @@ from app.models import User
 from app.models_mdt import MDTMeeting, MDTPatientAgendaEntry
 from app.models_mdt_control import MDTControlState
 from app.models_mdt_timeline import MDTSelectionTimeline, MDTPatientSwitchEvent
+from app.models_mdt_automation import MDTGenerationIntent
 from app.services.mdt_assignment_ranges import (
     AssignmentStatus,
     CaptureAssignment,
@@ -53,6 +54,7 @@ def _selection_projection(meeting_id: UUID, state: MDTSelectionTimeline | None) 
         "selected_at": state.last_event_at if state is not None else None,
         "event_order": state.last_event_order if state is not None else None,
         "revision": state.revision if state is not None else 0,
+        "undo_deadline_at": None, "undo_switch_revision": None, "departed_patient_id": None,
     }
 
 
@@ -63,7 +65,26 @@ def read_mdt_selection(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
         db, actor_user_id=actor_user_id, transcript_id=transcript_id, meeting_id=meeting_id, lock=False,
     )
     state = db.get(MDTSelectionTimeline, meeting.id)
-    return _selection_projection(meeting.id, state)
+    projection = _selection_projection(meeting.id, state)
+    if state is not None and state.last_event_order > 1:
+        latest = db.scalar(select(MDTPatientSwitchEvent).where(
+            MDTPatientSwitchEvent.meeting_id == meeting.id,
+            MDTPatientSwitchEvent.event_order == state.last_event_order,
+        ))
+        previous = db.scalar(select(MDTPatientSwitchEvent).where(
+            MDTPatientSwitchEvent.meeting_id == meeting.id,
+            MDTPatientSwitchEvent.event_order == state.last_event_order - 1,
+        ))
+        now = _utc()
+        if (latest is not None and latest.undone_at is None and latest.undo_revision is None
+                and previous is not None and previous.selected_patient_id is not None
+                and now <= _utc(latest.selected_at) + timedelta(seconds=30)):
+            projection.update({
+                "departed_patient_id": previous.selected_patient_id,
+                "undo_switch_revision": state.revision,
+                "undo_deadline_at": _utc(latest.selected_at) + timedelta(seconds=30),
+            })
+    return projection
 
 
 def select_mdt_patient(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
@@ -122,10 +143,24 @@ def select_mdt_patient(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
         return _selection_projection(meeting.id, state)
     event_order = (state.last_event_order + 1) if state is not None else 1
     revision = current_revision + 1
+    prior_patient_id = state.selected_patient_id if state is not None else None
     db.add(MDTPatientSwitchEvent(
         id=uuid4(), meeting_id=meeting.id, selected_patient_id=selected_patient_id,
         selected_at=selected_at, event_order=event_order,
     ))
+    if selected_patient_id is not None:
+        db.query(MDTGenerationIntent).filter(
+            MDTGenerationIntent.meeting_id == meeting.id,
+            MDTGenerationIntent.patient_id == selected_patient_id,
+            MDTGenerationIntent.state.in_(("pending", "waiting")),
+        ).update({"state": "cancelled", "reason": "patient_reselected", "updated_at": selected_at}, synchronize_session=False)
+    if prior_patient_id is not None:
+        db.add(MDTGenerationIntent(
+            id=uuid4(), meeting_id=meeting.id, patient_id=prior_patient_id,
+            switch_revision=revision, capture_interval_order=event_order,
+            due_at=selected_at + timedelta(seconds=30), state="pending", reason=None,
+            created_at=selected_at, updated_at=selected_at,
+        ))
     if state is None:
         state = MDTSelectionTimeline(
             meeting_id=meeting.id, selected_patient_id=selected_patient_id,
@@ -140,7 +175,76 @@ def select_mdt_patient(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
         state.revision = revision
         state.updated_at = selected_at
     db.flush()
-    return _selection_projection(meeting.id, state)
+    projection = _selection_projection(meeting.id, state)
+    if prior_patient_id is not None:
+        projection.update({"undo_deadline_at": selected_at + timedelta(seconds=30),
+                           "undo_switch_revision": revision,
+                           "departed_patient_id": prior_patient_id})
+    return projection
+
+
+def undo_mdt_patient_switch(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
+                            meeting_id: UUID, controller_epoch: int,
+                            expected_revision: int, now: datetime | None = None) -> dict[str, object]:
+    """Correct the latest patient switch during its short undo window."""
+    assert_mdt_host_controller(db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+                               meeting_id=meeting_id, controller_epoch=controller_epoch, now=now)
+    root, meeting = _owner_meeting(db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+                                   meeting_id=meeting_id, lock=True)
+    timeline = db.scalar(select(MDTSelectionTimeline).where(
+        MDTSelectionTimeline.meeting_id == meeting.id,
+    ).with_for_update().execution_options(populate_existing=True))
+    current = _utc(now)
+    if timeline is None or timeline.revision != expected_revision or expected_revision <= 1:
+        raise AppError(409, "mdt_switch_undo_stale", "This patient switch can no longer be undone")
+    event = db.scalar(select(MDTPatientSwitchEvent).where(
+        MDTPatientSwitchEvent.meeting_id == meeting.id,
+        MDTPatientSwitchEvent.event_order == expected_revision,
+    ).with_for_update())
+    if event is None or event.undone_at is not None or current > _utc(event.selected_at) + timedelta(seconds=30):
+        raise AppError(409, "mdt_switch_undo_expired", "The patient switch undo window has expired")
+    if event.undo_revision is not None:
+        raise AppError(409, "mdt_switch_undo_invalid", "A correction cannot be undone")
+    previous = db.scalar(select(MDTPatientSwitchEvent).where(
+        MDTPatientSwitchEvent.meeting_id == meeting.id,
+        MDTPatientSwitchEvent.event_order == expected_revision - 1,
+    ))
+    if previous is None or previous.selected_patient_id is None:
+        raise AppError(409, "mdt_switch_undo_invalid", "This selection cannot be undone")
+    intent = db.scalar(select(MDTGenerationIntent).where(
+        MDTGenerationIntent.meeting_id == meeting.id,
+        MDTGenerationIntent.patient_id == previous.selected_patient_id,
+        MDTGenerationIntent.switch_revision == expected_revision,
+    ).with_for_update())
+    if intent is not None and intent.state in {"claimed", "completed"}:
+        raise AppError(409, "mdt_switch_undo_claimed", "Generation has already started for this patient")
+    event.undone_at = current
+    event.undo_revision = expected_revision + 1
+    if intent is not None:
+        intent.state = "cancelled"
+        intent.reason = "switch_undone"
+        intent.updated_at = current
+    # The session is configured with autoflush=False; projection must observe
+    # the corrected event before reading the saved selection history.
+    db.flush()
+    from app.services.mdt_assignments import reconcile_mdt_provisional_assignments_after_undo
+    reconcile_mdt_provisional_assignments_after_undo(
+        db, actor_user_id=actor_user_id, transcript_id=root.id,
+        meeting_id=meeting.id, switch_at=event.selected_at, undone_at=current,
+    )
+    correction_order = timeline.last_event_order + 1
+    db.add(MDTPatientSwitchEvent(
+        id=uuid4(), meeting_id=meeting.id,
+        selected_patient_id=previous.selected_patient_id,
+        selected_at=current, event_order=correction_order, undo_revision=expected_revision,
+    ))
+    timeline.selected_patient_id = previous.selected_patient_id
+    timeline.last_event_at = current
+    timeline.last_event_order = correction_order
+    timeline.revision += 1
+    timeline.updated_at = current
+    db.flush()
+    return _selection_projection(meeting.id, timeline)
 
 
 def _epoch_milliseconds(value: datetime) -> int:
@@ -195,6 +299,10 @@ def resolve_mdt_capture_interval(
     switches: list[PatientSwitch] = []
     start_ms, end_ms = _epoch_milliseconds(start_utc), _epoch_milliseconds(end_utc)
     for event in events:
+        if event.undone_at is not None:
+            expected_order += 1
+            previous_order, previous_time = event.event_order, _utc(event.selected_at)
+            continue
         event_time = _utc(event.selected_at)
         if event.event_order != expected_order:
             return _needs_assignment("timeline_event_gap")

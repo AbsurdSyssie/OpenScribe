@@ -14,7 +14,7 @@ from app.models import (
 from app.models_mdt_capture import MDTAudioReceipt, MDTSource
 from app.models_mdt_results import MDTTranscriptionResult
 from app.models_mdt_deletion import MDTContributionDeletion, MDTContributionErasedAudioRange
-from app.services.mdt_control import acquire_host_controller, transition_capture
+from app.services.mdt_control import transition_capture
 from app.services.mdt_capture import create_mdt_source
 from app.services.mdt_ingestion import accept_mdt_audio_chunk
 from app.services.mdt_rooms import create_mdt_meeting
@@ -47,9 +47,9 @@ def _make_accepted(db, make_user, make_stt_config, make_stt_selection, monkeypat
     make_stt_selection(config=config, actor=owner)
     room = create_mdt_meeting(db, owner, name="Synthetic worker room", meeting_date=date(2026, 12, 11))
     now = datetime.now(timezone.utc) + timedelta(seconds=10)
-    controller = acquire_host_controller(
-        db, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now,
+    from tests.mdt_capture_fixtures import open_room_with_selected_patient
+    controller, _patient_id = open_room_with_selected_patient(
+        db, owner=owner, room=room, now=now,
     )
     source = create_mdt_source(
         db, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],

@@ -4,6 +4,8 @@ import runpy
 from uuid import uuid4
 
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 from app.models import GeneratedDocument, Transcript, TranscriptVersion, utcnow
 from app.errors import AppError
@@ -27,6 +29,35 @@ def test_snapshot_migration_follows_assignments_and_has_safe_downgrade():
     assert "Cannot downgrade MDT source snapshots" in inspect.getsource(migration["downgrade"])
     downgrade = inspect.getsource(migration["downgrade"])
     assert "ACCESS EXCLUSIVE MODE" in downgrade
+
+
+def test_attribution_snapshot_migration_follows_review_workspace_and_is_guarded():
+    path = Path(__file__).parents[1] / "alembic/versions/mdt20261217f_snapshot_attribution.py"
+    migration = runpy.run_path(str(path))
+    assert migration["revision"] == "mdt20261217f"
+    assert migration["down_revision"] == "mdt20261217e"
+    downgrade = inspect.getsource(migration["downgrade"])
+    assert "attribution_encrypted IS NOT NULL" in downgrade
+    assert "attribution_revision <> 0" in downgrade
+
+
+def test_mdt_workflow_migrations_are_linear_and_f_is_the_head():
+    repo = Path(__file__).parents[1]
+    expected = [
+        ("mdt20261217a", "mdt20261212u"),
+        ("mdt20261217b", "mdt20261217a"),
+        ("mdt20261217c", "mdt20261217b"),
+        ("mdt20261217d", "mdt20261217c"),
+        ("mdt20261217e", "mdt20261217d"),
+        ("mdt20261217f", "mdt20261217e"),
+    ]
+    for revision, parent in expected:
+        path = next((repo / "alembic/versions").glob(f"{revision}_*.py"))
+        migration = runpy.run_path(str(path))
+        assert migration["revision"] == revision
+        assert migration["down_revision"] == parent
+    script = ScriptDirectory.from_config(Config(str(repo / "alembic.ini")))
+    assert script.get_heads() == ["mdt20261217f"]
 
 
 def test_generated_documents_have_exactly_one_root_bound_source():
@@ -209,13 +240,21 @@ def test_snapshot_materialization_encrypts_each_assigned_segment_and_keeps_trans
     payload = db_session.get(MDTPatientSnapshotPayload, segment.id)
     assert header is not None
     assert segment.assignment_revision == 1
+    assert header.attribution_style == "role"
+    assert segment.attribution_revision == 0
     assert is_encrypted_envelope(payload.payload_encrypted)
+    assert is_encrypted_envelope(payload.attribution_encrypted)
     assert speech not in payload.payload_encrypted
+    assert speech not in payload.attribution_encrypted
     restored = read_mdt_patient_source_snapshot(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
         meeting_id=room["meeting_id"], snapshot_id=snapshot["id"],
     )
     assert restored["text"] == speech
+    assert restored["attribution_style"] == "role"
+    assert restored["segments"][0]["attributions"] == [{
+        "start": 0, "end": len(speech), "role": None, "name": None,
+    }]
     from sqlalchemy import select, func
     before_empty = db_session.scalar(select(func.count()).select_from(MDTPatientSourceSnapshot))
     with pytest.raises(AppError) as empty_source:

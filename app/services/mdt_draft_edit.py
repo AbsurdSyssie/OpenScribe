@@ -80,20 +80,26 @@ def read_mdt_draft_for_edit(
 
 def update_mdt_draft_content(
     db: Session, *, owner: User, transcript_id: UUID, meeting_id: UUID,
-    patient_id: UUID, draft_id: UUID, controller_epoch: int,
+    patient_id: UUID, draft_id: UUID, controller_epoch: int | None,
     expected_updated_at: datetime, edited_output_text: str | None,
     sections: list[dict[str, str]] | None,
 ) -> dict[str, object]:
-    """Update one ready owner draft under room/controller/document locks."""
+    """Update a ready draft under either live control or a closed owner-only scope."""
     try:
-        assert_mdt_host_controller(
-            db, actor_user_id=owner.id, transcript_id=transcript_id,
-            meeting_id=meeting_id, controller_epoch=controller_epoch,
-        )
-        root = _review_scope(
-            db, transcript_id=transcript_id, meeting_id=meeting_id,
-            patient_id=patient_id, owner=owner, guest=None,
-        )
+        if controller_epoch is None:
+            root, meeting = _meeting_scope(db, owner=owner, transcript_id=transcript_id, lock=True)
+            if meeting.id != meeting_id or meeting.status != "closed" or root.retention_expires_at <= utcnow():
+                raise AppError(404, "mdt_room_not_found", "Closed meeting was not found")
+            assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+        else:
+            assert_mdt_host_controller(
+                db, actor_user_id=owner.id, transcript_id=transcript_id,
+                meeting_id=meeting_id, controller_epoch=controller_epoch,
+            )
+            root = _review_scope(
+                db, transcript_id=transcript_id, meeting_id=meeting_id,
+                patient_id=patient_id, owner=owner, guest=None,
+            )
         document = _draft_row(
             db, root=root, meeting_id=meeting_id, patient_id=patient_id,
             draft_id=draft_id, lock=True,
@@ -142,6 +148,7 @@ def update_mdt_draft_content(
         document.updated_at = max(
             utcnow(), saved_updated_at.astimezone(timezone.utc) + timedelta(microseconds=1),
         )
+        document.mdt_content_revision = int(document.mdt_content_revision or 1) + 1
         db.add(document)
         db.flush()
         saved_projection = _edit_projection(db, document=document)
@@ -149,26 +156,50 @@ def update_mdt_draft_content(
         # The initial assertion holds canonical owner/root/room/control locks.
         # Revalidate their freshness after document/content writes, immediately
         # before commit; the locked document cannot be overwritten concurrently.
-        assert_mdt_host_controller(
-            db, actor_user_id=owner.id, transcript_id=transcript_id,
-            meeting_id=meeting_id, controller_epoch=controller_epoch,
-        )
-        fresh_root, fresh_meeting = _meeting_scope(
-            db, owner=owner, transcript_id=transcript_id, lock=True,
-        )
-        current = utcnow()
-        control = db.scalar(select(MDTControlState).where(
-            MDTControlState.meeting_id == meeting_id,
-        ).execution_options(populate_existing=True))
-        if (fresh_meeting.id != meeting_id or fresh_meeting.status != "open"
-                or fresh_root.retention_expires_at <= current
-                or fresh_root.team_id != owner.team_id
-                or control is None or control.controller_epoch != controller_epoch
-                or control.host_lease_expires_at is None or control.host_lease_expires_at <= current):
-            raise AppError(409, "mdt_host_controller_stale", "Host control has expired or moved to another connection")
-        assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+        if controller_epoch is None:
+            fresh_root, fresh_meeting = _meeting_scope(
+                db, owner=owner, transcript_id=transcript_id, lock=True,
+            )
+            if (fresh_meeting.id != meeting_id or fresh_meeting.status != "closed"
+                    or fresh_root.retention_expires_at <= utcnow()
+                    or fresh_root.team_id != owner.team_id):
+                raise AppError(409, "mdt_closed_owner_scope_stale", "Closed meeting access has expired or changed")
+            assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+        else:
+            assert_mdt_host_controller(
+                db, actor_user_id=owner.id, transcript_id=transcript_id,
+                meeting_id=meeting_id, controller_epoch=controller_epoch,
+            )
+            fresh_root, fresh_meeting = _meeting_scope(
+                db, owner=owner, transcript_id=transcript_id, lock=True,
+            )
+            current = utcnow()
+            control = db.scalar(select(MDTControlState).where(
+                MDTControlState.meeting_id == meeting_id,
+            ).execution_options(populate_existing=True))
+            if (fresh_meeting.id != meeting_id or fresh_meeting.status != "open"
+                    or fresh_root.retention_expires_at <= current
+                    or fresh_root.team_id != owner.team_id
+                    or control is None or control.controller_epoch != controller_epoch
+                    or control.host_lease_expires_at is None or control.host_lease_expires_at <= current):
+                raise AppError(409, "mdt_host_controller_stale", "Host control has expired or moved to another connection")
+            assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
         db.commit()
         return saved_projection
     except Exception:
         db.rollback()
         raise
+
+
+def update_closed_mdt_draft_content(
+    db: Session, *, owner: User, transcript_id: UUID, meeting_id: UUID,
+    patient_id: UUID, draft_id: UUID, expected_updated_at: datetime,
+    edited_output_text: str | None, sections: list[dict[str, str]] | None,
+) -> dict[str, object]:
+    """Edit a closed-room draft without acquiring or simulating a live controller."""
+    return update_mdt_draft_content(
+        db, owner=owner, transcript_id=transcript_id, meeting_id=meeting_id,
+        patient_id=patient_id, draft_id=draft_id, controller_epoch=None,
+        expected_updated_at=expected_updated_at, edited_output_text=edited_output_text,
+        sections=sections,
+    )

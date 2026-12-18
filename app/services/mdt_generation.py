@@ -14,6 +14,8 @@ from app.models import (
 from app.models_mdt import MDTPatientAgendaEntry
 from app.models_mdt_control import MDTControlState
 from app.models_mdt_timeline import MDTSelectionTimeline
+from app.models_mdt_automation import MDTGenerationIntent
+from app.models_mdt_snapshots import MDTPatientSourceSnapshot
 from app.services.llm_backup import freeze_backup_selection
 from app.services.llm_checker_selection import freeze_hallucination_check_selection
 from app.services.llm_generation_provider import require_frozen_backup_matches, resolve_new_writing_provider
@@ -47,9 +49,13 @@ def queue_mdt_patient_draft(
     transcript_id: UUID,
     meeting_id: UUID,
     patient_id: UUID,
-    controller_epoch: int,
+    controller_epoch: int | None,
     template_id: UUID | None = None,
     request=None,
+    automatic_intent_id: UUID | None = None,
+    expected_switch_revision: int | None = None,
+    confirmed_incomplete: bool = False,
+    closed_owner_followup: bool = False,
 ) -> GeneratedDocument:
     """Accept one exact patient snapshot and queue its durable generation task.
 
@@ -61,17 +67,104 @@ def queue_mdt_patient_draft(
     dispatch_task_id = None
     document: GeneratedDocument | None = None
     try:
-        assert_mdt_host_controller(
-            db, actor_user_id=actor.id, transcript_id=transcript_id,
-            meeting_id=meeting_id, controller_epoch=controller_epoch,
-        )
+        intent = None
+        if controller_epoch is not None:
+            assert_mdt_host_controller(
+                db, actor_user_id=actor.id, transcript_id=transcript_id,
+                meeting_id=meeting_id, controller_epoch=controller_epoch,
+            )
+        elif automatic_intent_id is None and not (confirmed_incomplete and expected_switch_revision is not None) and not closed_owner_followup:
+            raise AppError(409, "mdt_generation_intent_required", "Automatic generation requires a server-issued intent")
         owner = db.scalar(select(User).where(User.id == actor.id).with_for_update()
                           .execution_options(populate_existing=True))
         if owner is None or owner.is_system_admin or owner.team_id is None:
             raise AppError(404, "mdt_room_not_found", "Meeting was not found")
         root, meeting = _meeting_scope(db, owner=owner, transcript_id=transcript_id, lock=True)
-        if (root.owner_user_id != owner.id or root.team_id != owner.team_id
-                or meeting.id != meeting_id or meeting.status != "open"):
+        if confirmed_incomplete:
+            if ((controller_epoch is None and not closed_owner_followup)
+                    or expected_switch_revision is None):
+                raise AppError(409, "mdt_incomplete_confirmation_required", "Host confirmation is required")
+            intent = db.scalar(select(MDTGenerationIntent).where(
+                MDTGenerationIntent.meeting_id == meeting_id,
+                MDTGenerationIntent.patient_id == patient_id,
+                MDTGenerationIntent.switch_revision == expected_switch_revision,
+                MDTGenerationIntent.state.in_(("held", "pending", "waiting") if closed_owner_followup else ("held",)),
+            ).with_for_update().execution_options(populate_existing=True))
+            from app.services.mdt_generation_automation import patient_transcription_completeness
+            incomplete_reason = patient_transcription_completeness(
+                db, meeting_id=meeting_id, patient_id=patient_id,
+            )
+            if incomplete_reason is None:
+                raise AppError(409, "mdt_incomplete_generation_unavailable", "Incomplete draft generation is unavailable")
+            if intent is None:
+                if not closed_owner_followup:
+                    raise AppError(409, "mdt_incomplete_generation_unavailable", "Incomplete draft generation is unavailable")
+                # Before the scheduler classifies a final failed receipt, the
+                # host may still explicitly confirm a closed-room partial draft.
+                # Bind that confirmation to an actual, uncorrected patient event.
+                from app.models_mdt_timeline import MDTPatientSwitchEvent
+                matching_switch = db.scalar(select(MDTPatientSwitchEvent.id).where(
+                    MDTPatientSwitchEvent.meeting_id == meeting_id,
+                    MDTPatientSwitchEvent.event_order == expected_switch_revision,
+                    MDTPatientSwitchEvent.selected_patient_id == patient_id,
+                    MDTPatientSwitchEvent.undone_at.is_(None),
+                ))
+                if matching_switch is None:
+                    raise AppError(409, "mdt_incomplete_generation_unavailable", "Incomplete draft generation is unavailable")
+                current_intent = db.scalar(select(MDTGenerationIntent).where(
+                    MDTGenerationIntent.meeting_id == meeting_id,
+                    MDTGenerationIntent.patient_id == patient_id,
+                    MDTGenerationIntent.switch_revision == expected_switch_revision,
+                ).with_for_update().execution_options(populate_existing=True))
+                if current_intent is not None:
+                    raise AppError(409, "mdt_incomplete_generation_unavailable", "Incomplete draft generation is unavailable")
+                now = utcnow()
+                intent = MDTGenerationIntent(
+                    id=uuid4(), meeting_id=meeting_id, patient_id=patient_id,
+                    switch_revision=expected_switch_revision,
+                    capture_interval_order=expected_switch_revision, due_at=now,
+                    state="pending", reason=None, created_at=now, updated_at=now,
+                )
+                db.add(intent)
+                db.flush()
+                automatic_intent_id = intent.id
+            else:
+                if intent.state == "held":
+                    if intent.reason in {"failed_transcription", "transcription_unresolved"}:
+                        pass
+                    elif intent.reason == "draft_generation_failed":
+                        failed_partial = db.get(GeneratedDocument, intent.draft_id) if intent.draft_id else None
+                        if (failed_partial is None
+                                or failed_partial.status is not GeneratedDocumentStatus.failed
+                                or (failed_partial.generation_snapshot_json or {}).get("mdt_generation_warning")
+                                    != "partial_transcription_confirmed"):
+                            raise AppError(409, "mdt_incomplete_generation_unavailable", "Incomplete draft generation is unavailable")
+                    else:
+                        raise AppError(409, "mdt_incomplete_generation_unavailable", "Incomplete draft generation is unavailable")
+                automatic_intent_id = intent.id
+        if automatic_intent_id is not None:
+            intent = db.scalar(select(MDTGenerationIntent).where(
+                MDTGenerationIntent.id == automatic_intent_id,
+                MDTGenerationIntent.meeting_id == meeting_id,
+                MDTGenerationIntent.patient_id == patient_id,
+            ).with_for_update().execution_options(populate_existing=True))
+            allowed_states = {"pending", "waiting"} | ({"held"} if confirmed_incomplete else set())
+            if (intent is None or intent.state not in allowed_states
+                    or (intent.due_at > utcnow() and not confirmed_incomplete)):
+                raise AppError(409, "mdt_generation_intent_stale", "Automatic generation intent is no longer eligible")
+        from app.services.mdt_generation_automation import patient_transcription_completeness
+        incomplete_reason = patient_transcription_completeness(
+            db, meeting_id=meeting_id, patient_id=patient_id,
+        )
+        if incomplete_reason is not None and not confirmed_incomplete:
+            raise AppError(
+                409, "mdt_transcription_incomplete",
+                "Resolve the patient's transcription or confirm an incomplete draft",
+            )
+        if (root.owner_user_id != owner.id or root.team_id != owner.team_id or meeting.id != meeting_id
+                or (closed_owner_followup and (meeting.status != "closed" or controller_epoch is not None
+                                               or (intent is not None and not confirmed_incomplete)))
+                or (not closed_owner_followup and meeting.status != "open" and intent is None)):
             raise AppError(404, "mdt_room_not_found", "Meeting was not found")
         assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
         # Same order as MDT intake: after owner/root/room locks, acquire Team
@@ -82,6 +175,7 @@ def queue_mdt_patient_draft(
             effective = resolve_effective_mdt_template(
                 db, actor_user_id=owner.id, transcript_id=transcript_id,
                 meeting_id=meeting_id, patient_id=patient_id,
+                allow_closed_owner_followup=closed_owner_followup,
             )
             template = effective.template
             template_version = effective.version
@@ -98,7 +192,37 @@ def queue_mdt_patient_draft(
         snapshot = create_mdt_patient_source_snapshot(
             db, actor_user_id=owner.id, transcript_id=root.id,
             meeting_id=meeting.id, patient_id=patient_id,
+            automatic_intent_id=automatic_intent_id,
+            allow_incomplete=confirmed_incomplete,
         )
+        if intent is not None:
+            existing = db.scalar(select(GeneratedDocument).join(
+                MDTPatientSourceSnapshot,
+                MDTPatientSourceSnapshot.id == GeneratedDocument.mdt_patient_source_snapshot_id,
+            ).where(
+                GeneratedDocument.owner_user_id == owner.id,
+                GeneratedDocument.transcript_id == root.id,
+                GeneratedDocument.template_version_id == template_version.id,
+                GeneratedDocument.status.in_((GeneratedDocumentStatus.queued,
+                                               GeneratedDocumentStatus.processing,
+                                               GeneratedDocumentStatus.ready)),
+                MDTPatientSourceSnapshot.meeting_id == meeting.id,
+                MDTPatientSourceSnapshot.patient_id == patient_id,
+                MDTPatientSourceSnapshot.source_fingerprint == snapshot["source_fingerprint"],
+            ).order_by(GeneratedDocument.created_at.desc()).limit(1))
+            if (existing is not None
+                    and bool((existing.generation_snapshot_json or {}).get("mdt_generation_warning"))
+                    != confirmed_incomplete):
+                existing = None
+            if existing is not None:
+                new_snapshot = db.get(MDTPatientSourceSnapshot, snapshot["id"])
+                if new_snapshot is not None:
+                    db.delete(new_snapshot)
+                intent.state = "completed"
+                intent.reason = "deduplicated"
+                intent.draft_id = existing.id
+                intent.updated_at = utcnow()
+                return existing
         document_id = uuid4()
         document = GeneratedDocument(
             id=document_id,
@@ -121,6 +245,7 @@ def queue_mdt_patient_draft(
                     _note_generation_options_for_user(db, user_id=owner.id),
                 GENERATION_WAIT_FOR_TRANSCRIPT_SNAPSHOT_KEY: False,
                 "mdt_patient_source_fingerprint": snapshot["source_fingerprint"],
+                **({"mdt_generation_warning": "partial_transcription_confirmed"} if confirmed_incomplete else {}),
                 **({"submitted_template_config": template_config.model_dump(mode="json")}
                    if template_config is not None else {}),
             },
@@ -172,10 +297,30 @@ def queue_mdt_patient_draft(
         )
         # Last lease/retention check runs after provider/quota, source and
         # document locks and immediately before the transaction is committed.
-        assert_mdt_host_controller(
-            db, actor_user_id=owner.id, transcript_id=root.id,
-            meeting_id=meeting.id, controller_epoch=controller_epoch,
-        )
+        if controller_epoch is not None:
+            assert_mdt_host_controller(
+                db, actor_user_id=owner.id, transcript_id=root.id,
+                meeting_id=meeting.id, controller_epoch=controller_epoch,
+            )
+        elif closed_owner_followup:
+            current_root, current_meeting = _meeting_scope(db, owner=owner, transcript_id=root.id, lock=True)
+            if (current_meeting.id != meeting.id or current_meeting.status != "closed"
+                    or current_root.team_id != owner.team_id or current_root.retention_expires_at <= utcnow()):
+                raise AppError(409, "mdt_closed_owner_scope_stale", "Closed meeting access has expired or changed")
+            assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+        if automatic_intent_id is not None:
+            intent = db.scalar(select(MDTGenerationIntent).where(
+                MDTGenerationIntent.id == automatic_intent_id,
+                MDTGenerationIntent.meeting_id == meeting.id,
+            ).with_for_update().execution_options(populate_existing=True))
+            allowed_states = {"pending", "waiting"} | ({"held"} if confirmed_incomplete else set())
+            if intent is None or intent.state not in allowed_states:
+                raise AppError(409, "mdt_generation_intent_stale", "Automatic generation intent is no longer eligible")
+            intent.state = "claimed"
+            intent.reason = "partial_transcription_confirmed" if confirmed_incomplete else None
+            intent.draft_id = document.id
+            intent.claimed_at = utcnow()
+            intent.updated_at = intent.claimed_at
         if root.retention_expires_at <= utcnow():
             raise AppError(404, "mdt_room_not_found", "Meeting was not found")
         _record_generation_usage_event(
@@ -305,7 +450,12 @@ def queue_mdt_all_patient_drafts(
             eligible.append((patient, template, version))
 
         viable: list[tuple[MDTPatientAgendaEntry, object, object, dict[str, object]]] = []
+        from app.services.mdt_generation_automation import patient_transcription_completeness
         for patient, template, template_version in eligible:
+            if (patient_transcription_completeness(
+                    db, meeting_id=meeting.id, patient_id=patient.id) is not None):
+                skipped.append({"patient_id": patient.id, "reason": "transcription_incomplete"})
+                continue
             try:
                 snapshot = create_mdt_patient_source_snapshot(
                     db, actor_user_id=owner.id, transcript_id=root.id,

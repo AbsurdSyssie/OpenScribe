@@ -7,10 +7,19 @@ from uuid import uuid4
 
 import pytest
 
-from app.models import LegalDocumentKind, MDTMeeting, ScribeTermsAcceptance, TeamRole, Transcript
+from app.models import (
+    AttemptOutcome, GeneratedDocument, GeneratedDocumentStatus, LegalDocumentKind,
+    MDTMeeting, ScribeTermsAcceptance, TeamRole, Transcript, utcnow,
+)
+from app.models_mdt_control import MDTControlState
+from app.services.mdt_assignments import reassign_mdt_text_range
+from app.services.mdt_results import persist_mdt_transcription_result
+from app.services.mdt_snapshots import create_mdt_patient_source_snapshot
+from app.services.quotas import settle_provider_attempt_audio
+from app.services.templates import set_generated_document_text
 from tests.test_csrf_browser import live_server, playwright_sync
 from tests.test_legal_content import _publish
-from tests.test_mdt_draft_review import _draft
+from tests.test_mdt_results import _accepted_receipt, _persist_args
 
 
 pytestmark = pytest.mark.real_db_connections
@@ -113,34 +122,124 @@ def test_host_and_guest_following_are_independent_in_real_browser(
             assert host_page.locator("#meeting-count").inner_text() == "1 meeting"
             open_meeting.get_by_role("button", name="Synthetic browser MDT", exact=True).click()
             host_page.locator("#meeting-detail").wait_for(state="visible")
+            assert host_page.locator("#meeting-state").inner_text() == "Preparing"
 
-            add_patient = host_page.locator("#add-patient-details > summary")
+            add_patient = host_page.get_by_role("button", name="Add patient", exact=True)
             assert host_page.locator("#patient-name").is_hidden()
             add_patient.click()
+            form = host_page.locator("#agenda-list #patient-form")
+            assert form.is_visible()
+            assert host_page.locator("#patient-name").evaluate("field => field === document.activeElement")
+            host_page.locator("#hospital-id").fill("Discard me")
+            host_page.keyboard.press("Escape")
+            assert form.is_hidden()
+            assert host_page.locator("#agenda-empty").is_visible()
             for index, name in enumerate(
                 ("Synthetic Patient One", "Synthetic Patient Two", "Synthetic Patient Three", "Synthetic Patient Four"), 1
             ):
+                add_patient.click()
+                assert host_page.locator("#hospital-id").input_value() == ""
                 host_page.locator("#patient-name").fill(name)
                 host_page.locator("#hospital-id").fill(f"DEMO-{index:03}")
                 host_page.locator("#add-patient").click()
                 host_page.locator("#agenda-list").get_by_text(name, exact=True).wait_for()
             add_patient.click()
+            if target:
+                form.locator("#patient-name").focus()
+                host_page.locator("#host-panel-agenda").screenshot(path=str(target / "agenda.png"))
+                host_page.set_viewport_size({"width": 390, "height": 844})
+                assert host_page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+                host_page.locator("#patient-row").screenshot(path=str(target / "agenda-mobile.png"), animations="disabled")
+                host_page.set_viewport_size({"width": 1440, "height": 960})
+            form.locator("#patient-name").press("Enter")
+            unnamed = host_page.locator("#agenda-list [data-patient-id]").filter(has_text="Patient 5")
+            unnamed.get_by_role("button", name="Edit Patient 5").click()
+            assert host_page.locator("#agenda-list .edit-fields input").first.input_value() == ""
+            host_page.locator("#agenda-list .edit-fields input").first.fill("Synthetic Fifth")
+            host_page.get_by_role("button", name="Save changes", exact=True).click()
+            host_page.get_by_role("button", name="Edit Synthetic Fifth").click()
+            host_page.locator("#agenda-list .edit-fields input").first.fill("")
+            host_page.get_by_role("button", name="Save changes", exact=True).click()
+            unnamed.get_by_role("button", name="Edit Patient 5").wait_for()
             assert host_page.locator("#patient-name").is_hidden()
+            host_page.locator("#open-meeting").click()
+            host_page.get_by_role("button", name="Host control connected").wait_for()
+            assert host_page.locator("#meeting-state").inner_text() == "Open"
             meeting_id = UUID(host_page.locator("#mdt-host-app").get_attribute("data-meeting-id"))
-            transcript_id = db_session.get(MDTMeeting, meeting_id).transcript_id
-            stored_expiry = db_session.get(Transcript, transcript_id).retention_expires_at
+            opened_meeting = db_session.get(MDTMeeting, meeting_id)
+            assert opened_meeting.is_new_room is False and opened_meeting.opened_at is not None
+            transcript_id = opened_meeting.transcript_id
+            opened_root = db_session.get(Transcript, transcript_id)
+            assert opened_root.retention_days_applied == host.team.default_retention_days
+            stored_expiry = opened_root.retention_expires_at
             patient_ids = host_page.locator("#agenda-list [data-patient-id]").evaluate_all(
                 "rows => rows.map(row => row.dataset.patientId)"
             )
+            # Materialize the seeded drafts from a real, assigned synthetic
+            # result. Review projections intentionally fail closed for a
+            # snapshot whose source payload or attribution cannot be verified.
+            control = db_session.query(MDTControlState).filter_by(meeting_id=meeting_id).one()
+            room_keys = {"transcript_id": transcript_id, "meeting_id": meeting_id}
+            source_room, source, receipt, job, attempt = _accepted_receipt(
+                db_session, host, room=room_keys,
+            )
+            speech = "Synthetic assigned browser source."
+            result, _ = persist_mdt_transcription_result(
+                db_session, **_persist_args(source_room, source, receipt, job, result=speech),
+            )
+            settle_provider_attempt_audio(
+                db_session, attempt_id=attempt.id,
+                measured_audio_seconds=attempt.measured_audio_seconds,
+                outcome=AttemptOutcome.succeeded,
+            )
+            reassign_mdt_text_range(
+                db_session, actor_user_id=host.id, transcript_id=transcript_id,
+                meeting_id=meeting_id, result_id=result.id,
+                controller_epoch=control.controller_epoch, start=0, end=len(speech),
+                new_label=UUID(patient_ids[0]), expected_revision=0,
+            )
             for version, body in ((1, "Synthetic saved draft version one"), (2, "Synthetic saved draft version two")):
-                _draft(
-                    db_session, host,
-                    {"transcript_id": transcript_id, "meeting_id": meeting_id},
-                    UUID(patient_ids[0]), version, body,
+                snapshot = create_mdt_patient_source_snapshot(
+                    db_session, actor_user_id=host.id, transcript_id=transcript_id,
+                    meeting_id=meeting_id, patient_id=UUID(patient_ids[0]),
                 )
+                root = db_session.get(Transcript, transcript_id)
+                document = GeneratedDocument(
+                    id=uuid4(), owner_user_id=host.id, team_id=host.team_id,
+                    transcript_id=transcript_id,
+                    mdt_patient_source_snapshot_id=snapshot["id"],
+                    source_template_name="Synthetic template", title="Synthetic draft",
+                    status=GeneratedDocumentStatus.ready,
+                    retention_expires_at=root.retention_expires_at, completed_at=utcnow(),
+                    prompt_snapshot_text="Synthetic private prompt",
+                )
+                set_generated_document_text(
+                    db_session, document=document,
+                    field="original_output_text_encrypted", plaintext=body,
+                )
+                set_generated_document_text(
+                    db_session, document=document,
+                    field="edited_output_text_encrypted", plaintext="",
+                )
+                db_session.add(document)
             db_session.commit()
+            draft_list_path = (
+                f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}/patients/{patient_ids[0]}/drafts"
+            )
+            draft_list = host_page.evaluate(
+                """async (path) => {
+                  const response = await fetch(path, { credentials: "same-origin" });
+                  return { status: response.status, body: await response.json() };
+                }""",
+                draft_list_path,
+            )
+            error = draft_list["body"].get("error", {})
+            assert draft_list["status"] == 200, {
+                "status": draft_list["status"], "code": error.get("code"),
+                "message": error.get("message"),
+            }
+            assert [row["version"] for row in draft_list["body"]["items"]] == [2, 1]
 
-            host_page.locator("#connect-host").click()
             host_page.get_by_role("button", name="Host control connected").wait_for()
             assert host_page.locator("#discussion-patient-name").inner_text() in {
                 "General discussion", "Discussion selection unavailable",
@@ -158,7 +257,9 @@ def test_host_and_guest_following_are_independent_in_real_browser(
                 assert host_page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
                 host_page.screenshot(path=str(target / "mdt-host-mobile.png"), full_page=True, animations="disabled")
                 host_page.set_viewport_size({"width": 1440, "height": 960})
-            host_page.locator("#agenda-list [data-patient-id]").first.get_by_role("button", name="Drafts").click()
+            host_page.locator("#agenda-list [data-patient-id]").first.get_by_role(
+                "button", name="View drafts for Synthetic Patient One",
+            ).click()
             host_page.locator("#mdt-host-drafts [data-draft-output]").get_by_text(
                 "Synthetic saved draft version two", exact=True,
             ).wait_for()
@@ -173,10 +274,16 @@ def test_host_and_guest_following_are_independent_in_real_browser(
             invitation.wait_for(state="visible")
             invite_url = invitation.input_value()
             assert invite_url.startswith(live_server + "/mdt/join#")
+            invitation_pin = host_page.locator("#invite-pin").input_value()
+            assert len(invitation_pin) == 6 and invitation_pin.isdigit()
 
             guest_context = browser.new_context(viewport={"width": 1440, "height": 960})
             guest_page = guest_context.new_page()
             guest_page.goto(invite_url)
+            guest_page.locator("#invitation-pin").fill(invitation_pin)
+            guest_page.locator("#join-button").click()
+            guest_page.locator("#guest-role").wait_for(state="visible")
+            guest_page.locator("#guest-role").select_option(label="GP")
             guest_page.locator("#display-name").fill("Synthetic Guest")
             guest_page.locator("#join-button").click()
             guest_page.locator("#waiting-panel").wait_for(state="visible")
@@ -188,6 +295,7 @@ def test_host_and_guest_following_are_independent_in_real_browser(
             guest_page.locator("#room-panel").wait_for(state="visible")
             guest_page.locator("#discussion-name").get_by_text("Synthetic Patient One", exact=True).wait_for()
 
+            guest_page.locator("#agenda").get_by_text("Patient 5", exact=True).wait_for()
             guest_page.locator("#agenda").get_by_role("button", name="View saved note").nth(1).click()
             guest_page.locator("#draft-review-heading").get_by_text("Drafts for Synthetic Patient Two", exact=True).wait_for()
             assert guest_page.locator("#view-mode-label").inner_text() == "VIEWING INDEPENDENTLY"

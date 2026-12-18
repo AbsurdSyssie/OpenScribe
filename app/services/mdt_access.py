@@ -22,7 +22,7 @@ from app.services.content_crypto import (
 )
 from app.services.mdt_rooms import _decrypt as _decrypt_mdt, _meeting_scope
 
-INVITATION_MAX_TTL = timedelta(hours=1)
+INVITATION_MAX_TTL = timedelta(days=36500)
 ROOM_CREDENTIAL_MAX_TTL = timedelta(hours=12)
 MDT_MAX_PARTICIPANT_PAGE_SIZE = 100
 TOKEN_BYTES = 32
@@ -84,9 +84,20 @@ def _assert_transfer_open(db: Session, owner_user_id: UUID) -> None:
 
 @dataclass(frozen=True)
 class InvitationGrant:
+    invitation_id: UUID
     selector: str
     token: str = field(repr=False)
     expires_at: datetime
+    pin: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class InvitationProjection:
+    invitation_id: UUID
+    selector: str
+    token: str = field(repr=False)
+    expires_at: datetime
+    pin: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -102,6 +113,9 @@ class WaitingProjection:
     waiting_entry_id: UUID
     display_name: str
     created_at: datetime
+    role_id: UUID | None = None
+    role: str | None = None
+    optional_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +124,9 @@ class ParticipantProjection:
     display_name: str
     state: str
     created_at: datetime
+    role_id: UUID | None = None
+    role: str | None = None
+    optional_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,21 +157,84 @@ class AuthorizedWaiting:
     expires_at: datetime
 
 
+def _create_invitation(db: Session, *, owner_id: UUID, root: Transcript, meeting: MDTMeeting,
+                       expires_at: datetime | None, require_pin: bool,
+                       now: datetime) -> InvitationGrant:
+    if type(require_pin) is not bool:
+        raise AppError(422, "mdt_invitation_pin_invalid", "PIN setting is invalid")
+    expiry = _cap_expiry(expires_at, root_expiry=root.retention_expires_at, now=now,
+                         maximum=INVITATION_MAX_TTL)
+    # The room row is locked by callers, so rotation and the active-link
+    # uniqueness rule serialize across workers.
+    active = db.scalars(select(MDTInvitation).where(
+        MDTInvitation.meeting_id == meeting.id, MDTInvitation.status == "active",
+    ).with_for_update().execution_options(populate_existing=True)).all()
+    for old in active:
+        old.status, old.revoked_at = "revoked", now
+    selector, token, row_id = _selector(), _opaque(), uuid4()
+    pin = f"{secrets.randbelow(1_000_000):06d}" if require_pin else None
+    row = MDTInvitation(
+        id=row_id, meeting_id=meeting.id, team_id_at_issue=root.team_id,
+        selector=selector, token_digest=_digest(db, owner_id, "mdt-invitation", token),
+        token_encrypted=encrypt_text_for_owner(
+            db, owner_user_id=owner_id, table="mdt_invitations", field="token_encrypted",
+            record_id=row_id, plaintext=token,
+        ),
+        require_pin=require_pin,
+        pin_digest=_digest(db, owner_id, "mdt-invitation-pin", pin) if pin else None,
+        pin_encrypted=(encrypt_text_for_owner(
+            db, owner_user_id=owner_id, table="mdt_invitations", field="pin_encrypted",
+            record_id=row_id, plaintext=pin,
+        ) if pin else None),
+        status="active", expires_at=expiry, created_at=now,
+    )
+    db.add(row)
+    db.flush()
+    return InvitationGrant(row_id, selector, token, expiry, pin)
+
+
+def create_initial_invitation(db: Session, *, owner_id: UUID, meeting: MDTMeeting,
+                              root: Transcript, require_pin: bool = True,
+                              now: datetime | None = None) -> InvitationGrant:
+    """Create the reusable advance link during room setup."""
+    current = now or _now()
+    if meeting.transcript_id != root.id or root.owner_user_id != owner_id:
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    return _create_invitation(db, owner_id=owner_id, root=root, meeting=meeting,
+                              expires_at=None, require_pin=require_pin, now=current)
+
+
 def create_invitation(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
                       meeting_id: UUID, expires_at: datetime | None = None,
+                      require_pin: bool = False,
                       now: datetime | None = None) -> InvitationGrant:
     root, meeting, now = _lock_room(db, transcript_id=transcript_id, meeting_id=meeting_id, now=now)
     if root.owner_user_id != actor_user_id:
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
     _assert_transfer_open(db, root.owner_user_id)
-    expiry = _cap_expiry(expires_at, root_expiry=root.retention_expires_at, now=now, maximum=INVITATION_MAX_TTL)
-    selector, token, row_id = _selector(), _opaque(), uuid4()
-    db.add(MDTInvitation(id=row_id, meeting_id=meeting.id, team_id_at_issue=root.team_id,
-                         selector=selector,
-                         token_digest=_digest(db, root.owner_user_id, "mdt-invitation", token),
-                         status="active", expires_at=expiry, created_at=now))
-    db.flush()
-    return InvitationGrant(selector, token, expiry)
+    return _create_invitation(db, owner_id=root.owner_user_id, root=root, meeting=meeting,
+                              expires_at=expires_at, require_pin=require_pin, now=now)
+
+
+def read_active_invitation(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
+                           meeting_id: UUID, now: datetime | None = None) -> InvitationProjection:
+    root, meeting, current = _lock_room(db, transcript_id=transcript_id, meeting_id=meeting_id, now=now)
+    if root.owner_user_id != actor_user_id:
+        raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    row = db.scalar(select(MDTInvitation).where(
+        MDTInvitation.meeting_id == meeting.id, MDTInvitation.status == "active",
+        MDTInvitation.expires_at > current,
+    ).with_for_update().execution_options(populate_existing=True))
+    if row is None or not row.token_encrypted:
+        raise AppError(404, "mdt_invitation_not_found", "No active invitation is available")
+    token = _decrypt_mdt(db, owner_id=actor_user_id, table="mdt_invitations",
+                         field="token_encrypted", record_id=row.id, stored=row.token_encrypted)
+    pin = (_decrypt_mdt(db, owner_id=actor_user_id, table="mdt_invitations",
+                        field="pin_encrypted", record_id=row.id, stored=row.pin_encrypted)
+           if row.require_pin and row.pin_encrypted else None)
+    if not token or (row.require_pin and not pin):
+        raise AppError(500, "mdt_invitation_unavailable", "Invitation details are unavailable")
+    return InvitationProjection(row.id, row.selector, token, row.expires_at, pin)
 
 
 def revoke_invitation(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
@@ -173,8 +253,29 @@ def revoke_invitation(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
         db.flush()
 
 
+def reconcile_invitation_expiry(db: Session, *, meeting_id: UUID,
+                                root_expiry: datetime, now: datetime | None = None) -> None:
+    """Cap active links and credentials to the current transcript root."""
+    current = now or _now()
+    invitation = db.scalar(select(MDTInvitation).where(
+        MDTInvitation.meeting_id == meeting_id, MDTInvitation.status == "active",
+    ).with_for_update().execution_options(populate_existing=True))
+    if invitation is not None and invitation.expires_at > root_expiry:
+        invitation.expires_at = root_expiry
+    credentials = db.scalars(select(MDTRoomCredential).where(
+        MDTRoomCredential.meeting_id == meeting_id, MDTRoomCredential.revoked_at.is_(None),
+        MDTRoomCredential.expires_at > root_expiry,
+    ).with_for_update().execution_options(populate_existing=True)).all()
+    for credential in credentials:
+        credential.expires_at = root_expiry
+        if root_expiry <= current:
+            credential.revoked_at = current
+    db.flush()
+
+
 def enter_waiting_room(db: Session, *, invitation_selector: str, invitation_token: str,
-                       browser_binding: str, display_name: str,
+                       browser_binding: str, display_name: str | None = None,
+                       role_id: UUID | None = None, pin: str | None = None,
                        now: datetime | None = None) -> WaitingGrant:
     _validate_browser_binding(browser_binding)
     invitation_hint = db.scalar(select(MDTInvitation).where(MDTInvitation.selector == invitation_selector))
@@ -196,18 +297,44 @@ def enter_waiting_room(db: Session, *, invitation_selector: str, invitation_toke
             or invitation.expires_at > root.retention_expires_at
             or not secrets.compare_digest(presented, invitation.token_digest)):
         raise AppError(404, "mdt_invitation_invalid", "Invitation is invalid or expired")
+    _verify_invitation_pin(db, owner_id=root.owner_user_id, invitation=invitation, pin=pin)
+    from app.models_mdt_roles import MDTMeetingRole
+    has_any_roles = db.scalar(select(MDTMeetingRole.id).where(
+        MDTMeetingRole.meeting_id == meeting.id,
+    ).limit(1)) is not None
+    has_enabled_roles = db.scalar(select(MDTMeetingRole.id).where(
+        MDTMeetingRole.meeting_id == meeting.id, MDTMeetingRole.enabled.is_(True),
+    ).limit(1)) is not None
+    if has_any_roles and not has_enabled_roles:
+        raise AppError(409, "mdt_role_unavailable", "The host has not enabled a meeting role")
+    if has_any_roles:
+        role = db.scalar(select(MDTMeetingRole).where(
+            MDTMeetingRole.meeting_id == meeting.id, MDTMeetingRole.id == role_id,
+            MDTMeetingRole.enabled.is_(True),
+        )) if role_id else None
+        if role is None:
+            raise AppError(422, "mdt_role_invalid", "Choose a meeting role")
+    elif role_id is not None:
+        raise AppError(422, "mdt_role_invalid", "Choose a meeting role")
     label = display_name.strip() if isinstance(display_name, str) else ""
-    if not label or len(label) > 120:
-        raise AppError(422, "mdt_display_name_invalid", "Display name must contain 1 to 120 characters")
+    if len(label) > 120:
+        raise AppError(422, "mdt_display_name_invalid", "Name must be 120 characters or fewer")
+    if not has_any_roles and not label:
+        raise AppError(422, "mdt_display_name_invalid", "Name is required for this meeting")
     entry_id = uuid4()
     entry = MDTWaitingEntry(id=entry_id, meeting_id=meeting.id,
-                            display_name_encrypted=encrypt_text_for_owner(
+                            role_id=role_id,
+                            display_name_encrypted=(encrypt_text_for_owner(
                                 db, owner_user_id=root.owner_user_id, table="mdt_waiting_entries",
-                                field="display_name", record_id=entry_id, plaintext=label),
+                                field="display_name", record_id=entry_id, plaintext=label)
+                                if label else None),
                             status="waiting", created_at=now, updated_at=now)
     db.add(entry)
     db.flush()
-    invitation.status, invitation.revoked_at = "revoked", now
+    # Grants issued before reusable invitations were introduced remain
+    # single-use; only newly issued owner-encrypted links are reusable.
+    if invitation.token_encrypted is None:
+        invitation.status, invitation.revoked_at = "revoked", now
     selector, token = _selector(), _opaque()
     expiry = min(root.retention_expires_at, now + ROOM_CREDENTIAL_MAX_TTL)
     credential = MDTRoomCredential(
@@ -221,6 +348,52 @@ def enter_waiting_room(db: Session, *, invitation_selector: str, invitation_toke
     return WaitingGrant(entry_id, selector, token, expiry)
 
 
+def _verify_invitation_pin(db: Session, *, owner_id: UUID, invitation: MDTInvitation,
+                           pin: str | None) -> None:
+    if not invitation.require_pin:
+        return
+    if not isinstance(pin, str) or len(pin) != 6 or not pin.isdigit() or not invitation.pin_digest:
+        raise AppError(403, "mdt_invitation_pin_invalid", "Invitation PIN is invalid")
+    presented = _digest(db, owner_id, "mdt-invitation-pin", pin, existing=True)
+    if not secrets.compare_digest(presented, invitation.pin_digest):
+        raise AppError(403, "mdt_invitation_pin_invalid", "Invitation PIN is invalid")
+
+
+def verify_invitation_prejoin(db: Session, *, transcript_id: UUID, meeting_id: UUID,
+                              invitation_selector: str, invitation_token: str,
+                              pin: str | None = None, now: datetime | None = None) -> dict[str, object]:
+    """Verify an invite before showing only non-clinical meeting details."""
+    hint = db.scalar(select(MDTInvitation).where(MDTInvitation.selector == invitation_selector))
+    meeting_hint = db.get(MDTMeeting, hint.meeting_id) if hint else None
+    if hint is None or meeting_hint is None:
+        raise AppError(404, "mdt_invitation_invalid", "Invitation is invalid or expired")
+    root, meeting, current = _lock_room(db, transcript_id=transcript_id, meeting_id=meeting_id, now=now)
+    if meeting_hint.id != meeting.id:
+        raise AppError(404, "mdt_invitation_invalid", "Invitation is invalid or expired")
+    invitation = db.scalar(select(MDTInvitation).where(MDTInvitation.id == hint.id)
+                            .with_for_update().execution_options(populate_existing=True))
+    token_digest = _digest(db, root.owner_user_id, "mdt-invitation", invitation_token, existing=True)
+    if (invitation is None or invitation.status != "active" or invitation.expires_at <= current
+            or invitation.team_id_at_issue != root.team_id
+            or invitation.expires_at > root.retention_expires_at
+            or not secrets.compare_digest(token_digest, invitation.token_digest)):
+        raise AppError(404, "mdt_invitation_invalid", "Invitation is invalid or expired")
+    _verify_invitation_pin(db, owner_id=root.owner_user_id, invitation=invitation, pin=pin)
+    from app.services.mdt_roles import list_roles
+    roles = list_roles(db, owner_id=root.owner_user_id, meeting_id=meeting.id)
+    all_roles = list_roles(db, owner_id=root.owner_user_id, meeting_id=meeting.id, include_disabled=True)
+    if all_roles and not roles:
+        raise AppError(409, "mdt_role_unavailable", "The host has not enabled a meeting role")
+    return {
+        "meeting_id": meeting.id,
+        "meeting_name": _decrypt_mdt(db, owner_id=root.owner_user_id, table="mdt_meetings",
+            field="name_encrypted", record_id=meeting.id, stored=meeting.name_encrypted),
+        "meeting_date": _decrypt_mdt(db, owner_id=root.owner_user_id, table="mdt_meetings",
+            field="date_encrypted", record_id=meeting.id, stored=meeting.date_encrypted),
+        "roles": roles,
+    }
+
+
 def list_waiting_entries(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
                          meeting_id: UUID, now: datetime | None = None) -> list[WaitingProjection]:
     root, meeting, _now_after_lock = _lock_room(db, transcript_id=transcript_id, meeting_id=meeting_id, now=now)
@@ -229,9 +402,21 @@ def list_waiting_entries(db: Session, *, actor_user_id: UUID, transcript_id: UUI
     rows = db.scalars(select(MDTWaitingEntry).where(
         MDTWaitingEntry.meeting_id == meeting.id, MDTWaitingEntry.status == "waiting"
     ).order_by(MDTWaitingEntry.created_at, MDTWaitingEntry.id)).all()
-    return [WaitingProjection(row.id, _decrypt_mdt(
-        db, owner_id=root.owner_user_id, table="mdt_waiting_entries", field="display_name",
-        record_id=row.id, stored=row.display_name_encrypted) or "", row.created_at) for row in rows]
+    from app.services.mdt_roles import list_roles
+    roles = {role["id"]: role["label"] for role in list_roles(
+        db, owner_id=root.owner_user_id, meeting_id=meeting.id, include_disabled=True,
+    )}
+    result = []
+    for row in rows:
+        name = _decrypt_mdt(db, owner_id=root.owner_user_id, table="mdt_waiting_entries",
+                            field="display_name", record_id=row.id,
+                            stored=row.display_name_encrypted) or ""
+        role = roles.get(row.role_id)
+        result.append(WaitingProjection(
+            row.id, name or "Participant", row.created_at,
+            role_id=row.role_id, role=role, optional_name=name or None,
+        ))
+    return result
 
 
 def _credential_is_live(credential: MDTRoomCredential, *, current_team_id: UUID,
@@ -314,18 +499,26 @@ def list_participant_roster(
         )).all()
         for credential in credentials:
             credential_groups.setdefault(credential.waiting_entry_id, []).append(credential)
-    items = [ParticipantProjection(
-        participant_id=row.id,
-        display_name=_decrypt_mdt(
-            db, owner_id=root.owner_user_id, table="mdt_waiting_entries", field="display_name",
-            record_id=row.id, stored=row.display_name_encrypted,
-        ) or "",
-        state=_participant_state(
-            row, credential_groups.get(row.id, []), current_team_id=root.team_id,
-            retention_expires_at=root.retention_expires_at, now=current,
-        ),
-        created_at=row.created_at,
-    ) for row in page_rows]
+    from app.services.mdt_roles import list_roles
+    roles = {role["id"]: role["label"] for role in list_roles(
+        db, owner_id=root.owner_user_id, meeting_id=meeting.id, include_disabled=True,
+    )}
+    items = []
+    for row in page_rows:
+        name = _decrypt_mdt(db, owner_id=root.owner_user_id, table="mdt_waiting_entries",
+                            field="display_name", record_id=row.id,
+                            stored=row.display_name_encrypted) or ""
+        role = roles.get(row.role_id)
+        items.append(ParticipantProjection(
+            participant_id=row.id,
+            display_name=name or "Participant",
+            state=_participant_state(
+                row, credential_groups.get(row.id, []), current_team_id=root.team_id,
+                retention_expires_at=root.retention_expires_at, now=current,
+            ),
+            created_at=row.created_at, role_id=row.role_id, role=role,
+            optional_name=name or None,
+        ))
     return ParticipantRosterPage(
         items=items,
         next_cursor=page_rows[-1].id if has_more and page_rows else None,
@@ -373,7 +566,15 @@ def rename_participant(
     )
     entry.updated_at = current
     db.flush()
-    return ParticipantProjection(entry.id, label, state, entry.created_at)
+    from app.services.mdt_roles import list_roles
+    roles = {item["id"]: item["label"] for item in list_roles(
+        db, owner_id=root.owner_user_id, meeting_id=meeting.id, include_disabled=True,
+    )}
+    role = roles.get(entry.role_id)
+    return ParticipantProjection(
+        entry.id, label or "Participant", state,
+        entry.created_at, role_id=entry.role_id, role=role, optional_name=label or None,
+    )
 
 
 def approve_waiting_entry(db: Session, *, actor_user_id: UUID, transcript_id: UUID,
@@ -382,6 +583,8 @@ def approve_waiting_entry(db: Session, *, actor_user_id: UUID, transcript_id: UU
     root, meeting, now = _lock_room(db, transcript_id=transcript_id, meeting_id=meeting_id, now=now)
     if root.owner_user_id != actor_user_id:
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
+    if meeting.is_new_room or meeting.opened_at is None:
+        raise AppError(409, "mdt_meeting_not_open", "Open the meeting before admitting participants")
     _assert_transfer_open(db, root.owner_user_id)
     entry = db.scalar(select(MDTWaitingEntry).where(
         MDTWaitingEntry.id == waiting_entry_id, MDTWaitingEntry.meeting_id == meeting.id
@@ -412,6 +615,14 @@ def redeem_approval(db: Session, *, selector: str, token: str, browser_binding: 
         raise AppError(404, "mdt_waiting_credential_invalid", "Waiting-room access is invalid or expired")
     root, meeting, now = _lock_room(db, transcript_id=meeting_hint.transcript_id, meeting_id=hint.meeting_id, now=now)
     _assert_transfer_open(db, root.owner_user_id)
+    from app.services.mdt_control import enforce_mdt_room_liveness
+    live = enforce_mdt_room_liveness(db, transcript_id=meeting.transcript_id, meeting_id=meeting.id, now=now)
+    if live.get("phase") == "preparing":
+        db.commit()
+        raise AppError(409, "mdt_meeting_not_open", "Wait for the host to open the meeting")
+    if not live.get("host_connected") or live.get("guests_suspended"):
+        db.commit()
+        raise AppError(409, "mdt_guest_suspended", "Wait for the host to restore access")
     credential = db.scalar(select(MDTRoomCredential).where(
         MDTRoomCredential.id == hint.id).with_for_update().execution_options(populate_existing=True))
     entry = db.scalar(select(MDTWaitingEntry).where(
@@ -465,6 +676,16 @@ def authorize_guest(db: Session, *, transcript_id: UUID, meeting_id: UUID,
             or not secrets.compare_digest(token_digest, credential.token_digest)
             or not secrets.compare_digest(browser_digest, credential.browser_digest)):
         raise AppError(404, "mdt_guest_credential_invalid", "Guest access is invalid or expired")
+    # Every room/draft/activity/capture/transport request rechecks the durable
+    # host lease. A guest credential alone cannot survive host loss.
+    from app.services.mdt_control import enforce_mdt_room_liveness
+    live = enforce_mdt_room_liveness(db, transcript_id=transcript_id, meeting_id=meeting_id)
+    if live.get("phase") == "preparing":
+        db.commit()
+        raise AppError(409, "mdt_meeting_not_open", "Wait for the host to open the meeting")
+    if not live.get("host_connected") or live.get("guests_suspended"):
+        db.commit()
+        raise AppError(409, "mdt_guest_suspended", "Wait for the host to restore access")
     return AuthorizedGuest(meeting.id, entry.id, credential.expires_at)
 
 

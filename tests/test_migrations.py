@@ -461,6 +461,10 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "mdt_contribution_erased_audio_ranges",
         "mdt_contribution_snapshot_warnings",
         "mdt_contribution_audio_cleanup_links",
+        "mdt_generation_intents",
+        "mdt_local_attendees",
+        "mdt_meeting_roles",
+        "mdt_team_roles",
         "capture_activity_leases",
         "clinical_entities",
         "clinical_entity_runs",
@@ -534,6 +538,33 @@ def test_alembic_upgrade_head_creates_expected_schema_and_provider_config_revisi
         "transcript_versions",
         "task_dispatch_outbox",
     }
+
+
+@pytest.mark.migration
+def test_mdt_snapshot_attribution_migration_round_trips_from_e_to_f():
+    reset_public_schema()
+    config = alembic_config()
+    command.upgrade(config, "mdt20261217e")
+
+    before_snapshots = {column["name"] for column in inspect(engine).get_columns("mdt_patient_source_snapshots")}
+    before_segments = {column["name"] for column in inspect(engine).get_columns("mdt_patient_snapshot_segments")}
+    before_payloads = {column["name"] for column in inspect(engine).get_columns("mdt_patient_snapshot_payloads")}
+    assert "attribution_style" not in before_snapshots
+    assert "attribution_revision" not in before_segments
+    assert "attribution_encrypted" not in before_payloads
+
+    command.upgrade(config, "mdt20261217f")
+    assert "attribution_style" in {column["name"] for column in inspect(engine).get_columns("mdt_patient_source_snapshots")}
+    assert "attribution_revision" in {column["name"] for column in inspect(engine).get_columns("mdt_patient_snapshot_segments")}
+    assert "attribution_encrypted" in {column["name"] for column in inspect(engine).get_columns("mdt_patient_snapshot_payloads")}
+
+    command.downgrade(config, "mdt20261217e")
+    assert "attribution_style" not in {column["name"] for column in inspect(engine).get_columns("mdt_patient_source_snapshots")}
+    assert "attribution_revision" not in {column["name"] for column in inspect(engine).get_columns("mdt_patient_snapshot_segments")}
+    assert "attribution_encrypted" not in {column["name"] for column in inspect(engine).get_columns("mdt_patient_snapshot_payloads")}
+
+    command.upgrade(config, "mdt20261217f")
+    assert "attribution_encrypted" in {column["name"] for column in inspect(engine).get_columns("mdt_patient_snapshot_payloads")}
     audit_indexes = {index["name"] for index in inspect(engine).get_indexes("security_audit_events")}
     assert "ix_security_audit_events_created_at" in audit_indexes
     inspector = inspect(engine)

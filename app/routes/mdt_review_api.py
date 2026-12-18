@@ -236,6 +236,29 @@ def edit_assignment(
     return response_body
 
 
+@router.patch("/{result_id}/closed-assignment", response_model=MDTAssignmentSaved, responses=error_responses)
+def edit_closed_assignment(
+    transcript_id: UUID, meeting_id: UUID, result_id: UUID, payload: MDTAssignmentEdit,
+    response: Response, context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    _no_store(response)
+    try:
+        result = reassign_mdt_text_range(
+            db, actor_user_id=context.user.id, transcript_id=transcript_id,
+            meeting_id=meeting_id, result_id=result_id, controller_epoch=None,
+            start=payload.start, end=payload.end, new_label=payload.assignment_label(),
+            expected_revision=payload.expected_revision, closed_owner=True,
+        )
+    except StaleAssignmentRevision as exc:
+        raise AppError(409, "mdt_assignment_stale", "The speech assignment changed. Reload the text and try again") from exc
+    except InvalidTextSelection as exc:
+        raise AppError(422, "mdt_assignment_range_invalid", "Select a valid character range") from exc
+    response_body = MDTAssignmentSaved(**result)
+    db.commit()
+    return response_body
+
+
 @router.patch("/{result_id}/speaker-attribution", response_model=MDTAssignmentDetail, responses=error_responses)
 def edit_speaker_attribution(
     transcript_id: UUID,
@@ -255,6 +278,27 @@ def edit_speaker_attribution(
         expected_assignment_revision=payload.expected_assignment_revision,
         action=payload.action, speaker_id=payload.speaker_id,
         roster_entry_id=payload.roster_entry_id, start=payload.start, end=payload.end,
+    )
+    response_body = MDTAssignmentDetail(**result)
+    db.commit()
+    return response_body
+
+
+@router.patch("/{result_id}/closed-speaker-attribution", response_model=MDTAssignmentDetail, responses=error_responses)
+def edit_closed_speaker_attribution(
+    transcript_id: UUID, meeting_id: UUID, result_id: UUID, payload: MDTSpeakerAttributionEdit,
+    response: Response, context: AuthenticatedContext = Depends(require_full_context),
+    db: Session = Depends(get_db),
+):
+    _no_store(response)
+    result = update_mdt_speaker_attribution(
+        db, actor_user_id=context.user.id, transcript_id=transcript_id,
+        meeting_id=meeting_id, result_id=result_id, controller_epoch=None,
+        expected_attribution_revision=payload.expected_attribution_revision,
+        expected_assignment_revision=payload.expected_assignment_revision,
+        action=payload.action, speaker_id=payload.speaker_id,
+        roster_entry_id=payload.roster_entry_id, start=payload.start, end=payload.end,
+        closed_owner=True,
     )
     response_body = MDTAssignmentDetail(**result)
     db.commit()

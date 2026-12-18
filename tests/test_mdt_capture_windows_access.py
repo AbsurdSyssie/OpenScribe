@@ -1,26 +1,33 @@
 """Participant ownership boundaries for capture-window termination."""
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from app.models_mdt_coverage import MDTCaptureWindow
 from app.services.mdt_access import authorize_guest, revoke_participant
 from app.services.mdt_capture import MDTRosterInput, create_mdt_source
-from app.services.mdt_control import acquire_host_controller, transition_capture
+from app.services.mdt_control import transition_capture
+from app.services.mdt_rooms import create_mdt_meeting
 from app.services.mdt_source_connections import open_mdt_source_connection
-from tests.test_mdt_access import _admit_guest, _create_room
+from tests.test_mdt_access import _admit_guest
 
 
 def test_revoking_roster_member_closes_only_sources_they_own(db_session, make_user, make_team):
-    owner, room = _create_room(db_session, make_user, make_team, "capture-window-roster-revoke")
+    team = make_team(name="MDT capture-window roster revoke")
+    owner = make_user(email=f"mdt-capture-window-roster-revoke-{uuid4()}@example.com", team=team)
+    room = create_mdt_meeting(
+        db_session, owner, name="Synthetic capture-window meeting",
+        meeting_date=datetime.now(timezone.utc).date(),
+    )
+    now = datetime.now(timezone.utc) + timedelta(seconds=10)
+    from tests.mdt_capture_fixtures import open_room_with_selected_patient
+    controller, _patient_id = open_room_with_selected_patient(
+        db_session, owner=owner, room=room, now=now,
+    )
     departing_waiting, departing_guest = _admit_guest(
         db_session, owner, room, display_name="Synthetic departing guest", browser="window-revoke-a",
     )
     continuing_waiting, continuing_guest = _admit_guest(
         db_session, owner, room, display_name="Synthetic continuing guest", browser="window-revoke-b",
-    )
-    now = datetime.now(timezone.utc) + timedelta(seconds=10)
-    controller = acquire_host_controller(
-        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now,
     )
     started = transition_capture(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],

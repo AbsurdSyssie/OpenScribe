@@ -1,9 +1,14 @@
 """Host-only HTTP boundary for MDT controller acquire, heartbeat and close."""
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
+import pytest
+
+from app.errors import AppError
 from app.models import LegalDocumentKind, ScribeTermsAcceptance, TeamRole
+from app.services.mdt_control import open_mdt_meeting, transition_capture
 from app.services.mdt_rooms import add_mdt_patient, create_mdt_meeting
+from app.services.mdt_timeline import select_mdt_patient
 from tests.test_legal_content import _publish
 
 
@@ -33,6 +38,83 @@ def _path(transcript_id, meeting_id, suffix: str = "") -> str:
     return f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}/host-control{suffix}"
 
 
+def _open_path(transcript_id, meeting_id) -> str:
+    return f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}/open"
+
+
+def test_new_room_requires_open_and_patient_selection_before_first_capture(db_session, make_team, make_user):
+    team = make_team(name=f"MDT First Selection Team {uuid4()}")
+    owner = make_user(email=f"mdt-first-selection-{uuid4()}@example.com", team=team)
+    room = create_mdt_meeting(
+        db_session, owner, name="Synthetic first selection", meeting_date=date(2026, 12, 17),
+        is_new_room=True,
+    )
+    patient = add_mdt_patient(
+        db_session, owner, transcript_id=room["transcript_id"], patient_name="Synthetic patient",
+    )
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    control = open_mdt_meeting(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], now=now,
+    )
+    with pytest.raises(AppError) as unselected:
+        transition_capture(
+            db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+            meeting_id=room["meeting_id"], controller_epoch=control["controller_epoch"],
+            action="start", now=now + timedelta(seconds=1),
+        )
+    assert unselected.value.code == "mdt_patient_selection_required"
+
+    select_mdt_patient(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=control["controller_epoch"],
+        selected_patient_id=patient["id"], now=now + timedelta(seconds=2), expected_revision=0,
+    )
+    started = transition_capture(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=control["controller_epoch"],
+        action="start", now=now + timedelta(seconds=3),
+    )
+    assert started["capture_state"] == "recording"
+
+
+def test_capture_start_requires_acknowledged_current_selection_revision(client, db_session, make_team, make_user):
+    owner, _terms = _host_setup(client, db_session, make_team, make_user)
+    transcript_id, meeting_id = _room(owner, db_session)
+    patient_a = str(add_mdt_patient(db_session, owner, transcript_id=transcript_id, patient_name="Synthetic A")["id"])
+    patient_b = str(add_mdt_patient(db_session, owner, transcript_id=transcript_id, patient_name="Synthetic B")["id"])
+    acquired = client.post(_open_path(transcript_id, meeting_id))
+    assert acquired.status_code == 200
+    epoch = acquired.json()["controller_epoch"]
+    headers = {"X-MDT-Controller-Epoch": str(epoch)}
+    selection_path = f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}/selection"
+    capture_path = f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}/capture"
+    selected = client.patch(selection_path, headers=headers, json={
+        "selected_patient_id": patient_a, "expected_revision": 0,
+    })
+    assert selected.status_code == 200
+    assert selected.json()["revision"] == 1
+
+    missing_ack = client.post(capture_path, headers=headers, json={"action": "start"})
+    assert missing_ack.status_code == 409
+    assert missing_ack.json()["error"]["code"] == "mdt_selection_ack_required"
+
+    switched = client.patch(selection_path, headers=headers, json={
+        "selected_patient_id": patient_b, "expected_revision": 1,
+    })
+    assert switched.status_code == 200
+    stale_ack = client.post(capture_path, headers=headers, json={
+        "action": "start", "expected_selection_revision": 1,
+    })
+    assert stale_ack.status_code == 409
+    assert stale_ack.json()["error"]["code"] == "mdt_selection_stale"
+    current_ack = client.post(capture_path, headers=headers, json={
+        "action": "start", "expected_selection_revision": switched.json()["revision"],
+    })
+    assert current_ack.status_code == 200
+    assert current_ack.json()["capture_state"] == "recording"
+
+
 def test_host_controller_api_requires_terms_csrf_and_fences_epochs(client, db_session, make_team, make_user):
     owner, terms = _host_setup(client, db_session, make_team, make_user, publish_terms=True)
     transcript_id, meeting_id = _room(owner, db_session)
@@ -45,7 +127,9 @@ def test_host_controller_api_requires_terms_csrf_and_fences_epochs(client, db_se
     db_session.add(ScribeTermsAcceptance(user_id=owner.id, version_no=terms.version_no))
     db_session.commit()
 
-    first = client.post(acquire_path)
+    opened = client.post(_open_path(transcript_id, meeting_id))
+    assert opened.status_code == 200
+    first = client.post(f"{acquire_path}?takeover=true")
     assert first.status_code == 200
     assert first.headers["cache-control"] == "no-store"
     assert first.json()["capture_state"] == "idle"
@@ -63,7 +147,7 @@ def test_host_controller_api_requires_terms_csrf_and_fences_epochs(client, db_se
     assert first_heartbeat.headers["cache-control"] == "no-store"
     assert "controller_epoch" not in first_heartbeat.json()
 
-    second = client.post(acquire_path)
+    second = client.post(f"{acquire_path}?takeover=true")
     assert second.status_code == 200
     second_epoch = second.json()["controller_epoch"]
     assert second_epoch == first_epoch + 1
@@ -128,7 +212,7 @@ def test_host_controller_api_requires_csrf_bounds_epoch_and_owner_scope(client, 
 
     client.cookies.clear()
     assert client.post("/api/v1/auth/login", json={"email": owner.email, "password": "password-1"}).status_code == 200
-    valid = client.post(acquire_path)
+    valid = client.post(f"{acquire_path}?takeover=true")
     assert valid.status_code == 200
     epoch = valid.json()["controller_epoch"]
 
@@ -158,7 +242,7 @@ def test_host_discussion_switch_is_owner_scoped_and_revision_bound(client, db_se
     foreign_patient_id = str(add_mdt_patient(
         db_session, owner, transcript_id=foreign_transcript_id, patient_name="Synthetic C",
     )["id"])
-    acquired = client.post(_path(transcript_id, meeting_id))
+    acquired = client.post(_open_path(transcript_id, meeting_id))
     headers = {"X-MDT-Controller-Epoch": str(acquired.json()["controller_epoch"])}
     path = f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}/selection"
 
@@ -191,6 +275,6 @@ def test_host_discussion_switch_is_owner_scoped_and_revision_bound(client, db_se
     assert client.patch(path, headers=headers, json={"expected_revision": 4}).status_code == 422
     assert client.patch(path, headers=headers, content=b" " * 1025).status_code == 413
 
-    new_controller = client.post(_path(transcript_id, meeting_id))
+    new_controller = client.post(f"{_path(transcript_id, meeting_id)}?takeover=true")
     assert new_controller.status_code == 200
     assert switch(patient_b, 4).json()["error"]["code"] == "mdt_host_controller_stale"

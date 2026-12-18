@@ -61,7 +61,6 @@
 :where(#mdt-host-app) input::placeholder { color: #596575; }
 :where(#mdt-host-app) input:read-only { background: var(--parchment); }
 :where(#mdt-host-app) .actions, :where(#mdt-host-app) .invite-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-top: .85rem; }
-:where(#mdt-host-app) .agenda-add { margin-top: .85rem; }
 :where(#mdt-host-app) .surface-inset { padding: 1rem; border-radius: 12px; background: var(--parchment); }
 :where(#mdt-host-app) .agenda-list { display: grid; }
 :where(#mdt-host-app) .agenda-entry { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding: .95rem .2rem; border-top: 1px solid var(--border); }
@@ -267,7 +266,7 @@
   :where(#mdt-host-app) .actions .button { flex: 1 1 auto; }
 }
 @media (forced-colors: active) {
-  :where(#mdt-host-app) .meeting-rail, :where(#mdt-host-app) .control-panel, :where(#mdt-host-app) .create-panel, :where(#mdt-host-app) .empty-state, :where(#mdt-host-app) .agenda-add, :where(#mdt-host-app) .admission-notice, :where(#mdt-host-app) .close-panel, :where(#mdt-host-app) input, :where(#mdt-host-app) .button, :where(#mdt-host-app) .state-badge { border: 1px solid CanvasText; }
+  :where(#mdt-host-app) .meeting-rail, :where(#mdt-host-app) .control-panel, :where(#mdt-host-app) .create-panel, :where(#mdt-host-app) .empty-state, :where(#mdt-host-app) .admission-notice, :where(#mdt-host-app) .close-panel, :where(#mdt-host-app) input, :where(#mdt-host-app) .button, :where(#mdt-host-app) .state-badge { border: 1px solid CanvasText; }
   :where(#mdt-host-app) .button-primary { forced-color-adjust: auto; }
 }
 :where(#mdt-host-app) .discussion-selection {
@@ -393,40 +392,29 @@
   background: var(--parchment);
 }
 #mdt-host-app.is-room-open #agenda-heading { margin: 0; font: 650 1rem/1.3 var(--font-body); }
-#mdt-host-app.is-room-open #agenda-heading + .section-copy { display: none; }
+#mdt-host-app.is-room-open #agenda-heading + .section-copy { font-size: .82rem; }
 #mdt-host-app.is-room-open .agenda-heading-actions { display: flex; align-items: center; gap: .5rem; }
 #mdt-host-app.is-room-open .agenda-heading-actions > .text-button { min-height: 34px; white-space: nowrap; }
-#mdt-host-app.is-room-open .agenda-add { position: relative; margin: 0; }
-#mdt-host-app.is-room-open .agenda-add > summary {
+#mdt-host-app #new-patient { white-space: nowrap; }
+#mdt-host-app #new-patient svg { width: 1rem; height: 1rem; }
+#mdt-host-app #patient-row { background: #faf9f6; }
+#mdt-host-app #patient-form {
+  grid-column: 2 / -1;
   display: flex;
-  min-height: 34px;
-  align-items: center;
-  padding: .35rem .75rem;
-  border: 1px solid var(--accent);
-  border-radius: 3px;
-  color: #fff;
-  background: var(--accent);
-  cursor: pointer;
-  font-size: .88rem;
-  font-weight: 650;
-  list-style: none;
-  white-space: nowrap;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .75rem;
+  min-width: 0;
 }
-#mdt-host-app.is-room-open .agenda-add > summary::-webkit-details-marker { display: none; }
-#mdt-host-app.is-room-open .agenda-add > summary::before { content: "+"; margin-right: .45rem; font-size: 1.1rem; line-height: 1; }
-#mdt-host-app.is-room-open .agenda-add-fields {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + .4rem);
-  right: 0;
-  width: min(34rem, calc(100vw - 2rem));
-  padding: 1rem;
-  border: 1px solid var(--border);
-  background: #fff;
-  box-shadow: 0 8px 24px rgb(26 32 44 / 15%);
+#mdt-host-app #patient-form .patient-fields {
+  flex: 1 1 40rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: .65rem;
+  min-width: 0;
 }
-#mdt-host-app.is-room-open .agenda-add-fields .actions { margin-top: .75rem; }
-#mdt-host-app.is-room-open .agenda-add-fields .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#mdt-host-app #patient-form label { font-size: .82rem; }
+#mdt-host-app #patient-form input { width: 100%; min-width: 0; }
+#mdt-host-app #patient-form .actions { margin: 0; gap: .5rem; }
 #mdt-host-app.is-room-open .agenda-columns,
 #mdt-host-app.is-room-open #agenda-list .agenda-entry {
   display: grid;
@@ -459,6 +447,17 @@
 }
 #mdt-host-app.is-room-open #agenda-list .agenda-entry .patient-name { color: var(--accent); font-weight: 700; }
 #mdt-host-app.is-room-open #agenda-list .agenda-entry .patient-identifiers { margin-top: .1rem; font-size: .82rem; }
+#mdt-host-app.is-room-open #agenda-list .patient-number,
+#mdt-host-app.is-room-open #agenda-list .discussion-status,
+#mdt-host-app.is-room-open #agenda-list .deferred-status { display: inline-block; margin: .2rem .35rem .1rem 0; color: var(--muted); font-size: .76rem; }
+#mdt-host-app.is-room-open #agenda-list .discussion-status { color: var(--slate); }
+#mdt-host-app.is-room-open #agenda-list .deferred-status { color: #7a4b16; font-weight: 700; }
+#mdt-host-app.is-room-open #agenda-list .patient-template-control { grid-column: 2 / -1; display: grid; grid-template-columns: minmax(8rem, 1fr) auto; align-items: center; gap: .35rem .6rem; }
+#mdt-host-app.is-room-open #agenda-list .patient-template-control label { grid-column: 1 / -1; color: var(--muted); font-size: .78rem; }
+#mdt-host-app.is-room-open #agenda-list .patient-template-control select { min-width: 0; }
+#mdt-host-app.is-room-open #agenda-list .agenda-discussion-action { grid-column: 2 / -1; flex-wrap: wrap; }
+#mdt-host-app.is-room-open .inline-template-control { font-size: .82rem; color: var(--muted); }
+#mdt-host-app.is-room-open #agenda-default-template { max-width: 13rem; }
 #mdt-host-app.is-room-open .agenda-note-action { min-width: 0; }
 #mdt-host-app.is-room-open .agenda-note-action .text-button { min-height: 32px; font-size: .84rem; }
 #mdt-host-app.is-room-open #agenda-list .agenda-entry .row-actions { justify-content: start; gap: .3rem; }
@@ -492,9 +491,10 @@
   #mdt-host-app.is-room-open .agenda-columns { display: none; }
   #mdt-host-app.is-room-open #agenda-list .agenda-entry { grid-template-columns: 1.5rem minmax(0, 1fr) auto; padding: .65rem .9rem; }
   #mdt-host-app.is-room-open .agenda-note-action { grid-column: 2; }
-  #mdt-host-app.is-room-open #agenda-list .agenda-entry .row-actions { grid-column: 3; grid-row: 1 / span 2; flex-direction: column; align-items: stretch; }
+  #mdt-host-app.is-room-open #agenda-list .agenda-entry .row-actions { grid-column: 2 / -1; grid-row: auto; flex-direction: row; align-items: center; flex-wrap: wrap; }
+  #mdt-host-app.is-room-open #agenda-list .patient-template-control,
+  #mdt-host-app.is-room-open #agenda-list .agenda-discussion-action { grid-column: 2 / -1; }
   #mdt-host-app.is-room-open #agenda-list .agenda-entry .row-actions .text-button { padding-inline: .3rem; }
   #mdt-host-app.is-room-open #agenda-list .agenda-entry.is-editing > .edit-fields,
   #mdt-host-app.is-room-open #agenda-list .agenda-entry.is-editing > .row-actions { grid-column: 2 / -1; }
-  #mdt-host-app.is-room-open .agenda-add-fields { right: -1rem; width: min(34rem, calc(100vw - 1.5rem)); }
 }

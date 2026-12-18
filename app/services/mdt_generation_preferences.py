@@ -146,6 +146,21 @@ def _begin_host_mutation(
     return owner, root, meeting, control, selection, current
 
 
+def _begin_preparation_mutation(
+    db: Session, *, actor_user_id: UUID, transcript_id: UUID, meeting_id: UUID,
+) -> tuple[User, object, MDTMeeting]:
+    """Lock owner/root/meeting and permit setup-only template edits."""
+    owner, root, meeting = _owner_meeting(
+        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+        meeting_id=meeting_id, lock=True,
+    )
+    if (meeting.status != "open" or not meeting.is_new_room or meeting.opened_at is not None
+            or root.retention_expires_at <= utcnow()):
+        raise AppError(409, "mdt_preparation_closed", "Preparation template settings are no longer editable")
+    assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+    return owner, root, meeting
+
+
 def _check_patient_action_scope(
     *, control: MDTControlState, selection: MDTSelectionTimeline | None,
     patient_id: UUID | None,
@@ -294,9 +309,79 @@ def set_mdt_patient_template_selection(
         raise
 
 
+def set_mdt_preparation_default_template(
+    db: Session, *, actor_user_id: UUID, transcript_id: UUID, meeting_id: UUID,
+    template_id: UUID | None,
+) -> dict[str, object]:
+    """Set the default without a capture lease, only before explicit opening."""
+    try:
+        owner, _root, meeting = _begin_preparation_mutation(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id, meeting_id=meeting_id,
+        )
+        if template_id is not None:
+            resolve_mdt_template_version(db, owner=owner, template_id=template_id)
+        row = db.scalar(select(MDTMeetingTemplatePreference).where(
+            MDTMeetingTemplatePreference.meeting_id == meeting.id,
+        ).with_for_update().execution_options(populate_existing=True))
+        current = utcnow()
+        if row is None:
+            db.add(MDTMeetingTemplatePreference(meeting_id=meeting.id, template_id=template_id, updated_at=current))
+        else:
+            row.template_id, row.updated_at = template_id, current
+        meeting.updated_at = current
+        db.flush()
+        result = _projection(db, meeting_id=meeting.id)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
+def set_mdt_preparation_patient_template_selection(
+    db: Session, *, actor_user_id: UUID, transcript_id: UUID, meeting_id: UUID,
+    patient_id: UUID, selection_mode: str, template_id: UUID | None = None,
+) -> dict[str, object]:
+    """Set a patient override only while the meeting is still preparing."""
+    if selection_mode not in {"inherit", "selected"} or ((selection_mode == "selected") != (template_id is not None)):
+        raise AppError(422, "validation_error", "Patient template selection is invalid")
+    try:
+        owner, _root, meeting = _begin_preparation_mutation(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id, meeting_id=meeting_id,
+        )
+        patient = db.scalar(select(MDTPatientAgendaEntry).where(
+            MDTPatientAgendaEntry.id == patient_id,
+            MDTPatientAgendaEntry.meeting_id == meeting.id,
+        ).with_for_update().execution_options(populate_existing=True))
+        if patient is None:
+            raise AppError(404, "mdt_patient_entry_not_found", "MDT patient entry not found")
+        if template_id is not None:
+            resolve_mdt_template_version(db, owner=owner, template_id=template_id)
+        row = db.scalar(select(MDTPatientTemplatePreference).where(
+            MDTPatientTemplatePreference.meeting_id == meeting.id,
+            MDTPatientTemplatePreference.patient_id == patient.id,
+        ).with_for_update().execution_options(populate_existing=True))
+        current = utcnow()
+        if row is None:
+            db.add(MDTPatientTemplatePreference(
+                meeting_id=meeting.id, patient_id=patient.id, selection_mode=selection_mode,
+                template_id=template_id, updated_at=current,
+            ))
+        else:
+            row.selection_mode, row.template_id, row.updated_at = selection_mode, template_id, current
+        meeting.updated_at = current
+        db.flush()
+        result = _projection(db, meeting_id=meeting.id)
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
+
+
 def resolve_effective_mdt_template(
     db: Session, *, actor_user_id: UUID, transcript_id: UUID,
-    meeting_id: UUID, patient_id: UUID,
+    meeting_id: UUID, patient_id: UUID, allow_closed_owner_followup: bool = False,
 ) -> EffectiveMDTTemplate:
     """Resolve current owner-available template/version under room locks.
 
@@ -308,7 +393,7 @@ def resolve_effective_mdt_template(
         db, actor_user_id=actor_user_id, transcript_id=transcript_id,
         meeting_id=meeting_id, lock=True,
     )
-    if meeting.status != "open":
+    if meeting.status != "open" and not allow_closed_owner_followup:
         raise AppError(409, "mdt_room_closed", "Closed meetings cannot accept new drafts")
     assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
     patient = db.scalar(select(MDTPatientAgendaEntry).where(

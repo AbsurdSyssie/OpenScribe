@@ -14,6 +14,13 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
   const endedPanel = document.getElementById("ended-panel");
   const form = document.getElementById("join-form");
   const joinButton = document.getElementById("join-button");
+  const pinField = document.getElementById("guest-pin-field");
+  const pinInput = document.getElementById("invitation-pin");
+  const roleField = document.getElementById("guest-role-field");
+  const roleSelect = document.getElementById("guest-role");
+  const nameInput = document.getElementById("display-name");
+  const prejoinSummary = document.getElementById("prejoin-meeting-summary");
+  const waitingMessage = document.getElementById("waiting-message");
   const statusNode = document.getElementById("guest-status");
   const agendaNode = document.getElementById("agenda");
   const agendaEmpty = document.getElementById("agenda-empty");
@@ -55,6 +62,9 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
 
   // Invitation material exists only in this closure for the initial join request.
   let invitation = null;
+  let prejoinVerified = false;
+  let prejoinRoles = [];
+  let prejoinRetryTimer = null;
   let transcriptId = root.dataset.transcriptId || "";
   let meetingId = root.dataset.meetingId || "";
   let stopped = false;
@@ -79,6 +89,7 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
   let agendaSignature = null;
   let agendaEntries = [];
   let discussionPatientId = null;
+  let reviewFocusPatientId = null;
   let viewedPatientId = null;
   let followDiscussion = true;
   let draftNextRefresh = 0;
@@ -131,6 +142,7 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     document.getElementById("note-empty").hidden = false;
     agendaEntries = [];
     discussionPatientId = null;
+    reviewFocusPatientId = null;
     viewedPatientId = null;
     followDiscussion = true;
     updateGuestNavigation();
@@ -159,7 +171,11 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     draftPanel.hidden = true;
   }
 
-  function openDraftReview(patient, { following = patient.id === discussionPatientId } = {}) {
+  function hostReviewPatientId() {
+    return reviewFocusPatientId || discussionPatientId;
+  }
+
+  function openDraftReview(patient, { following = patient.id === hostReviewPatientId() } = {}) {
     if (!admitted || stopped || networkPaused || !uuidPattern.test(patient.id)) return;
     if (viewedPatientId !== patient.id) clearDraftReview();
     viewedPatientId = patient.id;
@@ -185,11 +201,15 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     viewPosition.textContent = index < 0 ? `— / ${agendaEntries.length}` : `${index + 1} / ${agendaEntries.length}`;
     previousPatient.disabled = index <= 0;
     nextPatient.disabled = index < 0 ? agendaEntries.length === 0 : index >= agendaEntries.length - 1;
-    returnToDiscussion.hidden = followDiscussion || !discussionPatientId;
-    viewModeLabel.textContent = followDiscussion ? "FOLLOWING CURRENT DISCUSSION" : "VIEWING INDEPENDENTLY";
+    const hostReviewPatient = hostReviewPatientId();
+    returnToDiscussion.hidden = followDiscussion || !hostReviewPatient;
+    viewModeLabel.textContent = followDiscussion
+      ? (reviewFocusPatientId ? "FOLLOWING HOST REVIEW" : "FOLLOWING CURRENT DISCUSSION")
+      : "VIEWING INDEPENDENTLY";
     for (const row of agendaNode.querySelectorAll("[data-patient-id]")) {
       row.classList.toggle("is-viewed", row.dataset.patientId === viewedPatientId);
       row.classList.toggle("is-discussion", row.dataset.patientId === discussionPatientId);
+      row.classList.toggle("is-review-focus", row.dataset.patientId === reviewFocusPatientId);
     }
   }
 
@@ -404,6 +424,8 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     if (pollController) pollController.abort();
     if (pollTimer !== null) window.clearTimeout(pollTimer);
     pollTimer = null;
+    if (prejoinRetryTimer !== null) window.clearTimeout(prejoinRetryTimer);
+    prejoinRetryTimer = null;
     clearClinicalContent();
     joinPanel.hidden = true;
     waitingPanel.hidden = true;
@@ -451,6 +473,81 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     const token = response.headers.get("X-CSRF-Token");
     if (!token) throw new Error("Unable to prepare a secure room request.");
     return token;
+  }
+
+  function applyPrejoin(data) {
+    prejoinVerified = true;
+    prejoinRoles = Array.isArray(data.roles) ? data.roles : [];
+    roleSelect.replaceChildren(new Option("Choose a role", ""));
+    for (const role of prejoinRoles) {
+      if (!role || !uuidPattern.test(role.id) || typeof role.label !== "string") continue;
+      roleSelect.add(new Option(role.label, role.id));
+    }
+    roleField.hidden = roleSelect.options.length <= 1;
+    roleSelect.required = !roleField.hidden;
+    nameInput.required = roleField.hidden;
+    if (data.meeting_name || data.meeting_date) {
+      const details = [data.meeting_name, data.meeting_date].filter(Boolean).join(" · ");
+      prejoinSummary.textContent = `Meeting: ${details}`;
+      prejoinSummary.hidden = false;
+    }
+    if (pinInput.value.trim()) pinField.hidden = true;
+    prejoinIntro.hidden = false;
+    root.classList.add("guest-prejoin");
+    waitingPanel.hidden = true;
+    joinPanel.hidden = false;
+    joinButton.disabled = false;
+    setStatus("Invitation verified. Choose your role and request admission.");
+  }
+
+  async function refreshPrejoin(pin = pinInput.value.trim()) {
+    if (!validRoomIds() || !invitation || stopped) return "invalid";
+    try {
+      const token = await bootstrap();
+      const response = await fetch(`${base()}/prejoin`, {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {
+          Accept: "application/json", "Content-Type": "application/json",
+          Authorization: `MDTInvite ${invitation}`, "X-CSRF-Token": token,
+        },
+        body: JSON.stringify({ pin: pin || null }),
+      });
+      const data = await response.json().catch(() => null);
+      if (response.ok && data?.status === "ready") {
+        prejoinVerified = true;
+        applyPrejoin(data);
+        return "ready";
+      }
+      if (response.ok && data?.status === "waiting_for_host") {
+        prejoinVerified = false;
+        await showWaiting("Waiting for the host to restore access.");
+        if (prejoinRetryTimer !== null) window.clearTimeout(prejoinRetryTimer);
+        prejoinRetryTimer = window.setTimeout(() => {
+          prejoinRetryTimer = null;
+          void refreshPrejoin(pinInput.value.trim());
+        }, 2500);
+        return "waiting";
+      }
+      if (response.status === 403 && (data?.error?.code === "mdt_invitation_pin_invalid" || !pin)) {
+        prejoinVerified = false;
+        pinField.hidden = false;
+        joinPanel.hidden = false;
+        waitingPanel.hidden = true;
+        joinButton.disabled = false;
+        setStatus(pin ? "The PIN did not match. Check it and try again." : "Enter the six-digit PIN shared separately by the host.", "error");
+        return "pin";
+      }
+      if (transientStatus(response.status)) {
+        setStatus(response.status === 429 ? "Too many PIN attempts. Wait a moment before trying again." : "The invitation could not be checked. Try again shortly.", "error");
+        return "transient";
+      }
+      invitation = null;
+      showEnded("This invitation is invalid, expired, or no longer available. Ask the host for a new invitation.");
+      return "invalid";
+    } catch (_error) {
+      setStatus("The invitation could not be checked. Try again shortly.", "error");
+      return "transient";
+    }
   }
 
   async function captureRequest(path, options = {}) {
@@ -604,18 +701,21 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     if (discussionSelection.textContent !== label) discussionSelection.textContent = label;
     discussionSelection.hidden = !label;
     discussionPatientId = projection.selection_known === true && selectedPatient ? selectedPatient.id : null;
+    reviewFocusPatientId = projection.phase === "review" && entries.some((entry) => entry.id === projection.review_focus_patient_id)
+      ? projection.review_focus_patient_id : null;
+    const hostReviewPatient = hostReviewPatientId();
     discussionName.textContent = selectedPatient?.patient_name || (projection.selection_known ? "No patient selected" : "Discussion status unavailable");
     discussionLabel.textContent = selectedPatient ? "CURRENTLY DISCUSSING" : projection.selection_known ? "GENERAL DISCUSSION" : "DISCUSSION STATUS";
     discussionIdentifiers.textContent = selectedPatient ? patientIdentifiers(selectedPatient) : "";
     renderAgenda(entries);
-    if (followDiscussion && discussionPatientId) {
-      const patient = entries.find((entry) => entry.id === discussionPatientId);
+    if (followDiscussion && hostReviewPatient) {
+      const patient = entries.find((entry) => entry.id === hostReviewPatient);
       if (patient && viewedPatientId !== patient.id) openDraftReview(patient, { following: true });
       else if (patient && draftPatient === patient.id) {
         draftHeading.textContent = `Drafts for ${patient.patient_name}`;
         viewIdentifiers.textContent = patientIdentifiers(patient);
       }
-    } else if (followDiscussion && !discussionPatientId && viewedPatientId) {
+    } else if (followDiscussion && !hostReviewPatient && viewedPatientId) {
       clearDraftReview();
       viewedPatientId = null;
       document.getElementById("note-empty").hidden = false;
@@ -623,7 +723,7 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
       clearDraftReview();
       viewedPatientId = null;
       followDiscussion = true;
-      const current = entries.find((entry) => entry.id === discussionPatientId);
+      const current = entries.find((entry) => entry.id === hostReviewPatientId());
       if (current) openDraftReview(current, { following: true });
       else document.getElementById("note-empty").hidden = false;
     }
@@ -718,15 +818,19 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     }
   }
 
-  async function showWaiting() {
+  async function showWaiting(message = "The host will admit you when the meeting is ready.") {
     joinPanel.hidden = true;
     roomPanel.hidden = true;
     endedPanel.hidden = true;
     waitingPanel.hidden = false;
+    roomPanel.classList.remove("is-admitted");
+    root.classList.remove("is-admitted");
+    waitingMessage.textContent = message;
+    admitted = false;
     prejoinIntro.hidden = true;
     root.classList.remove("guest-prejoin");
     clearClinicalContent();
-    setStatus("Your request has been sent. Waiting for the host.");
+    setStatus(message.includes("restore") ? message : "Your request has been sent. Waiting for the host.");
   }
 
   function transientStatus(status) {
@@ -755,7 +859,8 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     const response = await fetch(base(), {
       credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" }, signal,
     });
-    return { response, projection: response.ok ? await response.json() : null };
+    const data = await response.json().catch(() => null);
+    return { response, projection: response.ok ? data : null, errorCode: data?.error?.code };
   }
 
   async function pollRoom() {
@@ -780,6 +885,11 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
         if (waitingResponse.ok) {
           const waiting = await waitingResponse.json();
           if (!isCurrent(generation)) return;
+          if (waiting.status === "waiting_for_host") {
+            await showWaiting("Waiting for the host to restore access.");
+            schedulePoll(2500, generation);
+            return;
+          }
           if (waiting.status === "waiting") {
             await showWaiting();
             schedulePoll(2500, generation);
@@ -827,6 +937,11 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
             scheduleRetry(generation, "The room is busy. Retrying…", projectionResult.response.status === 429 ? retryAfterMs(projectionResult.response) : undefined);
             return;
           }
+          if (!projectionResult.response.ok && projectionResult.errorCode === "mdt_guest_suspended") {
+            await showWaiting("Waiting for the host to restore access.");
+            schedulePoll(2500, generation);
+            return;
+          }
           if (!projectionResult.response.ok) {
             showEnded();
             return;
@@ -840,6 +955,11 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
         return;
       }
       if (!projectionResult.response.ok) {
+        if (projectionResult.errorCode === "mdt_guest_suspended") {
+          await showWaiting("Waiting for the host to restore access.");
+          schedulePoll(2500, generation);
+          return;
+        }
         if (transientStatus(projectionResult.response.status)) {
           scheduleRetry(generation, projectionResult.response.status === 429 ? "The room is busy. Retrying…" : "The room could not be refreshed. Retrying…", projectionResult.response.status === 429 ? retryAfterMs(projectionResult.response) : undefined);
         } else if (requestFailure(projectionResult.response)) {
@@ -908,8 +1028,16 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
       return;
     }
     joinButton.disabled = true;
-    setStatus("Sending your request…");
     try {
+      if (!prejoinVerified) {
+        const checked = await refreshPrejoin(pinInput.value.trim());
+        if (checked !== "ready") return;
+        // Verification reveals the minimum meeting details and role choices.
+        // Let the guest make that selection before requesting admission.
+        joinButton.disabled = false;
+        return;
+      }
+      setStatus("Sending your request…");
       const token = await bootstrap();
       const response = await fetch(`${base()}/join`, {
         method: "POST", credentials: "same-origin", cache: "no-store",
@@ -917,7 +1045,11 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
           Accept: "application/json", "Content-Type": "application/json",
           Authorization: `MDTInvite ${invitation}`, "X-CSRF-Token": token,
         },
-        body: JSON.stringify({ display_name: document.getElementById("display-name").value.trim() }),
+        body: JSON.stringify({
+          role_id: roleField.hidden ? null : roleSelect.value,
+          display_name: nameInput.value.trim() || null,
+          pin: pinInput.value.trim() || null,
+        }),
       });
       if (!response.ok) {
         if (response.status === 404 || response.status === 409) {
@@ -957,6 +1089,8 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     if (pollController) pollController.abort();
     if (pollTimer !== null) window.clearTimeout(pollTimer);
     pollTimer = null;
+    if (prejoinRetryTimer !== null) window.clearTimeout(prejoinRetryTimer);
+    prejoinRetryTimer = null;
     clearClinicalContent();
     joinPanel.hidden = true;
     waitingPanel.hidden = true;
@@ -1002,7 +1136,7 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
   nextPatient.addEventListener("click", () => browsePatient(1));
   returnToDiscussion.addEventListener("click", () => {
     followDiscussion = true;
-    const current = agendaEntries.find((entry) => entry.id === discussionPatientId);
+    const current = agendaEntries.find((entry) => entry.id === hostReviewPatientId());
     if (current) openDraftReview(current, { following: true });
     else { clearDraftReview(); viewedPatientId = null; document.getElementById("note-empty").hidden = false; updateGuestNavigation(); }
   });
@@ -1057,7 +1191,8 @@ import { mdtCoverageIdentity, renderMdtCoverage } from "./mdt-coverage-presentat
     showWaiting();
     pollRoom();
   } else {
-    joinButton.disabled = false;
-    setStatus("Invitation ready. Enter your name to request access.");
+    joinButton.disabled = true;
+    setStatus("Checking invitation…");
+    void refreshPrejoin("");
   }
 })();

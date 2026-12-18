@@ -2,9 +2,11 @@
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
+import pytest
 from fastapi import Request, Response
 from sqlalchemy import select
 
+from app.errors import AppError
 from app.models_mdt_control import MDTControlState
 from app.models_mdt_capture import MDTSourceRosterEntry
 from app.routes import mdt_capture_api
@@ -18,8 +20,11 @@ from app.services.mdt_access import (
     revoke_participant,
 )
 from app.services.mdt_capture import MDTRosterInput, create_mdt_source
-from app.services.mdt_control import acquire_host_controller, transition_capture
+from app.services.mdt_control import acquire_host_controller, restore_mdt_guests, transition_capture
+from app.services.mdt_control import open_mdt_meeting
 from app.services.mdt_rooms import create_mdt_meeting
+from app.services.mdt_roles import list_roles
+from tests.mdt_capture_fixtures import open_room_with_selected_patient
 from app.services.mdt_source_projection import list_mdt_source_projection
 
 
@@ -39,6 +44,7 @@ def _guest(db_session, owner, room, label):
     waiting = enter_waiting_room(
         db_session, invitation_selector=invite.selector, invitation_token=invite.token,
         browser_binding=browser, display_name=f"Synthetic {label}",
+        role_id=list_roles(db_session, owner_id=owner.id, meeting_id=room["meeting_id"])[0]["id"],
     )
     approve_waiting_entry(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
@@ -52,16 +58,15 @@ def _guest(db_session, owner, room, label):
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
         selector=grant.selector, token=grant.token, browser_binding=browser,
     )
-    return waiting.waiting_entry_id, authorized
+    return waiting.waiting_entry_id, authorized, grant
 
 
 def test_host_source_projection_omits_historical_revoked_sources(db_session, make_user):
     owner = make_user(email=f"mdt-source-projection-{uuid4()}@example.com")
     room = _room(db_session, owner)
     now = datetime.now(timezone.utc)
-    controller = acquire_host_controller(
-        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now,
+    controller, _patient_id = open_room_with_selected_patient(
+        db_session, owner=owner, room=room, now=now,
     )
     host = create_mdt_source(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
@@ -70,7 +75,7 @@ def test_host_source_projection_omits_historical_revoked_sources(db_session, mak
     )
     historical_ids = set()
     for index in range(17):
-        waiting_id, guest = _guest(db_session, owner, room, f"past-{index}")
+        waiting_id, guest, _grant = _guest(db_session, owner, room, f"past-{index}")
         created = create_mdt_source(
             db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
             source_kind="participant", source_label=f"Past microphone {index}",
@@ -82,7 +87,7 @@ def test_host_source_projection_omits_historical_revoked_sources(db_session, mak
             meeting_id=room["meeting_id"], waiting_entry_id=waiting_id,
         )
 
-    active_waiting_id, active_guest = _guest(db_session, owner, room, "current")
+    active_waiting_id, active_guest, _grant = _guest(db_session, owner, room, "current")
     active = create_mdt_source(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
         source_kind="participant", source_label="Current shared microphone",
@@ -98,7 +103,7 @@ def test_host_source_projection_omits_historical_revoked_sources(db_session, mak
     assert not projected_ids.intersection(historical_ids)
     by_source = {row["source_id"]: row for row in projection}
     assert by_source[host["source_id"]]["participant_name"] is None
-    assert by_source[active["source_id"]]["participant_name"] == "Synthetic current"
+    assert by_source[active["source_id"]]["participant_name"] == "Care Coordinator · Synthetic current"
     assert by_source[active["source_id"]]["roster"] == ["Synthetic shared speaker"]
     assert by_source[active["source_id"]]["owner_waiting_entry_id"] == active_waiting_id
     assert by_source[active["source_id"]]["shared_microphone"] is False
@@ -118,19 +123,71 @@ def test_host_source_projection_omits_historical_revoked_sources(db_session, mak
     assert next(row for row in projection if row["source_id"] == active["source_id"])["shared_microphone"] is True
 
 
+def test_role_only_guest_can_register_single_microphone_and_project_role(db_session, make_user, monkeypatch):
+    from fastapi import Request, Response
+
+    from app.routes.mdt_capture_api import GuestSourceCreate
+    from app.services.mdt_access import enter_waiting_room
+
+    owner = make_user(email=f"mdt-role-only-source-{uuid4()}@example.com")
+    room = _room(db_session, owner)
+    open_mdt_meeting(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"],
+    )
+    invite = create_invitation(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"],
+    )
+    role = list_roles(db_session, owner_id=owner.id, meeting_id=room["meeting_id"])[0]
+    browser = "synthetic-role-only-source-browser"
+    waiting = enter_waiting_room(
+        db_session, invitation_selector=invite.selector, invitation_token=invite.token,
+        browser_binding=browser, role_id=role["id"],
+    )
+    approve_waiting_entry(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], waiting_entry_id=waiting.waiting_entry_id,
+    )
+    grant = redeem_approval(
+        db_session, selector=waiting.selector, token=waiting.token, browser_binding=browser,
+    )
+    guest = authorize_guest(
+        db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+        selector=grant.selector, token=grant.token, browser_binding=browser,
+    )
+    monkeypatch.setattr(mdt_capture_api, "_guest_authorization", lambda *_a, **_kw: guest)
+    monkeypatch.setattr(mdt_capture_api, "_guest_liveness", lambda *_a, **_kw: {"room_status": "open"})
+
+    created = mdt_capture_api.guest_register_source(
+        room["transcript_id"], room["meeting_id"],
+        GuestSourceCreate(source_label="Synthetic role-only microphone"),
+        Request({"type": "http", "method": "POST", "path": "/", "headers": []}),
+        Response(), db_session,
+    )
+    assert created.source_id
+    projected = list_mdt_source_projection(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"],
+    )
+    source = next(row for row in projected if row["source_id"] == created.source_id)
+    assert source["participant_name"] == role["label"]
+    assert source["roster"] == [role["label"]]
+    assert source["owner_waiting_entry_id"] == waiting.waiting_entry_id
+
+
 def test_guest_resume_and_self_mute_flush_host_disconnect_pause(db_session, make_user, monkeypatch):
     owner = make_user(email=f"mdt-source-resume-pause-{uuid4()}@example.com")
     room = _room(db_session, owner)
     now = datetime.now(timezone.utc)
-    waiting_id, guest = _guest(db_session, owner, room, "resume")
+    controller, _patient_id = open_room_with_selected_patient(
+        db_session, owner=owner, room=room, now=now,
+    )
+    waiting_id, guest, grant = _guest(db_session, owner, room, "resume")
     create_mdt_source(
         db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
         source_kind="participant", source_label="Synthetic guest microphone", guest=guest,
         roster=(MDTRosterInput("Synthetic guest speaker", waiting_id),), now=now,
-    )
-    controller = acquire_host_controller(
-        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
-        meeting_id=room["meeting_id"], now=now,
     )
     transition_capture(
         db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
@@ -160,6 +217,21 @@ def test_guest_resume_and_self_mute_flush_host_disconnect_pause(db_session, make
     assert db_session.scalar(select(MDTControlState.capture_state).where(
         MDTControlState.meeting_id == room["meeting_id"],
     )) == "paused"
+    with pytest.raises(AppError) as suspended:
+        authorize_guest(
+            db_session, transcript_id=room["transcript_id"], meeting_id=room["meeting_id"],
+            selector=grant.selector, token=grant.token, browser_binding="synthetic-source-browser-resume",
+        )
+    assert suspended.value.code == "mdt_guest_suspended"
+    reconnected = acquire_host_controller(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], takeover=True,
+    )
+    restored = restore_mdt_guests(
+        db_session, actor_user_id=owner.id, transcript_id=room["transcript_id"],
+        meeting_id=room["meeting_id"], controller_epoch=reconnected["controller_epoch"],
+    )
+    assert restored["guests_suspended"] is False
 
     state = db_session.scalar(select(MDTControlState).where(
         MDTControlState.meeting_id == room["meeting_id"],

@@ -12,6 +12,7 @@ from app.models import Transcript, User
 from app.models_mdt import MDTMeeting
 from app.models_mdt_capture import MDTAudioReceipt, MDTSource, MDTSourceRosterEntry
 from app.models_mdt_access import MDTRoomCredential, MDTWaitingEntry
+from app.models_mdt_roles import MDTMeetingRole
 from app.models_mdt_control import MDTControlState
 from app.services.mdt_access import AuthorizedGuest
 from app.services.mdt_capture import MDT_MAX_SAMPLE_OFFSET, MDT_MAX_SEQUENCE_NO
@@ -66,10 +67,22 @@ def list_mdt_source_projection(
     if len(sources) > 16:
         raise AppError(500, "mdt_source_invalid", "Saved capture sources are invalid")
     participant_ids = [source.owner_waiting_entry_id for source in sources if source.owner_waiting_entry_id is not None]
-    participants = dict(db.execute(select(MDTWaitingEntry.id, MDTWaitingEntry.display_name_encrypted).where(
+    participant_rows = db.execute(select(
+        MDTWaitingEntry.id, MDTWaitingEntry.display_name_encrypted, MDTWaitingEntry.role_id,
+    ).where(
         MDTWaitingEntry.meeting_id == meeting.id, MDTWaitingEntry.id.in_(participant_ids),
         MDTWaitingEntry.status == "approved",
-    )).all()) if participant_ids else {}
+    )).all() if participant_ids else []
+    participants = {entry_id: (display_name, role_id)
+                    for entry_id, display_name, role_id in participant_rows}
+    role_ids = {role_id for _name, role_id in participants.values() if role_id is not None}
+    role_rows = db.execute(select(MDTMeetingRole.id, MDTMeetingRole.label_encrypted).where(
+        MDTMeetingRole.meeting_id == meeting.id, MDTMeetingRole.id.in_(role_ids),
+    )).all() if role_ids else []
+    roles = {role_id: _decrypt(
+        db, owner_id=root.owner_user_id, table="mdt_meeting_roles",
+        field="label_encrypted", record_id=role_id, stored=encrypted_label,
+    ) for role_id, encrypted_label in role_rows}
     rows: list[dict[str, object]] = []
     for source in sources:
         members = db.scalars(select(MDTSourceRosterEntry).where(
@@ -90,10 +103,13 @@ def list_mdt_source_projection(
         ) for member in members]
         participant_name = None
         if source.owner_waiting_entry_id is not None:
-            participant_name = _decrypt(
+            encrypted_name, role_id = participants.get(source.owner_waiting_entry_id, (None, None))
+            optional_name = _decrypt(
                 db, owner_id=root.owner_user_id, table="mdt_waiting_entries", field="display_name",
-                record_id=source.owner_waiting_entry_id, stored=participants.get(source.owner_waiting_entry_id),
+                record_id=source.owner_waiting_entry_id, stored=encrypted_name,
             )
+            role = roles.get(role_id) if role_id is not None else None
+            participant_name = " · ".join(value for value in (role, optional_name) if value) or None
         if not label or any(name is None for name in names) or (source.source_kind == "participant" and not participant_name):
             raise AppError(500, "mdt_source_invalid", "Saved capture source details are unavailable")
         rows.append({

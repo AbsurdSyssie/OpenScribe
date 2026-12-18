@@ -80,7 +80,7 @@ for (const [serverMessage, expected] of [
 
 api.setResponse(makeResponse(422, 'validation_error', 'patient input leaked by server'));
 await api.addPatient();
-assert.equal(nodes.get('host-status').textContent, 'Check the patient details and try again. Only the name is required.');
+assert.equal(nodes.get('host-status').textContent, 'Check the patient details and try again.');
 assert.equal(nodes.get('host-status').textContent.includes('leaked'), false, 'unknown server text is not rendered');
 
 api.setResponse(makeResponse(409, 'mdt_patient_scope_conflict', 'synthetic scope detail'));

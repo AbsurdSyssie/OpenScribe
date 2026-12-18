@@ -61,3 +61,5 @@ class MDTPatientSwitchEvent(Base):
     selected_patient_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     selected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     event_order: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    undo_revision: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

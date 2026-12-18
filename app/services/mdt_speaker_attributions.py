@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 
 from app.errors import AppError
 from app.models import utcnow
-from app.models_mdt_capture import MDTSourceRosterEntry
+from app.models_mdt_capture import MDTSource, MDTSourceRosterEntry
+from app.models_mdt_access import MDTWaitingEntry
+from app.models_mdt_roles import MDTLocalAttendee, MDTMeetingRole
 from app.models_mdt_speaker_attribution import MDTResultSpeakerAttribution
 from app.services.content_crypto import (
     decrypt_json_for_owner, encrypt_json_for_existing_owner,
@@ -229,6 +231,65 @@ def _roster_choices(
     return output
 
 
+def _roster_identity_details(
+    db: Session, *, owner_user_id: UUID, source_id: UUID,
+) -> dict[str, dict[str, str | None]]:
+    """Resolve role/name only through the selected result's source roster."""
+    from app.services.mdt_rooms import _decrypt
+
+    source = db.get(MDTSource, source_id)
+    if source is None:
+        raise AppError(500, "mdt_source_invalid", "Saved capture source details are unavailable")
+    rows = db.scalars(select(MDTSourceRosterEntry).where(
+        MDTSourceRosterEntry.source_id == source_id,
+        MDTSourceRosterEntry.meeting_id == source.meeting_id,
+    ).order_by(MDTSourceRosterEntry.position, MDTSourceRosterEntry.id).limit(65)).all()
+    if len(rows) > 64:
+        raise AppError(500, "mdt_source_invalid", "Saved capture source details are invalid")
+    role_labels: dict[UUID, str] = {}
+    identities: dict[str, dict[str, str | None]] = {}
+    for roster in rows:
+        role_id = None
+        name = None
+        if roster.waiting_entry_id is not None:
+            attendee = db.get(MDTWaitingEntry, roster.waiting_entry_id)
+            if attendee is not None and attendee.meeting_id == source.meeting_id:
+                role_id = attendee.role_id
+                name = _decrypt(
+                    db, owner_id=owner_user_id, table="mdt_waiting_entries",
+                    field="display_name", record_id=attendee.id,
+                    stored=attendee.display_name_encrypted,
+                )
+        elif roster.local_attendee_id is not None:
+            attendee = db.get(MDTLocalAttendee, roster.local_attendee_id)
+            if attendee is not None and attendee.meeting_id == source.meeting_id:
+                role_id = attendee.role_id
+                name = _decrypt(
+                    db, owner_id=owner_user_id, table="mdt_local_attendees",
+                    field="name_encrypted", record_id=attendee.id,
+                    stored=attendee.name_encrypted,
+                )
+        role = None
+        if role_id is not None:
+            role_row = db.get(MDTMeetingRole, role_id)
+            if role_row is not None and role_row.meeting_id == source.meeting_id:
+                role = role_labels.get(role_id)
+                if role is None:
+                    role = _decrypt(
+                        db, owner_id=owner_user_id, table="mdt_meeting_roles",
+                        field="label_encrypted", record_id=role_row.id,
+                        stored=role_row.label_encrypted,
+                    )
+                    if role is not None:
+                        role_labels[role_id] = role
+        # Legacy attendees without a verified role deliberately remain unknown.
+        identities[str(roster.id)] = {
+            "role": role,
+            "name": name if role is not None and isinstance(name, str) and name else None,
+        }
+    return identities
+
+
 def project_mdt_speaker_attribution_detail(
     db: Session,
     *,
@@ -248,6 +309,13 @@ def project_mdt_speaker_attribution_detail(
     choices = _roster_choices(db, owner_user_id=owner_user_id, source_id=source_id)
     names = {str(row["roster_entry_id"]): row["display_name"] for row in choices}
     valid_roster_ids = set(names)
+    identity_details = _roster_identity_details(
+        db, owner_user_id=owner_user_id, source_id=source_id,
+    )
+    for choice in choices:
+        detail = identity_details.get(str(choice["roster_entry_id"]), {})
+        choice["role"] = detail.get("role")
+        choice["name"] = detail.get("name")
     turns = result.get("turns")
     if not isinstance(turns, (tuple, list)) or len(turns) != len(turn_ranges) or len(turns) != len(speaker_turns):
         raise AppError(500, "mdt_result_invalid", "Saved transcript turns are invalid")
@@ -283,10 +351,15 @@ def project_mdt_speaker_attribution_detail(
         speaker_id = public_turn.get("speaker_id")
         effective_id = override["roster_entry_id"] if override is not None else mappings.get(speaker_id)
         kind = "override" if override is not None else "mapping" if effective_id is not None else "unassigned"
+        identity = identity_details.get(effective_id, {}) if effective_id is not None else {}
+        effective_role = identity.get("role")
+        effective_name = identity.get("name")
         projected_turns.append({
             **public_turn,
             "effective_roster_entry_id": UUID(effective_id) if effective_id is not None else None,
             "effective_display_name": names.get(effective_id) if effective_id is not None else None,
+            "effective_role": effective_role,
+            "effective_name": effective_name,
             "attribution_kind": kind,
         })
     attribution_scope = {
@@ -331,7 +404,7 @@ def update_mdt_speaker_attribution(
     transcript_id: UUID,
     meeting_id: UUID,
     result_id: UUID,
-    controller_epoch: int,
+    controller_epoch: int | None,
     expected_attribution_revision: int,
     expected_assignment_revision: int,
     action: str,
@@ -340,30 +413,36 @@ def update_mdt_speaker_attribution(
     start: int | None = None,
     end: int | None = None,
     now=None,
+    closed_owner: bool = False,
 ) -> dict[str, object]:
     """Apply one current speaker mapping/turn override; caller commits."""
     if (not isinstance(actor_user_id, UUID) or not isinstance(transcript_id, UUID)
             or not isinstance(meeting_id, UUID) or not isinstance(result_id, UUID)
-            or type(controller_epoch) is not int or controller_epoch < 1
+            or type(closed_owner) is not bool
+            or (closed_owner and controller_epoch is not None)
+            or (not closed_owner and (type(controller_epoch) is not int or controller_epoch < 1))
             or type(expected_attribution_revision) is not int or expected_attribution_revision < 0
             or type(expected_assignment_revision) is not int or expected_assignment_revision < 0):
         raise AppError(422, "mdt_speaker_attribution_request_invalid", "Speaker attribution request is invalid")
-    assert_mdt_host_controller(
-        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
-        meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
-    )
+    if not closed_owner:
+        assert_mdt_host_controller(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+        )
     owner, root, meeting = _scope(
         db, actor_user_id=actor_user_id, transcript_id=transcript_id,
         meeting_id=meeting_id,
     )
-    if meeting.status != "open":
+    if meeting.status != ("closed" if closed_owner else "open"):
         raise AppError(404, "mdt_result_unavailable", "Transcription result is unavailable")
     assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
     control = db.scalar(select(MDTControlState).where(
         MDTControlState.meeting_id == meeting_id,
     ).with_for_update().execution_options(populate_existing=True))
-    if control is None:
+    if control is None and not closed_owner:
         raise AppError(409, "mdt_capture_state_unknown", "Capture state is unavailable")
+    if closed_owner and control is not None and control.capture_state != "stopped":
+        raise AppError(404, "mdt_result_unavailable", "Transcription result is unavailable")
     _lock_result_chain(db, result_id=result_id, root_id=root.id, meeting_id=meeting.id)
     result = read_mdt_transcription_result(
         db, actor_user_id=owner.id, transcript_id=transcript_id,
@@ -446,10 +525,11 @@ def update_mdt_speaker_attribution(
     if current.tzinfo is None or transcript_is_expired(root, now=current):
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
     # Revalidate controller immediately before the single-row state write.
-    assert_mdt_host_controller(
-        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
-        meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
-    )
+    if not closed_owner:
+        assert_mdt_host_controller(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+        )
     new_revision = attribution_revision + 1
     encrypted = encrypt_json_for_existing_owner(
         db, owner_user_id=owner.id, table="mdt_result_speaker_attributions",
@@ -473,8 +553,18 @@ def update_mdt_speaker_attribution(
     current = now or utcnow()
     if current.tzinfo is None or transcript_is_expired(root, now=current):
         raise AppError(404, "mdt_room_not_found", "Meeting was not found")
-    assert_mdt_host_controller(
-        db, actor_user_id=actor_user_id, transcript_id=transcript_id,
-        meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
-    )
+    if closed_owner:
+        _fresh_owner, fresh_root, fresh_meeting = _scope(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id,
+        )
+        if (fresh_meeting.status != "closed" or fresh_meeting.id != meeting_id
+                or transcript_is_expired(fresh_root, now=now or utcnow())):
+            raise AppError(409, "mdt_closed_owner_scope_stale", "Closed meeting access has expired or changed")
+        assert_owner_transfer_admission_open(db, owner_user_id=owner.id)
+    else:
+        assert_mdt_host_controller(
+            db, actor_user_id=actor_user_id, transcript_id=transcript_id,
+            meeting_id=meeting_id, controller_epoch=controller_epoch, now=now,
+        )
     return readback

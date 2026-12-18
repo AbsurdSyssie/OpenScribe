@@ -61,7 +61,7 @@ Ten generation slots are configurable but require measured CPU, memory, and prov
 
 If any supervised long-running process exits, the container stops and `restart: unless-stopped` restarts the complete runtime consistently.
 
-The entrypoint never purges Redis/Celery queues. Queued work resumes after restart. Beat checks pending forced team transfers every five seconds. It checks pending durable task-dispatch rows every 10 seconds (immediate post-commit publication still runs on normal request paths) and runs transcript-root retention, failed-ingestion source expiry, Telehealth capture reconciliation, transcript-audio cleanup, security-audit expiry, legal-document retention, provider-secret cleanup, and quota lifecycle processing every 10 seconds.
+The entrypoint never purges Redis/Celery queues. Queued work resumes after restart. Beat checks pending forced team transfers every five seconds and reconciles due MDT automatic-generation intents on the generation queue every five seconds. It checks pending durable task-dispatch rows every 10 seconds (immediate post-commit publication still runs on normal request paths) and runs transcript-root retention, failed-ingestion source expiry, Telehealth capture reconciliation, transcript-audio cleanup, security-audit expiry, legal-document retention, provider-secret cleanup, and quota lifecycle processing every 10 seconds.
 
 ### Pre-upgrade migration lineage check
 

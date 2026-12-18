@@ -16,14 +16,25 @@ from app.routes.mdt_access_api import GUEST_COOKIE, _browser_binding, _guest_liv
 from app.routes.mdt_control_api import MAX_CONTROLLER_EPOCH, _no_store
 from app.services.mdt_access import AuthorizedGuest, authorize_guest
 from app.services.mdt_draft_review import (
-    list_ready_mdt_patient_drafts, read_ready_mdt_patient_draft, ready_mdt_patient_clipboard,
+    acknowledge_mdt_draft_copied, list_ready_mdt_patient_drafts, mark_mdt_draft_reviewed,
+    mdt_review_closure_summary,
+    read_ready_mdt_patient_draft, ready_mdt_patient_clipboard, update_mdt_review_focus,
 )
-from app.services.mdt_draft_edit import read_mdt_draft_for_edit, update_mdt_draft_content
+from app.services.mdt_draft_edit import (
+    read_mdt_draft_for_edit, update_closed_mdt_draft_content, update_mdt_draft_content,
+)
 
 
 class MDTDraftVersion(BaseModel):
     id: UUID
     version: int
+    content_revision: int
+    owner_reviewed: bool | None = None
+    owner_copied: bool | None = None
+    updated_since_last_copied: bool | None = None
+    attribution_warning: dict[str, object] = Field(default_factory=dict)
+    attribution_revision: int | None = None
+    unknown_speaker_count: int = 0
     completed_at: datetime
     edited_at: datetime | None
     removed_participant_source: bool
@@ -31,6 +42,7 @@ class MDTDraftVersion(BaseModel):
     source_status_unknown: bool
     patient_assignment_changed: bool
     contribution_deleted: bool = False
+    generation_warning: Literal["partial_transcription_confirmed"] | None = None
     recording_coverage_status_unknown: bool = True
     recording_coverage_warnings: list["MDTDraftCoverageWarning"] = Field(default_factory=list, max_length=64)
     recording_coverage_warnings_truncated: bool = False
@@ -64,7 +76,45 @@ class MDTDraftDetail(MDTDraftVersion):
 class MDTClipboard(BaseModel):
     draft_id: UUID
     patient_id: UUID
+    content_revision: int
     text: str
+
+
+class MDTReviewMarkerRequest(BaseModel):
+    expected_content_revision: int = Field(ge=1, le=2147483647)
+
+    model_config = {"extra": "forbid"}
+
+
+class MDTReviewMarkerResponse(BaseModel):
+    draft_id: UUID
+    content_revision: int
+    owner_reviewed: bool | None = None
+    owner_copied: bool | None = None
+    updated_since_last_copied: bool | None = None
+
+
+class MDTReviewFocusRequest(BaseModel):
+    expected_revision: int = Field(ge=0, le=9223372036854775807)
+    review_focus_patient_id: UUID | None
+
+    model_config = {"extra": "forbid"}
+
+
+class MDTReviewFocusResponse(BaseModel):
+    review_focus_patient_id: UUID | None
+    review_focus_revision: int
+
+
+class MDTReviewClosureSummary(BaseModel):
+    meeting_id: UUID
+    retention_expires_at: datetime
+    review_outstanding: int = Field(ge=0)
+    copying_outstanding: int = Field(ge=0)
+    generation_in_progress: int = Field(ge=0)
+    attribution_warnings: int = Field(ge=0)
+
+    model_config = {"extra": "forbid"}
 
 
 class MDTEditableSection(BaseModel):
@@ -110,6 +160,17 @@ class MDTDraftEditRequest(BaseModel):
 
 router = APIRouter(prefix="/api/v1/mdt", dependencies=[Depends(require_api_csrf)])
 HOST_DRAFTS = "/meetings/{transcript_id}/{meeting_id}/patients/{patient_id}/drafts"
+
+
+@router.get("/meetings/{transcript_id}/{meeting_id}/review-summary", response_model=MDTReviewClosureSummary, responses=error_responses)
+def host_review_closure_summary(
+    transcript_id: UUID, meeting_id: UUID, response: Response,
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    return MDTReviewClosureSummary(**mdt_review_closure_summary(
+        db, owner=context.user, transcript_id=transcript_id, meeting_id=meeting_id,
+    ))
 GUEST_DRAFTS = "/access" + HOST_DRAFTS
 
 
@@ -134,6 +195,52 @@ def host_draft_versions(
     ))
     db.commit()
     return page
+
+
+@router.post(HOST_DRAFTS + "/{draft_id}/reviewed", response_model=MDTReviewMarkerResponse, responses=error_responses)
+def host_mark_draft_reviewed(
+    transcript_id: UUID, meeting_id: UUID, patient_id: UUID, draft_id: UUID,
+    payload: MDTReviewMarkerRequest, response: Response,
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    result = mark_mdt_draft_reviewed(
+        db, owner=context.user, transcript_id=transcript_id, meeting_id=meeting_id,
+        patient_id=patient_id, draft_id=draft_id,
+        expected_content_revision=payload.expected_content_revision,
+    )
+    db.commit()
+    return MDTReviewMarkerResponse(**result)
+
+
+@router.post(HOST_DRAFTS + "/{draft_id}/copied", response_model=MDTReviewMarkerResponse, responses=error_responses)
+def host_acknowledge_draft_copy(
+    transcript_id: UUID, meeting_id: UUID, patient_id: UUID, draft_id: UUID,
+    payload: MDTReviewMarkerRequest, response: Response,
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    result = acknowledge_mdt_draft_copied(
+        db, owner=context.user, transcript_id=transcript_id, meeting_id=meeting_id,
+        patient_id=patient_id, draft_id=draft_id,
+        expected_content_revision=payload.expected_content_revision,
+    )
+    db.commit()
+    return MDTReviewMarkerResponse(**result)
+
+
+@router.patch("/meetings/{transcript_id}/{meeting_id}/review-focus", response_model=MDTReviewFocusResponse, responses=error_responses)
+def host_update_review_focus(
+    transcript_id: UUID, meeting_id: UUID, payload: MDTReviewFocusRequest, response: Response,
+    controller_epoch: int = Header(alias="X-MDT-Controller-Epoch", ge=1, le=MAX_CONTROLLER_EPOCH),
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    return MDTReviewFocusResponse(**update_mdt_review_focus(
+        db, owner=context.user, transcript_id=transcript_id, meeting_id=meeting_id,
+        controller_epoch=controller_epoch, patient_id=payload.review_focus_patient_id,
+        expected_revision=payload.expected_revision,
+    ))
 
 
 @router.get(HOST_DRAFTS + "/{draft_id}", response_model=MDTDraftDetail, responses=error_responses)
@@ -181,14 +288,33 @@ def update_host_editable_draft(
     return MDTEditableDraft(**result)
 
 
+@router.patch(HOST_DRAFTS + "/{draft_id}/closed-edit", response_model=MDTEditableDraft, responses=error_responses)
+def update_closed_host_editable_draft(
+    transcript_id: UUID, meeting_id: UUID, patient_id: UUID, draft_id: UUID,
+    payload: MDTDraftEditRequest, response: Response,
+    context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
+):
+    _no_store(response)
+    result = update_closed_mdt_draft_content(
+        db, owner=context.user, transcript_id=transcript_id,
+        meeting_id=meeting_id, patient_id=patient_id, draft_id=draft_id,
+        expected_updated_at=payload.expected_updated_at,
+        edited_output_text=payload.edited_output_text,
+        sections=[section.model_dump() for section in payload.sections] if payload.sections is not None else None,
+    )
+    return MDTEditableDraft(**result)
+
+
 @router.get(HOST_DRAFTS + "/{draft_id}/clipboard", response_model=MDTClipboard, responses=error_responses)
 def host_draft_clipboard(
     transcript_id: UUID, meeting_id: UUID, patient_id: UUID, draft_id: UUID, response: Response,
+    expected_content_revision: int = Query(ge=1, le=2147483647),
     context: AuthenticatedContext = Depends(require_full_context), db: Session = Depends(get_db),
 ):
     _no_store(response)
     content = MDTClipboard(**ready_mdt_patient_clipboard(
-        db, owner=context.user, transcript_id=transcript_id, meeting_id=meeting_id, patient_id=patient_id, draft_id=draft_id,
+        db, owner=context.user, transcript_id=transcript_id, meeting_id=meeting_id, patient_id=patient_id,
+        draft_id=draft_id, expected_content_revision=expected_content_revision,
     ))
     db.commit()
     return content

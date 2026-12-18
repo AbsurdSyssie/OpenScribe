@@ -12,14 +12,18 @@ from tests.test_mdt_control_api import _host_setup, _path, _room
 
 def test_host_transport_authorizes_current_source_and_bounds_metadata(client, db_session, make_team, make_user):
     owner, _ = _host_setup(client, db_session, make_team, make_user)
-    transcript_id, meeting_id = _room(owner, db_session)
-    epoch = client.post(_path(transcript_id, meeting_id)).json()["controller_epoch"]
+    room, epoch, _patient = access._create_room_with_controller(client, owner)
+    transcript_id, meeting_id = room["transcript_id"], room["meeting_id"]
     headers = {"X-MDT-Controller-Epoch": str(epoch)}
     path = f"/api/v1/mdt/meetings/{transcript_id}/{meeting_id}"
     created = client.post(f"{path}/sources", headers=headers, json={"source_label": "Synthetic microphone"})
     assert created.status_code == 201
     source_id = created.json()["source_id"]
-    started = client.post(f"{path}/capture", headers=headers, json={"action": "start"})
+    selection = client.get(f"{path}/selection")
+    assert selection.status_code == 200
+    started = client.post(f"{path}/capture", headers=headers, json={
+        "action": "start", "expected_selection_revision": selection.json()["revision"],
+    })
     assert started.status_code == 200
     capture_epoch = started.json()["capture_epoch"]
     source = f"{path}/sources/{source_id}"
@@ -77,7 +81,11 @@ def test_guest_transport_cannot_use_another_admitted_source_or_skip_csrf(
 
     alice, alice_headers, alice_source = admit("Synthetic microphone A")
     bob, bob_headers, bob_source = admit("Synthetic microphone B")
-    start = client.post(f"/api/v1/mdt/meetings/{room_key}/capture", headers=host_control, json={"action": "start"})
+    selection = client.get(f"/api/v1/mdt/meetings/{room_key}/selection")
+    assert selection.status_code == 200
+    start = client.post(f"/api/v1/mdt/meetings/{room_key}/capture", headers=host_control, json={
+        "action": "start", "expected_selection_revision": selection.json()["revision"],
+    })
     assert start.status_code == 200
     capture_epoch = start.json()["capture_epoch"]
     alice_path = f"{guest_base}/sources/{alice_source}"

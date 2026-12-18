@@ -300,6 +300,9 @@ def create_mdt_source(
                 ),
                 position=position, created_at=current,
             ))
+        if source_kind == "host":
+            from app.services.mdt_roles import bind_local_roster
+            bind_local_roster(db, root.owner_user_id, source)
         db.commit()
         return {
             "source_id": source_id, "meeting_id": meeting.id,

@@ -31,6 +31,8 @@ class MDTControlState(Base):
     capture_state: Mapped[str] = mapped_column(String(16), default="idle", server_default="idle", nullable=False)
     controller_epoch: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
     capture_epoch: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
+    guests_suspended: Mapped[bool] = mapped_column(default=False, server_default="false", nullable=False)
+    revision: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
     host_lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     recording_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     host_last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

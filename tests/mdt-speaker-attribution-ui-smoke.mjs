@@ -56,15 +56,19 @@ const makeDetail = (resultId, receiptId, mode = 'valid') => {
   if (mode === 'legacy') return base;
   base.attribution_revision = 4;
   base.attribution_scope = { kind: 'receipt', source_id: sourceId, receipt_id: mode === 'invalid-scope' ? receiptA : receiptId, capture_epoch: 1 };
-  base.roster_choices = [{ roster_entry_id: rosterA, display_name: 'Alex' }, { roster_entry_id: rosterB, display_name: 'Dr. Bé' }];
+  base.roster_choices = [
+    { roster_entry_id: rosterA, display_name: 'Alex', role: null, name: 'Alex' },
+    { roster_entry_id: rosterB, display_name: 'Dr. Bé', role: null, name: 'Dr. Bé' },
+  ];
   base.speaker_mappings = [{ speaker_id: '0', roster_entry_id: rosterA }];
   base.speaker_turns = [
-    { start: 0, end: 1, speaker_id: '0', effective_roster_entry_id: rosterA, effective_display_name: 'Alex', attribution_kind: 'mapping' },
-    { start: 2, end: 6, speaker_id: null, effective_roster_entry_id: null, effective_display_name: null, attribution_kind: 'unassigned' },
+    { start: 0, end: 1, speaker_id: '0', effective_roster_entry_id: rosterA, effective_display_name: 'Alex', effective_role: null, effective_name: 'Alex', attribution_kind: 'mapping' },
+    { start: 2, end: 6, speaker_id: null, effective_roster_entry_id: null, effective_display_name: null, effective_role: null, effective_name: null, attribution_kind: 'unassigned' },
   ];
   if (mode === 'empty-roster') {
     base.roster_choices = []; base.speaker_mappings = [];
-    base.speaker_turns[0] = { ...base.speaker_turns[0], effective_roster_entry_id: null, effective_display_name: null, attribution_kind: 'unassigned' };
+    base.speaker_turns[0] = { ...base.speaker_turns[0], effective_roster_entry_id: null, effective_display_name: null,
+      effective_role: null, effective_name: null, attribution_kind: 'unassigned' };
   }
   if (mode === 'invalid-choice') base.roster_choices[1].roster_entry_id = rosterA;
   if (mode === 'invalid-revision') base.attribution_revision = -1;
@@ -88,8 +92,10 @@ const request = async (url, options = {}) => {
   if (options.method === 'POST') {
     const body = JSON.parse(options.body); rosterPosts.push({ url, body, headers: options.headers });
     if (deferredRosterPost) return await new Promise((resolve) => { deferredRosterPost.resolve = resolve; });
-    currentA.roster_choices.push({ roster_entry_id: '66666666-6666-4666-8666-666666666666', display_name: body.display_name });
-    return { data: { roster_entry_id: '66666666-6666-4666-8666-666666666666', display_name: body.display_name } };
+    currentA.roster_choices.push({ roster_entry_id: '66666666-6666-4666-8666-666666666666', display_name: body.display_name,
+      role: null, name: body.display_name });
+    return { data: { roster_entry_id: '66666666-6666-4666-8666-666666666666', display_name: body.display_name,
+      role: null, name: body.display_name } };
   }
   if (options.method === 'PATCH') {
     const body = JSON.parse(options.body); mutations.push({ url, body, headers: options.headers });
@@ -99,25 +105,29 @@ const request = async (url, options = {}) => {
     if (body.action === 'map_speaker') {
       response.speaker_mappings = [...response.speaker_mappings.filter((row) => row.speaker_id !== body.speaker_id), { speaker_id: body.speaker_id, roster_entry_id: body.roster_entry_id }];
       response.speaker_turns.forEach((turn) => { if (turn.speaker_id === body.speaker_id && turn.attribution_kind !== 'override') {
-        turn.effective_roster_entry_id = body.roster_entry_id; turn.effective_display_name = body.roster_entry_id === rosterA ? 'Alex' : 'Dr. Bé'; turn.attribution_kind = 'mapping';
+        turn.effective_roster_entry_id = body.roster_entry_id;
+        turn.effective_display_name = body.roster_entry_id === rosterA ? 'Alex' : 'Dr. Bé';
+        turn.effective_role = null; turn.effective_name = turn.effective_display_name; turn.attribution_kind = 'mapping';
       } });
     } else if (body.action === 'clear_speaker') {
       response.speaker_mappings = response.speaker_mappings.filter((row) => row.speaker_id !== body.speaker_id);
       response.speaker_turns.forEach((turn) => { if (turn.speaker_id === body.speaker_id && turn.attribution_kind === 'mapping') {
-        turn.effective_roster_entry_id = null; turn.effective_display_name = null; turn.attribution_kind = 'unassigned';
+        turn.effective_roster_entry_id = null; turn.effective_display_name = null;
+        turn.effective_role = null; turn.effective_name = null; turn.attribution_kind = 'unassigned';
       } });
     } else {
       const index = response.turn_ranges.findIndex((turn) => turn.start === body.start && turn.end === body.end);
       if (body.action === 'set_turn_override') {
         const name = body.roster_entry_id === rosterA ? 'Alex' : 'Dr. Bé';
         response.speaker_turns[index] = { ...response.speaker_turns[index], effective_roster_entry_id: body.roster_entry_id,
-          effective_display_name: name, attribution_kind: 'override' };
+          effective_display_name: name, effective_role: null, effective_name: name, attribution_kind: 'override' };
       } else {
         const turn = response.speaker_turns[index];
         const mapped = response.speaker_mappings.find((row) => row.speaker_id === turn.speaker_id);
         const name = mapped ? (mapped.roster_entry_id === rosterA ? 'Alex' : 'Dr. Bé') : null;
         response.speaker_turns[index] = { ...turn, effective_roster_entry_id: mapped?.roster_entry_id || null,
-          effective_display_name: name, attribution_kind: mapped ? 'mapping' : 'unassigned' };
+          effective_display_name: name, effective_role: null, effective_name: name,
+          attribution_kind: mapped ? 'mapping' : 'unassigned' };
       }
     }
     currentA = JSON.parse(JSON.stringify(response));

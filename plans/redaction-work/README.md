@@ -9,15 +9,7 @@ This branch experiment measures the built-in OpenScribe redaction pipeline. It u
 - `source-data/pca_summary_tables_2025_26_v001.xlsx` is the [NHSBSA national summary workbook for financial year 2025/26](https://nhsbsa-opendata.s3.eu-west-2.amazonaws.com/pca/pca_summary_tables_2025_26_v001.xlsx). Use `Chemical_Substances` to rank by dispensed items. SHA-256 `56d842e23c458a4cedaf1dec9de0200b5f1b26a3bccb795dc0f0069d7ccde6fe`.
 - The benchmark runner and its focused tests remain at [`scripts/redaction_benchmark.py`](../../scripts/redaction_benchmark.py) and [`tests/test_redaction_benchmark.py`](../../tests/test_redaction_benchmark.py).
 
-The [NHSBSA 2025/26 Prescription Cost Analysis for England](https://www.nhsbsa.nhs.uk/statistical-collections/prescription-cost-analysis-england/prescription-cost-analysis-england-202526) covers community dispensing. OpenScribe loads the compact [medicine list](../../app/redaction/medications.json) once per process and checks spans that Presidio returns against it.
-
-## Medicine list
-
-The generator takes annual `Total Items` from `Chemical_Substances` for BNF chapters 01–15. It resolves each substance to one dm+d generic name by exact canonical name or through the workbook’s SNOMED product codes and dm+d product links. It adds counts when multiple substance codes resolve to the same name, then selects the first 500 by volume. Unresolved or ambiguous matches stay out of the ranking. This is an England community dispensing list. NHSBSA Copyright 2021-2026. The source data are available under the [Open Government Licence](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
-
-Reviewed exact aliases include Augmentin, Calpol, Eliquis, Nurofen, Panadol, and Ventolin from the dm+d trade-family data and [valproate](https://www.england.nhs.uk/wp-content/uploads/2023/05/Patient-decision-support-tool-is-valproate-the-right-epilepsy-treatment-for-me.pdf) from NHS England. The current filter compares whole detections with the list regardless of capitalisation. `Senna` also requires local context because it can be a person’s name. The transcript retains its original spelling.
-
-Regenerate the list from the local source files with `.venv/bin/python scripts/build_redaction_medicines.py`. The running app only reads the generated JSON. On a corpus benchmark, use `--legacy-medication-terms` to limit the list to the original four medicine terms. The report records that mode and the medicine list checksum.
+The source releases above record the inputs used in these experiments. For current acquisition, generation, review, and rollout steps, see [Updating the redaction medicines list](../../docs/updating-redaction-medicines.md). For a historical comparison with the original four medicine terms, pass `--legacy-medication-terms` to the corpus runner. The report records the mode and the shipped medicine list checksum.
 
 ## Labels and scoring
 

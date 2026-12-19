@@ -61,6 +61,8 @@ Do not add tests that call public provider endpoints or the public internet duri
 
 Use the [synthetic redaction benchmark](../plans/redaction-work/README.md) to compare the built-in detector with experimental configurations. The benchmark runs the local Presidio model, scores hand-labelled character spans, and reports missed identifiers and preserved terms that were masked. Run it only on synthetic transcripts. The benchmark needs the installed runtime dependencies and makes no database or provider requests.
 
+For a medicine list refresh, capture the baseline before changing the file and review both benchmark reports. [Updating the redaction medicines list](updating-redaction-medicines.md)
+
 For a compact medicine/name collision check across every entry in the shipped
 medicine list, use `scripts/drug_context_benchmark.py`. It runs four fixed
 synthetic medication sentences per term, plus exact-name collisions, oxygen and
@@ -80,13 +82,13 @@ git archive <baseline-ref> | tar -x -C /tmp/openscribe-redaction-baseline
 ```
 
 The runner imports code and reads the medicine list from each `--repo` tree;
-the current checkout's `.venv` supplies runtime dependencies. It compares
-per-case character coverage, so a reduction within a still-partial name span
-counts as a regression. The report also flags added or removed cases when the
-shipped list changes. These synthetic counts measure overlap in a few fixed
-sentence frames; they do not estimate real-world precision or recall, validate
-ASR variants, or show whether Presidio detected terms it missed before the
-application filter.
+the current checkout's `.venv` supplies runtime dependencies. It compares the
+masked fraction of each shared identifier, so a reduction within a still-partial
+name span counts as a regression. The report counts added and removed cases
+separately when the shipped list changes. These synthetic counts measure
+overlap in fixed sentence frames. They do not estimate real-world precision or
+recall, validate speech recognition variants, or report terms Presidio missed
+before the application filter.
 
 ## On-demand synthetic performance comparison
 

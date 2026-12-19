@@ -51,6 +51,7 @@ These documents are maintained as descriptions of implemented behavior or an exp
 | User-workspace migration history and legacy `/home` redirects | [home_brief.md](home_brief.md) |
 | Scribe workspace summary | [transcribe_brief.md](transcribe_brief.md) |
 | Transcript capture contracts and remaining roadmap | [transcript-capture.md](transcript-capture.md) |
+| Redaction medicines list maintenance | [updating-redaction-medicines.md](updating-redaction-medicines.md) |
 | Telehealth physical device, crash-recovery and release-validation procedure | [telehealth-crash-walkthrough.md](telehealth-crash-walkthrough.md) |
 | Template-suggestion preference | [template-suggestion-preference.md](template-suggestion-preference.md) |
 | Consultation-splitting preference rollout and partial recovery | [consultation-splitting-preference.md](consultation-splitting-preference.md) |

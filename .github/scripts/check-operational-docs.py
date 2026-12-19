@@ -37,6 +37,7 @@ MAINTAINED_DOCS: tuple[Path, ...] = tuple(
         "docs/home_brief.md",
         "docs/transcribe_brief.md",
         "docs/transcript-capture.md",
+        "docs/updating-redaction-medicines.md",
         "docs/template-suggestion-preference.md",
         "docs/consultation-splitting-preference.md",
         "docs/live_stt.md",

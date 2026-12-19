@@ -21,7 +21,8 @@ from app.services.consultation_split_generation import (
 )
 from app.services.consultation_splits import queue_split_execution, read_split_batch_json
 from app.services.content_crypto import encrypt_json_for_existing_owner
-from app.services.llm_adapters.runtime import build_provider_snapshot
+from app.services.llm_adapters.runtime import build_provider_snapshot, config_writing_output_token_cap
+from app.services.llm_adapters.types import GENERATION_OUTPUT_TOKEN_CAP
 from app.services.llm_backup import freeze_backup_selection
 from app.services.llm_generation_provider import (
     require_frozen_backup_matches,
@@ -82,6 +83,7 @@ def queue_confirmed_split_generation(
         unavailable_message="No LLM model is available for consultation splitting",
     )
     config, model = writing_provider.config, writing_provider.model_name
+    output_token_cap = config_writing_output_token_cap(config, model, GENERATION_OUTPUT_TOKEN_CAP)
     if writing_provider.uses_backup:
         require_frozen_backup_matches(db, source=batch, config_id=config.id, model_name=model)
     prepared = prepare_split_generation_request(
@@ -89,6 +91,7 @@ def queue_confirmed_split_generation(
         clinical_snapshot=read_split_batch_json(db, owner, batch=batch, field="clinical_snapshot_encrypted") or {},
         confirmed_plan=read_split_batch_json(db, owner, batch=batch, field="confirmed_plan_encrypted") or {},
         note_options_snapshot=read_split_batch_json(db, owner, batch=batch, field="note_options_snapshot_encrypted") or {},
+        output_token_cap_override=output_token_cap,
     )
     provider = build_provider_snapshot(config=config, model=model)
     request = split_generation_request_snapshot(

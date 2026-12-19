@@ -120,6 +120,7 @@ from ..services.stt import (
     get_stt_config as get_stt_config_service,
     list_selectable_stt_configs as list_selectable_stt_configs_service,
     list_stt_configs as list_stt_configs_service,
+    selectable_stt_models_for_config,
 )
 from ..services.templates import (
     GPT_OSS_CHECKER_MIN_COMPLETION_TOKENS,
@@ -135,7 +136,8 @@ from ..services.templates import (
     list_team_templates as list_team_templates_service,
     list_team_templates_for_member as list_team_templates_for_member_service,
 )
-from ..services.llm_adapters.runtime import provider_output_token_cap
+from ..services.llm_adapters.runtime import provider_output_token_cap, writing_output_token_cap
+from ..services.llm_adapters.types import GENERATION_OUTPUT_TOKEN_CAP
 from ..services.generation_presentation import generated_document_status_projection
 from ..services.smart_phrases import list_personal_smart_phrases as list_personal_smart_phrases_service
 from ..services.default_assets import (
@@ -153,7 +155,7 @@ def _quota_provider_output_caps(*, primary, backup, checker) -> list[dict[str, o
     caps: dict[str, int] = {}
     note_cap = max(NOTE_GENERATION_LENGTH_TOKEN_CAPS.values())
 
-    def add(config, model: str | None, nominal_cap: int) -> None:
+    def add(config, model: str | None, nominal_cap: int, *, writing: bool = False) -> None:
         if (
             config is None
             or not config.is_active
@@ -166,10 +168,13 @@ def _quota_provider_output_caps(*, primary, backup, checker) -> list[dict[str, o
         catalog = list(config.available_models_json or [])
         if model not in enabled or model not in catalog:
             return
-        cap = provider_output_token_cap(
-            adapter_kind=config.adapter_kind,
-            model=model,
-            nominal_cap=nominal_cap,
+        cap = (
+            writing_output_token_cap(
+                adapter_kind=config.adapter_kind, model=model, nominal_cap=nominal_cap,
+                provider_preset=config.provider_preset, base_url=config.base_url,
+            ) if writing else provider_output_token_cap(
+                adapter_kind=config.adapter_kind, model=model, nominal_cap=nominal_cap,
+            )
         )
         caps[model] = max(cap, caps.get(model, 0))
 
@@ -184,10 +189,10 @@ def _quota_provider_output_caps(*, primary, backup, checker) -> list[dict[str, o
             if selected:
                 models.append(selected)
             for model in dict.fromkeys(models):
-                add(config, model, note_cap)
+                add(config, model, GENERATION_OUTPUT_TOKEN_CAP, writing=True)
 
     if backup is not None:
-        add(backup.config, backup.model_name, note_cap)
+        add(backup.config, backup.model_name, GENERATION_OUTPUT_TOKEN_CAP, writing=True)
 
     if checker is not None:
         config = checker.config
@@ -1418,6 +1423,7 @@ def render_admin(
                 member_ids=[user.id for user in eligible_quota_users],
                 period=quota_period,
             )
+    selectable_stt_configs = list_selectable_stt_configs_service(db, current_user, team_id=selected_uuid) if selected_uuid else []
     context = {
         "request": request,
         "current_user": current_user,
@@ -1464,7 +1470,11 @@ def render_admin(
         "stt_inspection": stt_inspection,
         "stt_form": stt_form_override or stt_form_defaults(edit_stt_config, None),
         "stt_test_result": stt_test_result,
-        "selectable_stt_configs": list_selectable_stt_configs_service(db, current_user, team_id=selected_uuid) if selected_uuid else [],
+        "selectable_stt_configs": selectable_stt_configs,
+        "selectable_stt_models_by_config_id": {
+            config.id: selectable_stt_models_for_config(config)
+            for config in selectable_stt_configs
+        },
         "llm_configs": llm_configs,
         "llm_model_policy_by_config_id": llm_model_policy_by_config_id,
         "llm_role_selectable_configs": llm_role_selectable_configs,
@@ -1624,6 +1634,13 @@ def render_home(
                 else None
             )
     selectable_stt_configs = list_selectable_stt_configs_service(db, current_user) if is_manager else []
+    selectable_stt_models_by_config_id = {
+        config.id: selectable_stt_models_for_config(config) for config in selectable_stt_configs
+    }
+    if stt_selection and stt_selection.model_name_override:
+        current_models = selectable_stt_models_by_config_id.get(stt_selection.stt_config_id)
+        if current_models is not None and stt_selection.model_name_override not in current_models:
+            current_models.append(stt_selection.model_name_override)
     llm_selection = None
     if current_user.team_id is not None:
         try:
@@ -1733,6 +1750,7 @@ def render_home(
         "stt_selection": stt_selection,
         "stt_dictation_selection": stt_dictation_selection,
         "selectable_stt_configs": selectable_stt_configs,
+        "selectable_stt_models_by_config_id": selectable_stt_models_by_config_id,
         "llm_selection": llm_selection,
         "selectable_llm_configs": selectable_llm_configs,
         "deidentification_selection": deidentification_selection,
@@ -1881,6 +1899,7 @@ def render_onboarding(
     totp_secret: str | None = None,
     totp_uri: str | None = None,
     totp_qr_svg_data_uri: str | None = None,
+    enrollment_verified: bool = False,
     recovery_codes: list[str] | None = None,
     message: str | None = None,
     message_kind: str = "error",
@@ -1892,6 +1911,7 @@ def render_onboarding(
         "totp_secret": totp_secret,
         "totp_uri": totp_uri,
         "totp_qr_svg_data_uri": totp_qr_svg_data_uri,
+        "enrollment_verified": enrollment_verified,
         "recovery_codes": recovery_codes,
         "message": message,
         "message_kind": message_kind,

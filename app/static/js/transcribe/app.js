@@ -2,7 +2,7 @@ import { attachTranscribeActions } from './actions.js?v=20261207-empty-workspace
 import { readTranscribeBootstrap } from './bootstrap.js?v=20261005-multiple-problems';
 import { clearDelayedGenerationStatus, createDocumentNavigator, createInitialNoteRenderPreserver, formatWorkspaceCreatedAt, generationFailureDetailsHtml, generationFailureMessage, generationLoadingHtml, scheduleDelayedGenerationStatus } from './documents.js?v=20261201-production-reconcile';
 import { createTranscribeLayout } from './layout.js?v=20260810-followups-accessibility';
-import { createAudioCaptureController } from './media.js?v=20261201-capture-lease-edges';
+import { createAudioCaptureController } from './media.js?v=20261215-live-chunk-order';
 import { attachTelehealthControls } from './telehealthUI.js?v=20261127-transcript-draft';
 import { DeepgramLiveStream, trimPinnedVadSpeechBuffer } from './deepgramLiveStream.js?v=20261027-dictation-live-preview';
 import { createOwnedMicStream, createVadCaptureOptions } from './vadCapture.js?v=20261027-shared-vad-capture';
@@ -4229,8 +4229,9 @@ let statusDetailsHideTimer = null;
           latestIngestionJobStatus,
           deepgramLiveStreamingAvailable,
         }),
-        setNextLiveChunkSequenceNo: (value) => {
-          nextLiveChunkSequenceNo = value;
+        setNextLiveChunkSequenceNo: (value, uploadTranscriptId) => {
+          if (uploadTranscriptId !== transcriptId) return;
+          nextLiveChunkSequenceNo = Math.max(nextLiveChunkSequenceNo, value);
         },
         getDefaultMicStatusState: defaultMicStatusState,
         syncTranscriptTitleIfNeeded,
@@ -4243,9 +4244,9 @@ let statusDetailsHideTimer = null;
           window.showToast?.('Speaker labels may change when recording resumes or reconnects.', 'info', 6000);
           void persistUserAppPreferences({ diarization_warning_acknowledged: true }).catch(() => {});
         },
-        finalizeLiveCapture: async ({ keepalive = false } = {}) => {
-          if (!transcriptId) return null;
-          const response = await csrfFetch(`/api/v1/transcripts/${transcriptId}/finalize-live-capture`, {
+        finalizeLiveCapture: async ({ keepalive = false, transcriptId: targetTranscriptId = transcriptId } = {}) => {
+          if (!targetTranscriptId) return null;
+          const response = await csrfFetch(`/api/v1/transcripts/${targetTranscriptId}/finalize-live-capture`, {
             method: 'POST',
             credentials: 'include',
             keepalive,
@@ -4253,7 +4254,7 @@ let statusDetailsHideTimer = null;
           if (!response.ok) {
             throw new Error(await parseErrorMessage(response, 'Could not finalize live capture.'));
           }
-          await fetchWorkspace();
+          await fetchWorkspace(targetTranscriptId, { guardTranscriptId: targetTranscriptId });
           return response.json();
         },
         fetchWorkspace,
@@ -5592,7 +5593,11 @@ let statusDetailsHideTimer = null;
         activeIngestionMode = transcript?.ingestion_mode || null;
         activeTranscriptHasContent = Boolean(transcript?.has_transcript_content);
         latestSuccessfulIngestionCompletedAt = transcript?.latest_successful_ingestion_completed_at || null;
-        nextLiveChunkSequenceNo = transcript?.next_live_chunk_sequence_no_upload || 1;
+        // A workspace poll can predate the most recent upload acknowledgement.
+        const serverNextSequenceNo = transcript?.next_live_chunk_sequence_no_upload || 1;
+        nextLiveChunkSequenceNo = activeTranscriptChanged
+          ? serverNextSequenceNo
+          : Math.max(nextLiveChunkSequenceNo, serverNextSequenceNo);
         hasSttSelection = Boolean(workspace.stt_selected);
         deepgramLiveStreamingAvailable = nextDeepgramLiveStreamingAvailable;
         const nextDictationLiveStreamingAvailable = Boolean(workspace.dictation_live_streaming_available);

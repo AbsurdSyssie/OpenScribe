@@ -559,6 +559,7 @@ def test_generation_submits_before_one_provider_call_and_commits_exact_mixed_doc
     assert calls == [1] and observed == [(AttemptStatus.submitted, ConsultationSplitExecutionStatus.processing, ConsultationSplitBatchStatus.generating)]
     assert execution.status is ConsultationSplitExecutionStatus.completed and batch.status is ConsultationSplitBatchStatus.ready and attempt.status is AttemptStatus.settled
     assert len(docs) == 2 and len(sections) == 2 and all(doc.title == "Consultation split note" for doc in docs)
+    assert {doc.generation_snapshot_json["_openscribe_generation_output_token_cap"] for doc in docs} == {16_384}
     assert {doc.document_mode.value for doc in docs} == {"freeform", "structured"}
     structured_document = next(document for document in docs if document.document_mode is TemplateMode.structured)
     structured_sections = db_session.scalars(
@@ -828,6 +829,9 @@ def test_automatic_recovery_uses_frozen_provider_and_manual_retry_uses_current_s
     assert read_split_execution_json(db_session, owner, execution=automatic, field="provider_snapshot_encrypted") == read_split_execution_json(
         db_session, owner, execution=initial, field="provider_snapshot_encrypted"
     )
+    assert request_output_token_cap(read_split_execution_json(
+        db_session, owner, execution=automatic, field="request_payload_encrypted",
+    )) == 16_384
 
     # Once that automatic chance has terminally failed, a clinician-directed
     # retry is a new current-policy operation rather than a frozen replay.
@@ -851,6 +855,9 @@ def test_automatic_recovery_uses_frozen_provider_and_manual_retry_uses_current_s
     manual = db_session.get(ConsultationSplitExecution, queued.execution_id)
     assert queued.replayed is False
     assert (manual.llm_config_id, manual.provider_model, manual.attempt_no) == (current.id, "current-model", 3)
+    assert request_output_token_cap(read_split_execution_json(
+        db_session, owner, execution=manual, field="request_payload_encrypted",
+    )) == 30_000
 
 
 @pytest.mark.real_db_connections
@@ -2282,7 +2289,7 @@ def test_verifier_recoverable_response_is_cascaded_by_expired_transcript_without
     assert response_marker not in caplog.text
 
 
-@pytest.mark.parametrize("snapshot_schema", ["legacy_exact", "tampered"])
+@pytest.mark.parametrize("snapshot_schema", ["legacy_broad", "legacy_narrow", "tampered"])
 def test_recovery_reconstructs_only_exact_legacy_schema_and_rejects_tampering(
     db_session, make_user, make_llm_config, make_llm_selection, make_template,
     monkeypatch, snapshot_schema,
@@ -2313,7 +2320,7 @@ def test_recovery_reconstructs_only_exact_legacy_schema_and_rejects_tampering(
     request = read_split_execution_json(
         db_session, owner, execution=execution, field="request_payload_encrypted",
     )
-    if snapshot_schema == "legacy_exact":
+    if snapshot_schema != "tampered":
         from app.services.consultation_split_generation import (
             prepare_split_generation_recovery_request,
             split_generation_request_snapshot,
@@ -2343,7 +2350,8 @@ def test_recovery_reconstructs_only_exact_legacy_schema_and_rejects_tampering(
             note_options_snapshot=read_split_batch_json(db_session, owner, batch=batch, field="note_options_snapshot_encrypted"),
             failed_topic_uuids=[topic.topic_uuid for topic in failed_topics],
             accepted_sibling_outputs=accepted_siblings,
-            legacy_provider_schema=True,
+            legacy_provider_schema=snapshot_schema == "legacy_broad",
+            legacy_length_budget=True,
         )
         request = split_generation_request_snapshot(
             legacy_prepared, adapter_kind=LlmAdapterKind.gemini_enterprise,
@@ -2358,7 +2366,7 @@ def test_recovery_reconstructs_only_exact_legacy_schema_and_rejects_tampering(
     db_session.commit()
 
     provider_calls = []
-    if snapshot_schema == "legacy_exact":
+    if snapshot_schema != "tampered":
         _execution, batch, _attempt, outcomes = _rows(db_session, execution.id)
         from app.services.consultation_splits import read_split_batch_topic_template_snapshot
 

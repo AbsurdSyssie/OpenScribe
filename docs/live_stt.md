@@ -17,7 +17,7 @@ For the existing chunk-upload path:
 - `submitUserSpeechOnPause=true` flushes current speech when recording stops/pauses;
 - continuous speech is force-flushed around 30 seconds;
 - a forced flush uploads at most the latest 30 seconds and carries approximately 0.8 seconds of overlap into the next segment;
-- every upload uses a strictly increasing `chunk_sequence_no` and declared duration;
+- each new chunk uses a strictly increasing `chunk_sequence_no` and declared duration. Retries reuse the original sequence number and idempotency key. Uploads stay ordered across capture stops; a failed part holds later queued parts until retry or explicit discard, and another capture waits for the drain to finish. The browser advances on upload acceptance or a newer server count. Delayed workspace updates cannot rewind the count for the same transcript.
 - chunks are converted to mono 16 kHz PCM WAV and sent to the owner-only audio-chunk route;
 - the workspace polls while capture/processing is active so applied text appears without a manual refresh.
 

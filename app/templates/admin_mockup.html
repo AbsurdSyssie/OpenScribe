@@ -4079,7 +4079,7 @@
                     <form method="post" action="/admin/stt-selection" data-policy-stt-form>
                       <input type="hidden" name="team_id" value="{{ selected_team.id }}"><input type="hidden" name="purpose" value="{{ purpose }}"><input type="hidden" name="return_view" value="workspace"><input type="hidden" name="return_tab" value="provider-policy">
                       <div class="policy-cell" data-label="Provider instance"><select class="select-like" name="stt_config_id" aria-label="{{ label }} provider instance" required data-policy-provider-select>
-                        {% for config in selectable_stt_configs %}<option value="{{ config.id }}" data-models='{{ config.available_models_json|tojson|forceescape }}' data-default-model="{{ config.model_name or '' }}" data-default-language="{{ config.language or '' }}"{% if selection and selection.stt_config_id == config.id %} selected{% endif %}>{{ config.label }} · {{ config.adapter_kind.value }}</option>{% endfor %}
+                        {% for config in selectable_stt_configs %}<option value="{{ config.id }}" data-models='{{ selectable_stt_models_by_config_id.get(config.id, config.available_models_json or [])|tojson|forceescape }}' data-default-model="{% if config.model_name and (not (config.inspection_metadata_json or {}).get('sample_verified_at') or config.model_name in selectable_stt_models_by_config_id.get(config.id, config.available_models_json or [])) %}{{ config.model_name }}{% endif %}" data-default-language="{{ config.language or '' }}"{% if selection and selection.stt_config_id == config.id %} selected{% endif %}>{{ config.label }} · {{ config.adapter_kind.value }}</option>{% endfor %}
                       </select></div>
                       <div class="policy-cell" data-label="Model"><select class="select-like" name="provider_model" aria-label="{{ label }} model" data-policy-model-select data-selected-value="{{ selection.model_name_override if selection else '' }}"></select></div>
                       <div class="policy-cell" data-label="Language"><input class="select-like" name="language" aria-label="{{ label }} language override" value="{{ selection.language_override if selection else '' }}" placeholder="Provider default / auto" data-policy-language-input></div>
@@ -5956,8 +5956,9 @@
               <h3>Provider defaults</h3>
               <div class="wizard-form-grid wizard-spaced">
                 <div class="field">
-                  <label for="stt-default-model">Default model</label>
+                  <label id="stt-default-model-label" for="stt-default-model">Default model</label>
                   <select id="stt-default-model" name="model_name" data-edit-default-model></select>
+                  <input id="stt-manual-model" name="model_name" type="text" maxlength="255" autocomplete="off" aria-labelledby="stt-default-model-label" placeholder="Enter exact provider model ID" hidden disabled />
                   <p class="field-help" id="stt-model-selection-note" hidden></p>
                 </div>
                 <div class="field">
@@ -7090,6 +7091,7 @@
       const cancelSttWizard = document.getElementById("cancel-stt-wizard");
       const sttWizardBack = document.getElementById("stt-wizard-back");
       document.getElementById("stt-default-model")?.addEventListener("change", () => clearWizardError("stt-wizard-error"));
+      document.getElementById("stt-manual-model")?.addEventListener("input", () => clearWizardError("stt-wizard-error"));
       const sttWizardNext = document.getElementById("stt-wizard-next");
       const providerChoices = [
         ...document.querySelectorAll("[data-provider-choice]"),
@@ -7109,6 +7111,10 @@
       let sttOriginalPreset = "";
       let sttOriginalHasSecret = false;
       let sttBusy = false;
+
+      function sttAuthenticationOptional(preset) {
+        return preset === "custom_rest_openapi" || preset === "custom_openai_compatible";
+      }
 
       function setSttStep(step, { focus = true } = {}) {
         clearWizardError("stt-wizard-error");
@@ -7140,9 +7146,10 @@
 
       function updateSttProviderFields({ resetLabel = true } = {}) {
         const advanced = selectedSttProvider.startsWith("Custom");
-        const optionalAuth = selectedSttProvider === "Custom REST/OpenAPI";
+        const preset = document.getElementById("stt-provider-preset").value;
+        const optionalAuth = sttAuthenticationOptional(preset);
         const apiKey = document.getElementById("stt-api-key");
-        const canInherit = selectedSttProvider === ({openai: "OpenAI", deepgram: "Deepgram", elevenlabs: "ElevenLabs", custom_openai_compatible: "Custom OpenAI-compatible", custom_rest_openapi: "Custom REST/OpenAPI"}[sttOriginalPreset]) && sttOriginalHasSecret;
+        const canInherit = !optionalAuth && preset === sttOriginalPreset && sttOriginalHasSecret;
         document.getElementById("stt-provider-name-field").hidden = !advanced;
         document.getElementById("stt-base-url-field").hidden = !advanced;
         document.getElementById("stt-openapi-field").hidden =
@@ -7171,42 +7178,41 @@
         document.getElementById("inspection-status").textContent = result.config.setup_status_label || result.config.setup_status;
         document.getElementById("inspection-notes").textContent = [...(result.warnings || []), ...(result.notes || [])].join(" · ") || "None";
         const modelSelect = document.getElementById("stt-default-model");
+        const manual = document.getElementById("stt-manual-model");
+        const note = document.getElementById("stt-model-selection-note");
+        const custom = selectedSttProvider === "Custom OpenAI-compatible";
+        const manualRequired = custom && !models.length;
+        manual.hidden = manual.disabled = !manualRequired;
+        manual.value = manualRequired ? sttSavedModel : "";
+        modelSelect.hidden = modelSelect.disabled = manualRequired;
+        document.getElementById("stt-default-model-label").htmlFor = manualRequired ? manual.id : modelSelect.id;
         modelSelect.replaceChildren();
-        const blank = document.createElement("option");
         const savedModelAvailable = Boolean(sttSavedModel && models.includes(sttSavedModel));
-        blank.value = "";
-        blank.textContent = "Choose a replacement or provider default…";
-        if (sttSavedModel && !savedModelAvailable) {
+        const savedModelMissing = Boolean(sttSavedModel && !savedModelAvailable);
+        if (!custom || (savedModelMissing && !manualRequired)) {
+          const blank = new Option(custom ? "Choose a model…" : "Choose a replacement or provider default…", "");
           blank.disabled = true;
-          blank.selected = true;
-          const providerDefault = document.createElement("option");
-          providerDefault.value = "provider-default";
-          providerDefault.dataset.providerDefault = "true";
-          providerDefault.textContent = "Provider default";
-          modelSelect.appendChild(blank);
-          modelSelect.appendChild(providerDefault);
-          document.getElementById("stt-model-selection-note").textContent = `Inspection did not return the saved model “${sttSavedModel}”. Choose another model or select Provider default to continue.`;
-          document.getElementById("stt-model-selection-note").hidden = false;
-        } else {
-          blank.disabled = true;
-          const providerDefault = document.createElement("option");
-          providerDefault.value = "provider-default";
-          providerDefault.dataset.providerDefault = "true";
-          providerDefault.textContent = "Provider default";
-          modelSelect.appendChild(blank);
-          modelSelect.appendChild(providerDefault);
-          document.getElementById("stt-model-selection-note").textContent = "";
-          document.getElementById("stt-model-selection-note").hidden = true;
+          modelSelect.add(blank);
         }
-        models.forEach((model) => {
-          const option = document.createElement("option");
-          option.value = `model:${model}`;
+        if (!custom) {
+          const providerDefault = new Option("Provider default", "provider-default");
+          providerDefault.dataset.providerDefault = "true";
+          modelSelect.add(providerDefault);
+        }
+        for (const model of models) {
+          const option = new Option(model, `model:${model}`);
           option.dataset.modelId = model;
-          option.textContent = model;
-          modelSelect.appendChild(option);
-        });
+          modelSelect.add(option);
+        }
         if (savedModelAvailable) modelSelect.value = `model:${sttSavedModel}`;
-        if (!sttSavedModel) modelSelect.value = "provider-default";
+        else if (savedModelMissing) modelSelect.value = "";
+        else if (!custom) modelSelect.value = "provider-default";
+        if (manualRequired) note.textContent = "Enter the exact model ID configured on this server. OpenScribe will check transcription when you save.";
+        else if (custom && savedModelMissing) note.textContent = "The server did not list the previously saved model. Choose a replacement.";
+        else if (custom) note.textContent = "OpenScribe will check transcription with this model when you save.";
+        else if (savedModelMissing) note.textContent = `Inspection did not return the saved model “${sttSavedModel}”. Choose another model or select Provider default to continue.`;
+        else note.textContent = "";
+        note.hidden = !note.textContent;
       }
 
       function clearWizardError(id) {
@@ -7762,6 +7768,7 @@
       function renderConnectionFields(button) {
         const container = detailsNode("provider-details-connection-fields"); container.replaceChildren();
         const preset = button.dataset.providerPreset || "";
+        const optional = providerDetailsKind === "llm" ? preset === "ollama" : sttAuthenticationOptional(preset);
         providerDetailsRemoveSavedKey = false;
         const base = addDetailsField(container, "Endpoint", "provider-details-base-url", button.dataset.baseUrl, "url");
         base.required = true;
@@ -7815,7 +7822,7 @@
           priorityLabel.append(priority, priorityText); container.append(priorityLabel);
           const priorityHelp = document.createElement("p"); priorityHelp.className = "field-help";
           priorityHelp.textContent = "Priority requests can cost more. One Priority request follows a temporary capacity 429; this fallback does not apply to dedicated capacity mode."; container.append(priorityHelp);
-        } else if ((providerDetailsKind === "llm" && preset !== "gemini_enterprise" && preset !== "ollama") || (providerDetailsKind === "stt" && preset !== "custom_rest_openapi")) {
+        } else if (!optional) {
           const authHeading = document.createElement("h3"); authHeading.textContent = "Authentication"; container.append(authHeading);
           const key = addDetailsField(container, "API key", "provider-details-token", "", "password", "new-password");
           key.autocomplete = "new-password";
@@ -7823,7 +7830,6 @@
             const saved = document.createElement("p"); saved.className = "field-help"; saved.textContent = "Key saved — paste to replace"; container.append(saved);
           }
         }
-        const optional = providerDetailsKind === "llm" ? preset === "ollama" : preset === "custom_rest_openapi";
         if (optional) {
           const authHeading = document.createElement("h3"); authHeading.textContent = "Authentication"; container.append(authHeading);
           const savedBearerKey = button.dataset.hasSecret === "true" && button.dataset.authMode === "bearer";
@@ -8267,7 +8273,7 @@
       function revisionPayload() {
         const button = providerDetailsOpener; const value = (id) => detailsNode(id)?.value.trim() || "";
         const preset = button.dataset.providerPreset || "";
-        const optional = providerDetailsKind === "llm" ? preset === "ollama" : preset === "custom_rest_openapi";
+        const optional = providerDetailsKind === "llm" ? preset === "ollama" : sttAuthenticationOptional(preset);
         const token = value("provider-details-token");
         if (providerDetailsKind === "llm" && preset === "bedrock_http_gateway" && !value("provider-details-region")) { const error = new Error("Choose an AWS region for this Bedrock gateway."); error.field = "provider-details-region"; throw error; }
         if (optional && button.dataset.hasSecret === "true" && button.dataset.authMode === "bearer" && !token && !providerDetailsRemoveSavedKey) {
@@ -8275,9 +8281,12 @@
         }
         if (providerDetailsKind === "llm" && preset === "gemini_enterprise" && value("provider-details-google-auth") === "service_account_json" && !value("provider-details-google-credential") && button.dataset.googleAuthMethod !== "service_account_json") { const error = new Error("Enter a service-account credential for this authentication method."); error.field = "provider-details-google-credential"; throw error; }
         if (providerDetailsKind === "llm" && preset !== "gemini_enterprise" && preset !== "ollama" && !token && button.dataset.hasSecret !== "true") { const error = new Error("Enter the API key for this provider."); error.field = "provider-details-token"; throw error; }
-        if (providerDetailsKind === "stt" && preset !== "custom_rest_openapi" && !token && button.dataset.hasSecret !== "true") { const error = new Error("Enter the API key for this provider."); error.field = "provider-details-token"; throw error; }
+        if (providerDetailsKind === "stt" && !optional && !token && button.dataset.hasSecret !== "true") { const error = new Error("Enter the API key for this provider."); error.field = "provider-details-token"; throw error; }
         const payload = {team_id: providerDetailsTeamId(), provider_preset: preset, label: value("provider-details-label"), base_url: value("provider-details-base-url"), bearer_token: optional && providerDetailsRemoveSavedKey && !token ? null : (token || null), revision_of_config_id: button.dataset.configId};
-        if (providerDetailsKind === "stt") payload.openapi_path = value("provider-details-openapi-path") || null;
+        if (providerDetailsKind === "stt") {
+          payload.openapi_path = value("provider-details-openapi-path") || null;
+          if (preset === "custom_openai_compatible" && providerDetailsRemoveSavedKey && !token) payload.credential_action = "remove";
+        }
         else {
           payload.bedrock_region = value("provider-details-region") || null;
           if (preset === "gemini_enterprise") {
@@ -8320,14 +8329,16 @@
         detailsNode("provider-details-model-intro").textContent = `${providerDetailsModels.length} model${providerDetailsModels.length === 1 ? "" : "s"} returned by this provider.`;
         detailsNode("provider-details-revision-review").hidden = false;
         const select = detailsNode("provider-details-revision-model"); select.replaceChildren(new Option("Choose a model", ""));
-        if (providerDetailsKind === "stt") { const defaultChoice = new Option("Provider default", ""); defaultChoice.dataset.providerDefault = "true"; select.add(defaultChoice); }
+        const customStt = providerDetailsKind === "stt" && providerDetailsOpener.dataset.providerPreset === "custom_openai_compatible";
+        if (providerDetailsKind === "stt" && !customStt) { const defaultChoice = new Option("Provider default", ""); defaultChoice.dataset.providerDefault = "true"; select.add(defaultChoice); }
         providerDetailsModels.forEach((name) => select.add(new Option(name, name)));
         const prior = providerDetailsOpener.dataset.modelName || "";
         const manual = detailsNode("provider-details-revision-manual-wrap");
         const manualInput = detailsNode("provider-details-revision-manual-model");
-        const manualRequired = providerDetailsKind === "llm" && (!providerDetailsModels.length || result.discovery_status === "manual_required");
+        const manualRequired = (customStt && !providerDetailsModels.length)
+          || (providerDetailsKind === "llm" && (!providerDetailsModels.length || result.discovery_status === "manual_required"));
         if (providerDetailsModels.includes(prior)) select.value = prior;
-        else if (providerDetailsKind === "stt" && !prior) select.selectedIndex = 1;
+        else if (providerDetailsKind === "stt" && !customStt && !prior) select.selectedIndex = 1;
         else select.selectedIndex = 0;
         const teamDefault = providerDetailsModal.dataset.llmDefaultModel || "";
         const teamDefaultMissing = providerDetailsKind === "llm"
@@ -8337,13 +8348,19 @@
           && !providerDetailsModels.includes(teamDefault);
         if (teamDefaultMissing && !manualRequired) select.value = "";
         manual.hidden = !manualRequired; manualInput.value = manualRequired ? prior : "";
-        select.hidden = manualRequired;
+        select.closest("label").hidden = manualRequired;
         detailsNode("provider-details-save-connection").textContent = "Save connection";
         detailsNode("provider-details-save-connection").dataset.idleLabel = "Save connection";
         detailsTab("models");
-        const needsChoice = providerDetailsKind === "llm"
+        const needsChoice = (providerDetailsKind === "llm" || customStt)
           ? (manualRequired ? !prior : !providerDetailsModels.includes(prior))
-          : (Boolean(prior) ? !providerDetailsModels.includes(prior) : false);
+          : Boolean(prior) && !providerDetailsModels.includes(prior);
+        if (customStt) {
+          detailsStatus(manualRequired
+            ? "The server returned no model list. Enter the exact model ID. OpenScribe will check transcription when you save."
+            : "Choose the model to use. OpenScribe will check transcription when you save.");
+          return needsChoice;
+        }
         const discoveryUnavailable = result.discovery_status === "manual_required" || !providerDetailsModels.length;
         detailsStatus(needsChoice
           ? (teamDefaultMissing ? "Inspection did not return the team's writing assistant default. Choose a replacement before saving." : providerDetailsModels.length ? "Inspection did not return the saved model. Choose a replacement before saving." : "Model discovery is unavailable. Choose a model or Provider default before saving.")
@@ -8383,7 +8400,9 @@
         const manual = detailsNode("provider-details-revision-manual-model");
         const model = manualWrap.hidden ? select.value : manual.value.trim();
         if (providerDetailsKind === "llm" && !model) { detailsError("Enter or choose a model before saving.", manualWrap.hidden ? select : manual); return; }
-        const isProviderDefault = providerDetailsKind === "stt" && select.selectedOptions[0]?.dataset.providerDefault === "true";
+        const customStt = providerDetailsKind === "stt" && providerDetailsOpener.dataset.providerPreset === "custom_openai_compatible";
+        const isProviderDefault = providerDetailsKind === "stt" && !customStt && select.selectedOptions[0]?.dataset.providerDefault === "true";
+        if (customStt && !model) { detailsError("Enter or choose a model before saving.", manualWrap.hidden ? select : manual); return; }
         if (providerDetailsKind === "stt" && !model && !isProviderDefault) { detailsError("Choose a model or Provider default before saving.", select); return; }
         const previousModelState = detailsModelValues();
         const preserveModelDraft = previousModelState !== providerDetailsModelBaseline;
@@ -8497,6 +8516,7 @@
           const result = await apiJson(`/api/v1/${providerDetailsKind}-configs/drafts`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
           const needsModelChoice = renderRevisionModels(result);
           providerDetailsTestedConnection = {revision: detailsRevisionValues(), credential: testedCredentialValue()};
+          if (providerDetailsKind === "stt" && payload.provider_preset === "custom_openai_compatible") return;
           if (!providerInspectionConfirmed(result)) {
             if (!needsModelChoice) detailsTab("connection");
             const notes = providerInspectionFeedback(result);
@@ -8793,8 +8813,7 @@
           setWizardPending(form, sttWizard, sttWizardNext, cancelSttWizard, document.getElementById("stt-wizard-status"), "Checking the STT provider settings…", "Checking connection…", "Please wait…");
           const value = (name) => form.elements.namedItem(name)?.value.trim() || undefined;
           try {
-            const optionalAuth = selectedSttProvider === "Custom REST/OpenAPI";
-            if (!optionalAuth && !value("bearer_token") && document.getElementById("stt-api-key").required) {
+            if (!value("bearer_token") && document.getElementById("stt-api-key").required) {
               throw new Error("Enter the API key for this provider.");
             }
             const result = await apiJson("/api/v1/stt-configs/drafts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ team_id: value("team_id"), provider_preset: value("provider_preset"), label: value("label") || null, base_url: value("base_url"), openapi_path: value("openapi_path") || null, bearer_token: value("bearer_token") || null, revision_of_config_id: value("revision_of_config_id") || null }) });
@@ -8807,9 +8826,15 @@
             renderSttInspection(result);
             setSttStep(3);
             const models = result.available_model_options?.map((item) => item.id) || result.available_models || [];
-            successMessage = models.length
-              ? `Provider check complete. ${models.length} model${models.length === 1 ? "" : "s"} listed; review any notes before continuing.`
-              : "Provider check complete. No model list was returned; review the provider notes before saving.";
+            if (selectedSttProvider === "Custom OpenAI-compatible") {
+              successMessage = models.length
+                ? `Discovered ${models.length} model${models.length === 1 ? "" : "s"}. OpenScribe will check transcription when you save.`
+                : "The server returned no model list. You can enter the exact model ID on the next step.";
+            } else {
+              successMessage = models.length
+                ? `Provider check complete. ${models.length} model${models.length === 1 ? "" : "s"} listed; review any notes before continuing.`
+                : "Provider check complete. No model list was returned; review the provider notes before saving.";
+            }
             window.resetAdminFormBaseline?.(form);
           } catch (error) { pendingFocus = wizardError("stt-wizard-error", error, { focus: false, action: "inspection" }); }
           finally {
@@ -8822,19 +8847,25 @@
         } else if (currentSttStep < 4) {
           setSttStep(currentSttStep + 1);
         } else {
-          if (!document.getElementById("stt-default-model").value) {
-            const focusTarget = wizardError("stt-wizard-error", new Error("Choose a replacement model or explicitly select Provider default."), { focus: false, action: "validation" });
-            focusTarget?.focus();
+          const modelSelect = document.getElementById("stt-default-model");
+          const manual = document.getElementById("stt-manual-model");
+          const modelField = manual.hidden ? modelSelect : manual;
+          if (!modelField.value.trim()) {
+            const custom = selectedSttProvider === "Custom OpenAI-compatible";
+            const error = new Error(custom ? "Enter or choose a model before saving." : "Choose a replacement model or explicitly select Provider default.");
+            error.details = {field: "model_name"};
+            wizardError("stt-wizard-error", error, { action: "validation" });
             return;
           }
           sttBusy = true;
           clearWizardError("stt-wizard-error");
           const form = document.getElementById("stt-wizard-form");
           let pendingFocus = null;
-          setWizardPending(form, sttWizard, sttWizardNext, cancelSttWizard, document.getElementById("stt-wizard-status"), "Saving STT provider settings…", "Saving provider…", "Please wait…");
+          const checkingTranscription = selectedSttProvider === "Custom OpenAI-compatible";
+          const status = checkingTranscription ? "Checking transcription with the selected model…" : "Saving STT provider settings…";
+          setWizardPending(form, sttWizard, sttWizardNext, cancelSttWizard, document.getElementById("stt-wizard-status"), status, "Saving provider…", "Please wait…");
           try {
-            const selectedModelOption = document.getElementById("stt-default-model").selectedOptions[0];
-            const selectedModel = selectedModelOption?.dataset.providerDefault === "true" ? null : (selectedModelOption?.dataset.modelId || null);
+            const selectedModel = manual.hidden ? modelSelect.selectedOptions[0]?.dataset.modelId || null : manual.value.trim();
             await apiJson(`/api/v1/stt-configs/${encodeURIComponent(sttDraftId)}/finalize`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ team_id: form.elements.team_id.value, label: form.elements.label.value, model_name: selectedModel, language: form.elements.language.value || null, is_active: form.elements.is_active.checked, diarization_live_enabled: form.elements.diarization_live_enabled.checked, diarization_batch_enabled: form.elements.diarization_batch_enabled.checked, diarization_field_name: form.elements.diarization_field_name.value.trim() || null, diarization_on_value: form.elements.diarization_on_value.value, diarization_off_value: form.elements.diarization_off_value.value }) });
             sttDraftId = "";
             window.allowAdminNavigation?.();

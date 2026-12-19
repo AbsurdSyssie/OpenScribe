@@ -1096,6 +1096,7 @@ def test_direct_managed_user_creation_sets_temp_password_onboarding_state(client
     assert response.json()["onboarding_state"] == "pending_password_change"
     persisted_user = db_session.get(User, UUID(response.json()["id"]))
     assert persisted_user is not None
+    assert persisted_user.first_use_activation_eligible
     assert persisted_user.password_hash != "TempPass1"
     assert persisted_user.password_hash.startswith("$argon2id$")
     assert_error(duplicate, status_code=409, code="conflict", message="User already exists")
@@ -1236,6 +1237,121 @@ def test_system_admin_can_create_and_finalize_stt_provider_draft(client, db_sess
     options_after = client.get(f"/api/v1/stt-selection/options?team_id={team.id}")
     assert options_after.status_code == 200
     assert [item["id"] for item in options_after.json()] == [str(config_id)]
+
+
+@pytest.mark.parametrize(("catalog_status", "api_key"), [(200, "synthetic-stt-key"), (404, None), (401, "synthetic-stt-key")])
+def test_custom_stt_draft_discovers_or_accepts_exact_model_and_verifies_before_activation(
+    client, db_session, make_team, make_user, monkeypatch, catalog_status, api_key,
+):
+    team = make_team(name="Custom STT Clinic")
+    admin_email = "admin-custom-stt@example.com"
+    make_user(email=admin_email, password="password-1", is_system_admin=True)
+    assert login(client, email=admin_email, password="password-1").status_code == 200
+    catalog_statuses = [catalog_status]
+
+    def catalog(method, url, *, headers, **kwargs):
+        assert (method, url) == ("GET", "http://127.0.0.1:8010/v1/models")
+        assert (headers or {}).get("Authorization") == (f"Bearer {api_key}" if api_key else None)
+        return FakeHttpxResponse({"data": [{"id": "parakeet"}, {"id": "catalog-only-model"}]}, catalog_statuses[0])
+
+    probe_calls = []
+
+    def transcribe(**request):
+        assert request["base_url"] == "http://127.0.0.1:8010"
+        assert request["transcribe_path"] == "/v1/audio/transcriptions"
+        assert request["model_name"] == "parakeet"
+        assert request["bearer_token"] == api_key
+        assert request["audio_bytes"].startswith(b"RIFF")
+        probe_calls.append(request["model_name"])
+        if catalog_status == 404 and len(probe_calls) == 1:
+            raise AppError(502, "stt_request_failed", "STT provider request failed")
+        return "Synthetic microphone check"
+
+    monkeypatch.setattr("app.services.stt.httpx.stream", catalog)
+    monkeypatch.setattr("app.services.stt.read_team_stt_bearer_token", lambda **kwargs: api_key)
+    monkeypatch.setattr("app.services.stt._transcribe_via_http", transcribe)
+    draft = client.post("/api/v1/stt-configs/drafts", json={
+        "team_id": str(team.id), "provider_preset": "custom_openai_compatible",
+        "base_url": "http://127.0.0.1:8010/v1/", "bearer_token": api_key,
+    })
+    assert "synthetic-stt-key" not in draft.text
+    if catalog_status == 401:
+        assert draft.status_code == 401
+        assert client.get(f"/api/v1/stt-configs?team_id={team.id}").json() == []
+        return
+
+    assert draft.status_code == 200, draft.text
+    body = draft.json()
+    assert body["available_models"] == (["catalog-only-model", "parakeet"] if catalog_status == 200 else [])
+    assert body["config"]["setup_status"] == "pending_model_selection"
+    config_id = body["config"]["id"]
+    url = f"/api/v1/stt-configs/{config_id}/finalize"
+    payload = {"team_id": str(team.id), "label": "Custom STT", "model_name": "parakeet", "is_active": True}
+    if catalog_status == 404:
+        assert client.post(url, json=payload).status_code == 502
+        saved = client.get(f"/api/v1/stt-configs/{config_id}?team_id={team.id}").json()
+        assert saved["setup_status"] == "pending_model_selection"
+        assert saved["is_active"] is False
+    finalized = client.post(url, json=payload)
+    assert finalized.status_code == 200, finalized.text
+    assert finalized.json()["setup_status"] == "ready"
+    assert finalized.json()["model_name"] == "parakeet"
+    assert finalized.json()["available_models_json"] == (["catalog-only-model", "parakeet"] if catalog_status == 200 else ["parakeet"])
+    options = client.get(f"/api/v1/stt-selection/options?team_id={team.id}")
+    assert options.status_code == 200
+    assert options.json()[0]["available_models_json"] == ["parakeet"]
+    rejected_override = client.post("/api/v1/stt-selection", json={
+        "team_id": str(team.id),
+        "stt_config_id": config_id,
+        "model_name_override": "catalog-only-model",
+    })
+    assert rejected_override.status_code == 422
+    accepted_override = client.post("/api/v1/stt-selection", json={
+        "team_id": str(team.id),
+        "stt_config_id": config_id,
+        "model_name_override": "parakeet",
+    })
+    assert accepted_override.status_code == 200
+    policy_page = client.get(f"/admin?team_id={team.id}&team_tab=provider-policy")
+    assert policy_page.status_code == 200
+    stt_selector = policy_page.text.split("data-policy-provider-select", 1)[1].split("</select>", 1)[0]
+    assert 'data-models=\'[&#34;parakeet&#34;]\'' in stt_selector
+    assert "catalog-only-model" not in stt_selector
+    assert client.post(url, json=payload).status_code == 200
+    assert len(probe_calls) == (2 if catalog_status == 404 else 1)
+    reinspected = client.post(f"/api/v1/stt-configs/{config_id}/inspect?team_id={team.id}")
+    assert reinspected.status_code == 200
+    assert reinspected.json()["inspection_metadata_json"].get("sample_verified_at")
+    assert client.get(f"/api/v1/stt-selection/options?team_id={team.id}").json()[0]["available_models_json"] == ["parakeet"]
+
+    if catalog_status == 200:
+        catalog_statuses[0] = 401
+        rejected_refresh = client.post(f"/api/v1/stt-configs/{config_id}/inspect?team_id={team.id}")
+        assert rejected_refresh.status_code == 200
+        assert rejected_refresh.json()["credential_status"] == "invalid"
+        assert rejected_refresh.json()["inspection_metadata_json"].get("sample_verified_at")
+        catalog_statuses[0] = 200
+        restored_refresh = client.post(f"/api/v1/stt-configs/{config_id}/inspect?team_id={team.id}")
+        assert restored_refresh.status_code == 200
+        assert restored_refresh.json()["credential_status"] == "verified"
+        assert restored_refresh.json()["inspection_metadata_json"].get("sample_verified_at")
+        assert client.get(f"/api/v1/stt-selection/options?team_id={team.id}").json()[0]["available_models_json"] == ["parakeet"]
+
+        leader = make_user(email="leader-custom-stt@example.com", password="password-2", team=team, team_role=TeamRole.leader)
+        assert login(client, email=leader.email, password="password-2").status_code == 200
+        home = client.get("/workspace/team/ai-services")
+        assert home.status_code == 200
+        home_selector = home.text.split("data-stt-config-select", 1)[1].split("</select>", 1)[0]
+        assert 'data-models=\'[&#34;parakeet&#34;]\'' in home_selector
+        assert "catalog-only-model" not in home_selector
+
+    config = db_session.get(TeamSttConfig, UUID(config_id))
+    assert config is not None
+    config.base_url = "http://127.0.0.1:8011"
+    db_session.commit()
+    stale_options = client.get(f"/api/v1/stt-selection/options?team_id={team.id}")
+    assert stale_options.status_code == 200
+    assert stale_options.json()[0]["available_models_json"] == []
 
 
 def test_system_admin_can_replace_stt_draft_credential_without_body_config_id(client, db_session, make_team, make_user, monkeypatch):
@@ -1892,6 +2008,52 @@ def test_system_admin_can_provision_openai_compatible_stt_without_secret(client,
     persisted = db_session.scalar(select(TeamSttConfig).where(TeamSttConfig.id == UUID(body["id"])))
     assert persisted is not None
     assert persisted.vault_secret_ref == ""
+
+
+def test_custom_stt_direct_upsert_records_sample_model_restriction(client, db_session, make_team, make_user, make_stt_config, monkeypatch):
+    team = make_team(name="Clinic Custom STT Upsert")
+    admin = make_user(email="admin-custom-stt-upsert@example.com", password="password-1", is_system_admin=True)
+    config = make_stt_config(
+        team=team,
+        actor=admin,
+        label="Custom STT Upsert",
+        base_url="http://127.0.0.1:8012/v1",
+        model_name="parakeet",
+        available_models_json=["parakeet", "catalog-only-model"],
+    )
+    sample_requests = []
+
+    def transcribe_sample(**request):
+        assert request["base_url"] == "http://127.0.0.1:8012"
+        assert request["transcribe_path"] == "/v1/audio/transcriptions"
+        assert request["model_name"] == "parakeet"
+        assert request["audio_bytes"].startswith(b"RIFF")
+        sample_requests.append(request["model_name"])
+        return "Synthetic provider check"
+
+    monkeypatch.setattr("app.services.stt._transcribe_via_http", transcribe_sample)
+    assert login(client, email=admin.email, password="password-1").status_code == 200
+    updated = client.post("/api/v1/stt-configs", json={
+        "config_id": str(config.id),
+        "team_id": str(team.id),
+        "label": config.label,
+        "provider_preset": "custom_openai_compatible",
+        "base_url": "http://127.0.0.1:8012/v1",
+        "bearer_token": "synthetic-custom-stt-key",
+        "model_name": "parakeet",
+        "language": "en",
+        "is_active": True,
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["provider_preset"] == "custom_openai_compatible"
+    assert sample_requests == ["parakeet"], updated.json()["inspection_metadata_json"]
+    assert updated.json()["available_models_json"] == ["parakeet", "catalog-only-model"]
+    assert updated.json()["inspection_metadata_json"].get("sample_verified_at")
+    options = client.get(f"/api/v1/stt-selection/options?team_id={team.id}")
+    assert options.status_code == 200
+    assert options.json()[0]["available_models_json"] == ["parakeet"]
+    db_session.refresh(config)
+    assert config.inspection_metadata_json.get("sample_verified_context_hash")
 
 
 @pytest.mark.parametrize(
@@ -4157,6 +4319,19 @@ def test_stt_revision_stays_pending_then_promotes_into_active_config(
     )
     monkeypatch.setattr("app.services.stt.write_team_stt_bearer_token", lambda **kwargs: f"secret:test/stt/{kwargs['config_id']}")
     monkeypatch.setattr("app.services.stt.delete_team_stt_bearer_token", lambda **kwargs: None)
+    sample_probes = []
+
+    def transcribe_sample(**request):
+        assert request["base_url"] == "https://new-stt.example"
+        assert request["transcribe_path"] == "/v1/audio/transcriptions"
+        assert request["model_name"] == "new-model"
+        assert request["language"] == "en-GB"
+        assert request["bearer_token"]
+        assert request["audio_bytes"].startswith(b"RIFF")
+        sample_probes.append(request["model_name"])
+        return "Synthetic connection check"
+
+    monkeypatch.setattr("app.services.stt._transcribe_via_http", transcribe_sample)
 
     login(client, email=admin.email, password="password-1")
     cross_team = client.post(
@@ -4187,6 +4362,7 @@ def test_stt_revision_stays_pending_then_promotes_into_active_config(
     assert (active.base_url, active.model_name, active.language) == ("https://new-stt.example", "new-model", "en-GB")
     assert db_session.get(TeamSttConfig, revision_id) is None
     assert db_session.get(TeamSttSelection, selection.id).stt_config_id == active.id
+    assert sample_probes == ["new-model"]
 
 
 def test_llm_revision_stays_pending_then_promotes_into_active_config(
@@ -8917,15 +9093,15 @@ def test_team_and_personal_template_routes_enforce_scope_and_allow_generation(
 
 
 @pytest.mark.parametrize(
-    ("saved_length", "saved_detail", "expected_cap", "expected_guidance"),
+    ("saved_length", "saved_detail", "expected_length", "expected_detail"),
     [
-        ("short", "concise", 800, "Use compact wording. Avoid unnecessary phrasing."),
-        ("normal", "balanced", 1600, "Use clear standard clinical wording."),
-        ("long", "detailed", 3200, "Use fuller wording where helpful."),
-        (None, None, 1600, "Use clear standard clinical wording."),
+        ("short", "concise", "about one page", "Use compact wording. Avoid unnecessary phrasing."),
+        ("normal", "balanced", "about two pages", "Use clear standard clinical wording."),
+        ("long", "detailed", "about four pages", "Use fuller wording where helpful."),
+        (None, None, "about two pages", "Use clear standard clinical wording."),
     ],
 )
-def test_template_generation_uses_queued_note_options_for_cap_and_detail(
+def test_template_generation_uses_queued_note_options_as_writing_guidance(
     client,
     db_session,
     monkeypatch,
@@ -8936,8 +9112,8 @@ def test_template_generation_uses_queued_note_options_for_cap_and_detail(
     make_template,
     saved_length,
     saved_detail,
-    expected_cap,
-    expected_guidance,
+    expected_length,
+    expected_detail,
 ):
     team = make_team(name=f"Clinic Note Options {saved_length or 'default'}")
     admin = make_user(email=f"admin-note-options-{saved_length or 'default'}@example.com", password="password-1", is_system_admin=True)
@@ -8968,18 +9144,25 @@ def test_template_generation_uses_queued_note_options_for_cap_and_detail(
     assert started.status_code == 201
     generated = client.post(f"/api/v1/transcripts/{started.json()['id']}/generate-output", json={"template_id": str(template.id)})
     assert generated.status_code == 202
+    document_id = UUID(generated.json()["id"])
+    queued_attempt = db_session.scalar(
+        select(ProviderAttempt).where(ProviderAttempt.generated_document_id == document_id)
+    )
+    assert queued_attempt is not None
+    assert queued_attempt.reserved_units >= 16_384
 
     changed = client.post("/api/v1/app-preferences", json={"note_generation_length": "long", "llm_detail_level": "detailed"})
     assert changed.status_code == 200
-    processed = process_generated_document(db_session, document_id=UUID(generated.json()["id"]))
+    processed = process_generated_document(db_session, document_id=document_id)
     assert processed.status is GeneratedDocumentStatus.ready
 
     assert captured_requests
     provider_request = captured_requests[0]
-    assert provider_request["max_completion_tokens"] == expected_cap
-    assert expected_guidance in provider_request["messages"][0]["content"]
+    assert provider_request["max_completion_tokens"] == 16_384
+    assert expected_length in provider_request["messages"][0]["content"]
+    assert expected_detail in provider_request["messages"][0]["content"]
     stored_request = generated_document_llm_request_payload(db_session, document=processed)
-    assert stored_request["max_completion_tokens"] == expected_cap
+    assert stored_request == provider_request
 
 
 def test_generation_waits_for_pending_transcription_then_uses_fresh_snapshot(
@@ -10397,7 +10580,7 @@ def test_template_generation_supports_ollama_adapter(
     assert is_encrypted_envelope(processed.edited_output_text_encrypted)
     assert decrypt_generated_document_field(db_session, processed, "edited_output_text_encrypted") == "Ollama note body"
     assert persisted_document.model_used == "llama3.2"
-    assert generated_document_llm_request_payload(db_session, document=processed)["options"] == {"num_predict": 3200}
+    assert generated_document_llm_request_payload(db_session, document=processed)["options"] == {"num_predict": 30_000}
 
 
 def test_template_generation_supports_bedrock_adapter(
@@ -10664,6 +10847,7 @@ def test_structured_hallucination_check_applies_exact_patch_and_records_debug(
     monkeypatch.setattr("app.services.templates._generate_freeform_output_openai", fake_generate_openai)
 
     login(client, email="owner-hcheck-runtime@example.com", password="password-2")
+    assert client.post("/api/v1/app-preferences", json={"note_generation_length": "short"}).status_code == 200
     started = client.post(
         "/api/v1/transcripts/start",
         json={"title": "Checker visit", "ingestion_mode": "whole_file", "current_draft_text_encrypted": "Patient says cough improving and will continue fluids."},
@@ -10684,6 +10868,10 @@ def test_structured_hallucination_check_applies_exact_patch_and_records_debug(
     assert (completed_log.prompt_tokens, completed_log.completion_tokens, completed_log.total_tokens) == (11, 12, 23)
     assert processed.hallucination_check_applied_edit_count == 2
     assert processed.hallucination_check_llm_config_id == config.id
+    assert calls[0]["max_completion_tokens"] == 16_384
+    assert "about one page" in calls[0]["messages"][0]["content"]
+    assert calls[1]["max_completion_tokens"] == 1600
+    assert "50 edits" in calls[1]["messages"][0]["content"]
     assert "Template instructions" not in calls[1]["messages"][1]["content"]
     assert "TRANSCRIPT" in calls[1]["messages"][1]["content"]
 
@@ -14056,7 +14244,7 @@ def test_generated_document_keeps_prompt_snapshot_after_quick_action_delete(
     assert decrypt_generated_document_field(db_session, processed, "edited_output_text_encrypted") == "SMS body"
     quick_action_payload = generated_document_llm_request_payload(db_session, document=processed)
     assert quick_action_payload == captured_provider_request
-    assert quick_action_payload["max_completion_tokens"] == 1600
+    assert quick_action_payload["max_completion_tokens"] == 16_384
     assert quick_action_payload["messages"] == captured_provider_request["messages"]
     assert "Output detail:" not in quick_action_payload["messages"][0]["content"]
     assert "generation" not in quick_action_payload
@@ -15129,13 +15317,15 @@ def test_mfa_challenge_is_rate_limited_after_repeated_invalid_codes(client, make
     client.post("/api/v1/auth/logout")
     login(client, email="managed@example.com", password=PERMANENT_TEST_PASSWORD)
 
+    # The successful enrollment verification above used the first request in
+    # the shared ten-request MFA window.
     responses = [
         client.post("/api/v1/auth/mfa/totp", json={"code": "000000", "remember_device": False})
-        for _ in range(11)
+        for _ in range(10)
     ]
 
-    assert [response.status_code for response in responses[:10]] == [422] * 10
-    assert_error(responses[10], status_code=429, code="rate_limited", message="Too many requests")
+    assert [response.status_code for response in responses[:9]] == [422] * 9
+    assert_error(responses[9], status_code=429, code="rate_limited", message="Too many requests")
 
 
 def test_remembered_device_skips_mfa_within_freshness_window(client, db_session, make_team, make_user):

@@ -48,7 +48,7 @@
           <label>Provider
             <select name="stt_config_id" data-stt-config-select required>
               {% for config in selectable_stt_configs %}
-              <option value="{{ config.id }}" data-models='{{ config.available_models_json | tojson | forceescape }}' data-default-model="{{ config.model_name or '' }}" {% if stt_selection and stt_selection.stt_config_id == config.id %}selected{% endif %}>{{ config.label }}</option>
+              <option value="{{ config.id }}" data-models='{{ selectable_stt_models_by_config_id.get(config.id, config.available_models_json or []) | tojson | forceescape }}' data-default-model="{{ config.model_name or '' }}" {% if stt_selection and stt_selection.stt_config_id == config.id %}selected{% endif %}>{{ config.label }}</option>
               {% endfor %}
             </select>
           </label>

@@ -229,7 +229,15 @@ def _consume_token(db: Session, *, raw_token: str, allowed_purposes: set[AuthEma
 
 
 def _account_activation_allowed(user: User) -> bool:
-    return user.onboarding_state is UserOnboardingState.pending_password_change and user.must_change_password
+    # Activation is reserved for first-time password setup. Recovery flows can
+    # also place an established account in password-change onboarding, so that
+    # state alone is not enough to authorize an activation link.
+    return (
+        user.onboarding_state is UserOnboardingState.pending_password_change
+        and user.must_change_password
+        and user.first_use_activation_eligible
+        and user.recovery_mode is None
+    )
 
 
 def confirm_account_activation(db: Session, *, raw_token: str, new_password: str) -> tuple[User, str]:
@@ -240,6 +248,7 @@ def confirm_account_activation(db: Session, *, raw_token: str, new_password: str
         raise AppError(409, "activation_not_pending", "Account setup link is no longer valid for this user")
     user.password_hash = hash_password(new_password)
     user.must_change_password = False
+    user.first_use_activation_eligible = False
     user.onboarding_state = UserOnboardingState.pending_totp_enrollment
     user.mfa_enabled = False
     _delete_mfa_state(db, user)
@@ -265,6 +274,7 @@ def confirm_password_reset(db: Session, *, raw_token: str, new_password: str) ->
     user = token.user
     user.password_hash = hash_password(new_password)
     user.must_change_password = False
+    user.first_use_activation_eligible = False
     user.temporary_password_expires_at = None
     user.recovery_mode = None
     user.recovery_started_at = None
@@ -309,7 +319,11 @@ def get_active_token_user(db: Session, *, raw_token: str, purpose: AuthEmailToke
             AuthEmailToken.expires_at > utcnow(),
         )
     )
-    return token.user if token else None
+    if token is None:
+        return None
+    if purpose is AuthEmailTokenPurpose.account_activation and not _account_activation_allowed(token.user):
+        return None
+    return token.user
 
 
 def get_manageable_user_for_recovery(db: Session, actor: User, user_id: UUID) -> User:

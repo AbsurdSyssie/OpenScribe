@@ -181,6 +181,24 @@ def lock_user_credentials(db: Session, user: User) -> User:
     return locked
 
 
+def require_onboarding_session(db: Session, user: User, current_token: str) -> UserSession:
+    session = db.scalar(
+        select(UserSession).where(UserSession.session_token_hash == session_token_hash(current_token))
+        .with_for_update().execution_options(populate_existing=True)
+    )
+    if (
+        user.status is not UserStatus.active
+        or session is None
+        or session.user_id != user.id
+        or session.status is not SessionStatus.active
+        or session.expires_at <= utcnow()
+    ):
+        raise AppError(401, "unauthorized", "Session is no longer active")
+    if session.auth_level is not SessionAuthLevel.onboarding:
+        raise AppError(403, "onboarding_session_required", "An onboarding session is required for this action")
+    return session
+
+
 def invalidate_auth_email_tokens(db: Session, user: User) -> None:
     now = utcnow()
     for token in db.scalars(select(AuthEmailToken).where(
@@ -252,9 +270,11 @@ def resolve_authenticated_session(db: Session, raw_token: str) -> tuple[User, Us
         revoke_trusted_devices_for_user(db, user, reason=f"user_{user.status.value}")
         return None
 
+    # Session authority is a ceiling stored at authentication time. Account
+    # state may force a downgrade, but can never promote an older session.
     expected_auth_level = determine_auth_level(user)
-    if session.auth_level is not SessionAuthLevel.pending_mfa and session.auth_level is not expected_auth_level:
-        session.auth_level = expected_auth_level
+    if expected_auth_level is SessionAuthLevel.onboarding and session.auth_level is SessionAuthLevel.full:
+        session.auth_level = SessionAuthLevel.onboarding
 
     session.last_seen_at = utcnow()
     db.add(session)
@@ -328,23 +348,27 @@ def login_auth_level(user: User, trusted_device: UserTrustedDevice | None) -> Se
     return SessionAuthLevel.full
 
 
-def update_password_for_onboarding(db: Session, user: User, *, new_password_hash: str, keep_session_id: UUID | None = None) -> User:
+def update_password_for_onboarding(db: Session, user: User, *, new_password_hash: str, current_token: str) -> User:
     user = lock_user_credentials(db, user)
+    current = require_onboarding_session(db, user, current_token)
     if user.onboarding_state is not UserOnboardingState.pending_password_change:
         raise AppError(409, "conflict", "Password change is not pending for this user")
     user.password_hash = new_password_hash
+    user.first_use_activation_eligible = False
     user.must_change_password = False
     user.temporary_password_expires_at = None
     user.recovery_mode = None
     user.recovery_started_at = None
     user.recovery_started_by_user_id = None
-    user.onboarding_state = (
-        UserOnboardingState.complete
-        if user.mfa_enabled and active_primary_totp_method(user) is not None
-        else UserOnboardingState.pending_totp_enrollment
-    )
+    retained_factor = active_primary_totp_method(user) is not None
+    if retained_factor:
+        user.mfa_enabled = True
+        user.onboarding_state = UserOnboardingState.complete
+        current.auth_level = SessionAuthLevel.pending_mfa
+    else:
+        user.onboarding_state = UserOnboardingState.pending_totp_enrollment
     db.add(user)
-    revoke_credential_authority(db, user, reason="onboarding_password_changed", keep_session_id=keep_session_id)
+    revoke_credential_authority(db, user, reason="onboarding_password_changed", keep_session_id=current.id)
     db.commit()
     db.refresh(user)
     return user
@@ -479,7 +503,9 @@ def touch_trusted_device_seen(db: Session, device: UserTrustedDevice, *, commit:
         db.commit()
 
 
-def start_totp_enrollment(db: Session, user: User) -> UserMfaMethod:
+def start_totp_enrollment(db: Session, user: User, *, current_token: str) -> UserMfaMethod:
+    user = lock_user_credentials(db, user)
+    current_session = require_onboarding_session(db, user, current_token)
     if user.onboarding_state is not UserOnboardingState.pending_totp_enrollment:
         raise AppError(409, "conflict", "TOTP enrollment is not pending for this user")
 
@@ -502,6 +528,8 @@ def start_totp_enrollment(db: Session, user: User) -> UserMfaMethod:
             is_active=False,
         )
         db.add(method)
+        current_session.totp_enrollment_verified_at = None
+        db.add(current_session)
         db.commit()
     except AppError as exc:
         db.rollback()
@@ -525,6 +553,7 @@ def current_pending_totp_method(db: Session, user: User) -> UserMfaMethod | None
             UserMfaMethod.user_id == user.id,
             UserMfaMethod.method_type == MfaMethodType.totp,
             UserMfaMethod.is_primary.is_(True),
+            UserMfaMethod.is_active.is_(False),
         )
     )
 
@@ -538,11 +567,13 @@ def provisioning_qr_svg_data_uri(uri: str) -> str:
     return segno.make(uri).svg_data_uri(scale=4)
 
 
-def verify_totp_enrollment(db: Session, user: User, *, code: str) -> User:
-    if user.onboarding_state is not UserOnboardingState.pending_totp_enrollment:
+def verify_totp_enrollment(db: Session, user: User, *, code: str, current_token: str) -> User:
+    user = lock_user_credentials(db, user)
+    current_session = require_onboarding_session(db, user, current_token)
+    if user.onboarding_state not in {UserOnboardingState.pending_totp_enrollment, UserOnboardingState.pending_recovery_codes}:
         raise AppError(409, "conflict", "TOTP enrollment is not pending for this user")
 
-    method = current_pending_totp_method(db, user)
+    method = active_primary_totp_method(user) if user.onboarding_state is UserOnboardingState.pending_recovery_codes else current_pending_totp_method(db, user)
     if method is None:
         raise AppError(409, "conflict", "TOTP enrollment has not been started")
 
@@ -550,43 +581,48 @@ def verify_totp_enrollment(db: Session, user: User, *, code: str) -> User:
     if not totp.verify(code, valid_window=1):
         raise AppError(422, "business_rule_violation", "Invalid TOTP code")
 
-    method.is_active = True
-    method.verified_at = utcnow()
-    user.mfa_enabled = True
-    user.onboarding_state = UserOnboardingState.pending_recovery_codes
-    db.add(method)
+    if user.onboarding_state is UserOnboardingState.pending_totp_enrollment:
+        method.is_active = True
+        method.verified_at = utcnow()
+        user.mfa_enabled = True
+        user.onboarding_state = UserOnboardingState.pending_recovery_codes
+        db.add(method)
+    current_session.totp_enrollment_verified_at = utcnow()
+    db.add(current_session)
     db.add(user)
     db.commit()
     db.refresh(user)
     return user
 
 
-def generate_recovery_codes(db: Session, user: User) -> list[str]:
-    if user.onboarding_state is not UserOnboardingState.pending_recovery_codes:
-        raise AppError(409, "conflict", "Recovery-code generation is not pending for this user")
-
-    existing_codes = db.scalars(select(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id))
-    for existing in existing_codes:
-        db.delete(existing)
-
-    plain_codes: list[str] = []
-    for _ in range(RECOVERY_CODE_COUNT):
-        code = secrets.token_hex(4)
-        plain_codes.append(code)
-        db.add(UserRecoveryCode(user_id=user.id, code_hash=recovery_code_hash(code)))
-
-    user.onboarding_state = UserOnboardingState.complete
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    return plain_codes
-
-
-def skip_recovery_codes(db: Session, user: User) -> User:
+def finish_onboarding_recovery(
+    db: Session,
+    user: User,
+    *,
+    current_token: str,
+    generate_codes: bool,
+) -> tuple[list[str], User, str]:
+    """Complete recovery onboarding only from this session's verified proof."""
+    user = lock_user_credentials(db, user)
+    session = require_onboarding_session(db, user, current_token)
     if user.onboarding_state is not UserOnboardingState.pending_recovery_codes:
         raise AppError(409, "conflict", "Recovery-code step is not pending for this user")
+    if session.totp_enrollment_verified_at is None or active_primary_totp_method(user) is None:
+        raise AppError(403, "fresh_mfa_required", "Verify the authenticator in this session before completing onboarding")
+
+    plain_codes: list[str] = []
+    if generate_codes:
+        for existing in db.scalars(select(UserRecoveryCode).where(UserRecoveryCode.user_id == user.id)):
+            db.delete(existing)
+        for _ in range(RECOVERY_CODE_COUNT):
+            code = secrets.token_hex(4)
+            plain_codes.append(code)
+            db.add(UserRecoveryCode(user_id=user.id, code_hash=recovery_code_hash(code)))
     user.onboarding_state = UserOnboardingState.complete
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
+    revoke_sessions_for_user(db, user, reason="onboarding_completed", commit=False, keep_session_id=session.id)
+    session.status = SessionStatus.revoked
+    session.revoked_at = utcnow()
+    session.revoke_reason = "rotated"
+    db.add(session)
+    token = create_session(db, user, auth_level=SessionAuthLevel.full, previous_session=session)
+    return plain_codes, user, token

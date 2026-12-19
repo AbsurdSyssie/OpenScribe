@@ -122,6 +122,10 @@ export function createAudioCaptureController({
   let silencePromptDismissedForCurrentSilentInterval = false;
   let vadSpeechCurrentlyActive = false;
   let pendingAudioRetry = null;
+  let liveChunkQueueDepth = 0;
+  const liveChunkDrainPromises = new Map();
+  let liveChunkFailureBarrier = null;
+  let pendingAudioActionTail = Promise.resolve();
   const pendingAudioRetryOwner = 'capture';
   const sharedPendingAudioRetry = () => dom.pendingAudioRetryButton?._openscribePendingAudioRetry || null;
 
@@ -142,29 +146,90 @@ export function createAudioCaptureController({
     }
     if (dom.pendingAudioRetryRegion) dom.pendingAudioRetryRegion.hidden = true;
     if (dom.pendingAudioRetryButton) dom.pendingAudioRetryButton.disabled = false;
+    if (dom.pendingAudioDiscardButton) dom.pendingAudioDiscardButton.disabled = false;
     if (dom.pendingAudioRetryMessage) dom.pendingAudioRetryMessage.textContent = '';
   };
 
   const showPendingAudioRetry = (message, retry, transcriptId = null, discard = null) => {
-    pendingAudioRetry = { retry, transcriptId, discard };
+    const previous = sharedPendingAudioRetry();
+    const operationKey = previous?.owner === pendingAudioRetryOwner && previous.transcriptId === transcriptId
+      ? previous.operationKey
+      : Symbol('pending-audio-operation');
+    const serializeAction = (action) => {
+      const operation = pendingAudioActionTail.catch(() => {}).then(async () => {
+        const current = sharedPendingAudioRetry();
+        if (current?.owner !== pendingAudioRetryOwner || current.operationKey !== operationKey) return;
+        return action();
+      });
+      pendingAudioActionTail = operation.catch(() => {});
+      return operation;
+    };
+    const retryAction = () => serializeAction(retry);
+    const discardAction = () => serializeAction(async () => {
+      const current = sharedPendingAudioRetry();
+      if (current?.owner !== pendingAudioRetryOwner || current.operationKey !== operationKey) return;
+      if (typeof discard === 'function') await discard();
+      clearPendingAudioRetry();
+      setMicStatus('Pending audio discarded.');
+      setSessionProgress('Pending audio discarded. You can choose or record replacement audio.');
+    });
+    pendingAudioRetry = { message, retry: retryAction, transcriptId, discard, operationKey };
     if (dom.pendingAudioRetryButton) {
       dom.pendingAudioRetryButton._openscribePendingAudioRetry = {
         owner: pendingAudioRetryOwner,
-        retry,
+        retry: retryAction,
         transcriptId,
-        discard: async () => {
-          if (typeof discard === 'function') await discard();
-          clearPendingAudioRetry();
-          setMicStatus('Pending audio discarded.');
-          setSessionProgress('Pending audio discarded. You can choose or record replacement audio.');
-        },
+        message,
+        operationKey,
+        discard: discardAction,
       };
     }
     if (dom.pendingAudioRetryMessage) {
-      dom.pendingAudioRetryMessage.textContent = `${message} Audio is still available in this tab.`;
+      const matchesTranscript = !transcriptId || transcriptId === getState().transcriptId;
+      dom.pendingAudioRetryMessage.textContent = matchesTranscript
+        ? `${message} Audio is still available in this tab.`
+        : 'Open the original consultation to retry this audio. You can discard this pending part here.';
     }
     if (dom.pendingAudioRetryRegion) dom.pendingAudioRetryRegion.hidden = false;
-    if (dom.pendingAudioRetryButton) dom.pendingAudioRetryButton.disabled = false;
+    if (dom.pendingAudioRetryButton) {
+      dom.pendingAudioRetryButton.disabled = Boolean(transcriptId && transcriptId !== getState().transcriptId);
+    }
+    if (dom.pendingAudioDiscardButton) dom.pendingAudioDiscardButton.disabled = false;
+  };
+
+  const hasPendingLiveChunkDrain = () => liveChunkQueueDepth > 0 || liveChunkDrainPromises.size > 0;
+
+  const createLiveChunkFailureBarrier = (transcriptId) => {
+    if (liveChunkFailureBarrier?.transcriptId === transcriptId) return liveChunkFailureBarrier;
+    let resolve;
+    const promise = new Promise((finish) => { resolve = finish; });
+    liveChunkFailureBarrier = { transcriptId, promise, resolve };
+    return liveChunkFailureBarrier;
+  };
+
+  const resolveLiveChunkFailureBarrier = (transcriptId, continueQueue) => {
+    if (liveChunkFailureBarrier?.transcriptId !== transcriptId) return;
+    const barrier = liveChunkFailureBarrier;
+    liveChunkFailureBarrier = null;
+    barrier.resolve(continueQueue);
+  };
+
+  const waitForLiveChunkTranscript = async (transcriptId) => {
+    if (getState().transcriptId === transcriptId) return true;
+    const barrier = createLiveChunkFailureBarrier(transcriptId);
+    showPendingAudioRetry(
+      'Open the original consultation to continue uploading this live audio.',
+      async () => {
+        if (getState().transcriptId !== transcriptId) {
+          throw new Error('Open the original consultation before retrying this audio.');
+        }
+        clearPendingAudioRetry();
+        resolveLiveChunkFailureBarrier(transcriptId, true);
+      },
+      transcriptId,
+      async () => resolveLiveChunkFailureBarrier(transcriptId, false),
+    );
+    return barrier.promise;
   };
 
   const isRecoverableUploadResponse = (response) => response.status === 429 || response.status >= 500;
@@ -441,7 +506,6 @@ export function createAudioCaptureController({
     liveSpeechActive = false;
     liveRestartPending = false;
     livePendingOverlapAudio = null;
-    liveChunkProcessing = Promise.resolve();
     liveLastChunkUploadStartedAt = 0;
     deepgramStream = null;
     deepgramStreamTranscriptId = null;
@@ -665,15 +729,15 @@ export function createAudioCaptureController({
     }, remainingMs);
   };
 
-  const uploadLiveChunk = async (blob, durationSeconds) => {
+  const uploadLiveChunk = async (blob, durationSeconds, uploadTranscriptId) => {
     clearSilencePromptTimer();
     hideSilencePrompt();
-    const { transcriptId, nextLiveChunkSequenceNo } = getState();
+    const { nextLiveChunkSequenceNo } = getState();
+    const transcriptId = uploadTranscriptId || getState().transcriptId;
     if (!transcriptId) {
       throw new Error('Select a live session before sending audio.');
     }
     const chunkSequenceNo = nextLiveChunkSequenceNo;
-    setNextLiveChunkSequenceNo(chunkSequenceNo + 1);
     setMicStatus(`Sending live audio part ${chunkSequenceNo}...`);
     setVisibleStatus('sending chunk');
     setSessionProgress(`Sending live audio part ${chunkSequenceNo}...`);
@@ -684,6 +748,9 @@ export function createAudioCaptureController({
       formData.append('chunk_sequence_no', String(chunkSequenceNo));
       formData.append('declared_duration_seconds', durationSeconds.toFixed(3));
       await waitForLiveChunkUploadSlot();
+      if (getState().transcriptId !== transcriptId) {
+        throw new Error('Open the original consultation before uploading this live audio.');
+      }
       liveLastChunkUploadStartedAt = Date.now();
       return csrfFetch(`/api/v1/transcripts/${transcriptId}/audio-chunks`, {
         method: 'POST',
@@ -701,30 +768,31 @@ export function createAudioCaptureController({
           progressMessage: 'Live audio upload was interrupted.',
           canReplay: Boolean(idempotencyKey),
         });
-        setNextLiveChunkSequenceNo(chunkSequenceNo + 1);
-        clearPendingAudioRetry();
+        // VAD uploads are serialized. Only advance after the server accepts this part.
+        setNextLiveChunkSequenceNo(chunkSequenceNo + 1, transcriptId);
         reflectBackendStatus('transcribing');
+        await fetchWorkspace(transcriptId, { guardTranscriptId: transcriptId });
         scheduleWorkspaceRefreshBurst({ attempts: 90, minimumAttempts: 8 });
+        clearPendingAudioRetry();
+        resolveLiveChunkFailureBarrier(transcriptId, true);
       } catch (error) {
-        setNextLiveChunkSequenceNo(chunkSequenceNo);
         const message = error instanceof Error ? error.message : 'Could not send this live audio part.';
-        showPendingAudioRetry(message, retry, transcriptId);
+        createLiveChunkFailureBarrier(transcriptId);
+        showPendingAudioRetry(
+          message,
+          retry,
+          transcriptId,
+          async () => resolveLiveChunkFailureBarrier(transcriptId, false),
+        );
         throw error;
       }
     };
-    try {
-      await retry();
-    } catch (error) {
-      setNextLiveChunkSequenceNo(chunkSequenceNo);
-      throw error;
-    }
+    await retry();
   };
 
-  const finalizeLiveCaptureIfNeeded = async ({ keepalive = false } = {}) => {
+  const finalizeLiveCaptureIfNeeded = async ({ keepalive = false, transcriptId = getState().transcriptId, captureLeaseId = liveChunkCaptureLeaseId } = {}) => {
     clearSilencePromptTimer();
     hideSilencePrompt();
-    const captureLeaseId = liveChunkCaptureLeaseId;
-    const { transcriptId } = getState();
     if (!transcriptId || typeof finalizeLiveCapture !== 'function') {
       if (transcriptId) {
         scheduleWorkspaceRefreshBurst({ attempts: 45, minimumAttempts: 4 });
@@ -735,7 +803,7 @@ export function createAudioCaptureController({
     setVisibleStatus('finalizing');
     setSessionProgress('Finalizing live capture and checking redaction...');
     try {
-      await finalizeLiveCapture({ keepalive });
+      await finalizeLiveCapture({ keepalive, transcriptId });
       setSessionProgress('Live capture finalized. Review identified PII before generating notes.');
       scheduleWorkspaceRefreshBurst({ attempts: 45, minimumAttempts: 4 });
     } catch (error) {
@@ -748,9 +816,17 @@ export function createAudioCaptureController({
     }
   };
 
-  const drainBrowserLiveChunksAndFinalize = async (pending = liveChunkProcessing, { keepalive = false } = {}) => {
-    try { await pending; } catch (_) {}
-    if (liveChunkCaptureLeaseId) await finalizeLiveCaptureIfNeeded({ keepalive });
+  const drainBrowserLiveChunksAndFinalize = async (pending = liveChunkProcessing, { keepalive = false, transcriptId = getState().transcriptId, captureLeaseId = liveChunkCaptureLeaseId } = {}) => {
+    const drainKey = captureLeaseId || transcriptId;
+    if (liveChunkDrainPromises.has(drainKey)) return liveChunkDrainPromises.get(drainKey);
+    const drain = (async () => {
+      try { await pending; } catch (_) {}
+      if (captureLeaseId) await finalizeLiveCaptureIfNeeded({ keepalive, transcriptId, captureLeaseId });
+    })();
+    liveChunkDrainPromises.set(drainKey, drain);
+    try { await drain; } finally {
+      if (liveChunkDrainPromises.get(drainKey) === drain) liveChunkDrainPromises.delete(drainKey);
+    }
   };
 
   const buildLiveVadInstance = async ({ streaming = false, stream = null, generation = liveCaptureGeneration, startOnLoad = !getState().deepgramLiveStreamingAvailable } = {}) => {
@@ -830,10 +906,13 @@ export function createAudioCaptureController({
           const shouldStop = liveStopRequested;
           liveForceContinueRequested = false;
           if (shouldStop) {
+            const transcriptId = recordingTranscriptId || getState().transcriptId;
+            const captureLeaseId = liveChunkCaptureLeaseId;
+            const pendingChunks = liveChunkProcessing;
             resetRecordingState();
             const micStatusState = getDefaultMicStatusState();
             setMicStatus(micStatusState.message, micStatusState.kind);
-            void finalizeLiveCaptureIfNeeded();
+            void drainBrowserLiveChunksAndFinalize(pendingChunks, { transcriptId, captureLeaseId });
             return;
           }
           if (shouldResume) {
@@ -1044,8 +1123,15 @@ export function createAudioCaptureController({
     }
   };
 
-  const processLiveVadSegment = async (audio, { trimTrailingMs = 0, resumeAfterSegment = false, stopAfterSegment = false } = {}) => {
+  const processLiveVadSegment = async (audio, {
+    trimTrailingMs = 0,
+    resumeAfterSegment = false,
+    stopAfterSegment = false,
+    transcriptId = recordingTranscriptId || getState().transcriptId,
+    captureGeneration = liveCaptureGeneration,
+  } = {}) => {
     try {
+      if (!await waitForLiveChunkTranscript(transcriptId)) return;
       let preparedAudio = trimLiveVadSamples(audio, trimTrailingMs);
       if (!resumeAfterSegment) {
         preparedAudio = prependLiveVadOverlap(preparedAudio);
@@ -1062,17 +1148,17 @@ export function createAudioCaptureController({
           if (resumeAfterSegment && uncappedDurationMs > config.liveMaxChunkMs) {
             setSessionProgress('Thirty second speech window reached. Sending the latest 30 seconds and keeping a 0.8 second overlap for the next live chunk...');
           }
-          await uploadLiveChunk(blob, durationSecondsForVadAudio(preparedAudio));
+          await uploadLiveChunk(blob, durationSecondsForVadAudio(preparedAudio), transcriptId);
         }
       }
       if (stopAfterSegment) {
         resetRecordingState();
         const micStatusState = getDefaultMicStatusState();
         setMicStatus(micStatusState.message, micStatusState.kind);
-        await finalizeLiveCaptureIfNeeded();
+        void drainBrowserLiveChunksAndFinalize(liveChunkProcessing, { transcriptId });
         return;
       }
-      if (resumeAfterSegment) {
+      if (resumeAfterSegment && captureGeneration === liveCaptureGeneration) {
         await resumeLiveListeningAfterForcedFlush();
         return;
       }
@@ -1086,12 +1172,26 @@ export function createAudioCaptureController({
       showFlash(message, 'error');
       reflectBackendStatus('failed', message);
       resetRecordingState();
-      if (liveChunkCaptureLeaseId) await finalizeLiveCaptureIfNeeded();
+      const pending = sharedPendingAudioRetry();
+      if (pending?.owner === pendingAudioRetryOwner && pending.transcriptId === transcriptId) {
+        void drainBrowserLiveChunksAndFinalize(liveChunkProcessing, { transcriptId });
+        const barrier = liveChunkFailureBarrier;
+        if (barrier?.transcriptId === transcriptId) await barrier.promise;
+        return;
+      }
+      if (liveChunkCaptureLeaseId) await finalizeLiveCaptureIfNeeded({ transcriptId });
     }
   };
 
   const queueLiveVadSegment = (audio, options = {}) => {
-    liveChunkProcessing = liveChunkProcessing.then(() => processLiveVadSegment(audio, options));
+    const transcriptId = recordingTranscriptId || getState().transcriptId;
+    const captureGeneration = liveCaptureGeneration;
+    liveChunkQueueDepth += 1;
+    liveChunkProcessing = liveChunkProcessing
+      .then(() => processLiveVadSegment(audio, { ...options, transcriptId, captureGeneration }))
+      .finally(() => {
+        liveChunkQueueDepth = Math.max(0, liveChunkQueueDepth - 1);
+      });
     return liveChunkProcessing;
   };
 
@@ -1470,6 +1570,10 @@ export function createAudioCaptureController({
 
   const beginLiveTranscription = async () => {
     if (deepgramConnectPending || deepgramStream) return;
+    if (hasPendingLiveChunkDrain()) {
+      setMicStatus('Wait for the queued live audio to finish before starting another capture.', 'error');
+      return;
+    }
     if (sharedPendingAudioRetry()) {
       setMicStatus('Retry the pending audio upload before starting another recording.', 'error');
       return;
@@ -1494,7 +1598,6 @@ export function createAudioCaptureController({
       liveStopRequested = false;
       liveForceContinueRequested = false;
       liveRestartPending = false;
-      liveChunkProcessing = Promise.resolve();
       const streamTranscriptId = getState().transcriptId;
       if (streamingRequested) {
         deepgramStreamTranscriptId = streamTranscriptId;
@@ -1668,6 +1771,10 @@ export function createAudioCaptureController({
   };
 
   const beginMicrophoneBatch = async () => {
+    if (hasPendingLiveChunkDrain()) {
+      setMicStatus('Wait for the queued live audio to finish before starting another capture.', 'error');
+      return;
+    }
     if (sharedPendingAudioRetry()) {
       setMicStatus('Retry the pending audio upload before starting another recording.', 'error');
       return;
@@ -1890,8 +1997,14 @@ export function createAudioCaptureController({
       }
       const pending = sharedPendingAudioRetry();
       if (pending?.owner !== pendingAudioRetryOwner) return;
-      const visible = !pending.transcriptId || pending.transcriptId === getState().transcriptId;
-      if (dom.pendingAudioRetryRegion) dom.pendingAudioRetryRegion.hidden = !visible;
+      const matchesTranscript = !pending.transcriptId || pending.transcriptId === getState().transcriptId;
+      if (dom.pendingAudioRetryRegion) dom.pendingAudioRetryRegion.hidden = false;
+      if (dom.pendingAudioRetryButton) dom.pendingAudioRetryButton.disabled = !matchesTranscript;
+      if (dom.pendingAudioRetryMessage) {
+        dom.pendingAudioRetryMessage.textContent = matchesTranscript
+          ? pending.message
+          : 'Open the original consultation to retry this audio. You can discard this pending part here.';
+      }
     });
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden || captureMode !== 'live' || !liveVadInstance || liveStopRequested) {

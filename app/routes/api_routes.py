@@ -209,14 +209,13 @@ from ..services.auth import (
     authenticate_user,
     create_session,
     determine_auth_level,
-    generate_recovery_codes,
+    finish_onboarding_recovery,
     login_auth_level,
     provisioning_qr_svg_data_uri,
     provisioning_uri,
     resolve_trusted_device,
     revoke_session_by_token,
     rotate_session,
-    skip_recovery_codes,
     start_totp_enrollment,
     totp_secret_for_method,
     touch_trusted_device_seen,
@@ -341,6 +340,7 @@ from ..services.stt import (
     get_team_stt_selection as get_team_stt_selection_service,
     inspect_stt_contract as inspect_stt_contract_service,
     list_selectable_stt_configs as list_selectable_stt_configs_service,
+    selectable_stt_models_for_config,
     list_stt_configs as list_stt_configs_service,
     reinspect_stt_config as reinspect_stt_config_service,
     replace_stt_config_draft_credential as replace_stt_config_draft_credential_service,
@@ -695,7 +695,7 @@ def reject_account_request(request_id: UUID, payload: AccountRequestReject, cont
 
 @api.post("/onboarding/password", response_model=CurrentUserResponse, responses=error_responses)
 def api_onboarding_password(payload: PasswordChangeRequest, request: Request, context: AuthenticatedContext = Depends(require_authenticated_context), db: Session = Depends(get_db)):
-    user = update_password_for_onboarding(db, context.user, new_password_hash=hash_password(payload.new_password), keep_session_id=context.session.id)
+    user = update_password_for_onboarding(db, context.user, new_password_hash=hash_password(payload.new_password), current_token=context.token)
     record_security_event(db, action="onboarding_password_changed", actor=user, target=user, request=request, details={"category": "account", "outcome": "success"})
     return CurrentUserResponse(
         id=str(user.id),
@@ -711,7 +711,7 @@ def api_onboarding_password(payload: PasswordChangeRequest, request: Request, co
 
 @api.post("/onboarding/totp/start", response_model=TotpEnrollmentStartResponse, responses=error_responses)
 def api_onboarding_totp_start(request: Request, context: AuthenticatedContext = Depends(require_authenticated_context), db: Session = Depends(get_db)):
-    method = start_totp_enrollment(db, context.user)
+    method = start_totp_enrollment(db, context.user, current_token=context.token)
     record_security_event(db, action="totp_enrollment_started", actor=context.user, target=context.user, request=request, details={"category": "mfa", "outcome": "success"})
     plaintext_secret = totp_secret_for_method(db, user=context.user, method=method)
     uri = provisioning_uri(user=context.user, plaintext_secret=plaintext_secret)
@@ -723,9 +723,10 @@ def api_onboarding_totp_start(request: Request, context: AuthenticatedContext = 
 
 
 @api.post("/onboarding/totp/verify", response_model=CurrentUserResponse, responses=error_responses)
+@MFA_RATE_LIMIT
 def api_onboarding_totp_verify(payload: TotpVerifyRequest, request: Request, context: AuthenticatedContext = Depends(require_authenticated_context), db: Session = Depends(get_db)):
     try:
-        user = verify_totp_enrollment(db, context.user, code=payload.code)
+        user = verify_totp_enrollment(db, context.user, code=payload.code, current_token=context.token)
     except AppError as exc:
         record_security_event(db, action="totp_enrollment_failure", actor=context.user, target=context.user, request=request, details={"category": "mfa", "outcome": "failure", "reason_code": exc.code, "status_code": exc.status_code})
         raise
@@ -744,9 +745,9 @@ def api_onboarding_totp_verify(payload: TotpVerifyRequest, request: Request, con
 
 @api.post("/onboarding/recovery-codes", response_model=RecoveryCodesResponse, responses=error_responses)
 def api_onboarding_recovery_codes(request: Request, context: AuthenticatedContext = Depends(require_authenticated_context), db: Session = Depends(get_db)):
-    codes = generate_recovery_codes(db, context.user)
-    refreshed_user = db.get(User, context.user.id)
-    token = rotate_session(db, context.token, refreshed_user, auth_level=determine_auth_level(refreshed_user))
+    codes, refreshed_user, token = finish_onboarding_recovery(
+        db, context.user, current_token=context.token, generate_codes=True
+    )
     record_security_event(db, action="recovery_codes_generated", actor=refreshed_user, target=refreshed_user, request=request, details={"category": "mfa", "outcome": "success", "count": len(codes)})
     response = JSONResponse(RecoveryCodesResponse(codes=codes).model_dump(mode="json"))
     _set_session_cookie(request, response, token)
@@ -755,8 +756,9 @@ def api_onboarding_recovery_codes(request: Request, context: AuthenticatedContex
 
 @api.post("/onboarding/skip-recovery-codes", response_model=LoginResponse, responses=error_responses)
 def api_skip_recovery_codes(request: Request, context: AuthenticatedContext = Depends(require_authenticated_context), db: Session = Depends(get_db)):
-    user = skip_recovery_codes(db, context.user)
-    token = rotate_session(db, context.token, user, auth_level=determine_auth_level(user))
+    _, user, token = finish_onboarding_recovery(
+        db, context.user, current_token=context.token, generate_codes=False
+    )
     record_security_event(db, action="recovery_codes_skipped", actor=user, target=user, request=request, details={"category": "mfa", "outcome": "success"})
     response = JSONResponse(
         LoginResponse(authenticated=True, auth_level=determine_auth_level(user), redirect_to="/admin" if user.is_system_admin else "/workspace").model_dump(mode="json")
@@ -1020,7 +1022,12 @@ def get_stt_selection(
 
 @api.get("/stt-selection/options", response_model=list[SttConfigDetail], responses=error_responses)
 def list_stt_selection_options(team_id: UUID | None = None, context: AuthenticatedContext = Depends(require_stt_selector), db: Session = Depends(get_db)):
-    return [stt_config_response(config) for config in list_selectable_stt_configs_service(db, context.user, team_id=team_id)]
+    options = []
+    for config in list_selectable_stt_configs_service(db, context.user, team_id=team_id):
+        response = stt_config_response(config)
+        response.available_models_json = selectable_stt_models_for_config(config)
+        options.append(response)
+    return options
 
 
 @api.post("/stt-selection", response_model=SttSelectionDetail, responses=error_responses)

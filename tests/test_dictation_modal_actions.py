@@ -106,6 +106,7 @@ const response=(payload={})=>({ok:true,status:200,json:async()=>payload});
 const csrfFetch=async (url,options={})=>{
   const method=options.method||'GET';
   calls.push({url,method,body:options.body});
+  if(url==='/api/v1/capture-activity') return response({id:'synthetic-lease'});
   if(workingNoteScenario && url.endsWith('/working-note')) {
     const payload=options.body?JSON.parse(options.body):{};
     if(method==='DELETE') {
@@ -128,17 +129,35 @@ const csrfFetch=async (url,options={})=>{
 const no=()=>{}; const proxy=new Proxy({}, {get(_t,k){return (..._a)=> k==='isMarked' ? false : undefined}});
 const appActions={}; let onWorkingNoteChange=no;
 const structured=new Proxy({serializeCurrentNoteEditor:()=>({mode:'freeform',edited_output_text:workingNoteText}),bootstrapFromDom:no},{get:(t,k)=>t[k]??no});
-const deps={attachTranscribeActions:(options)=>{Object.assign(appActions,options);},readTranscribeBootstrap:()=>bootstrap,clearDelayedGenerationStatus:no,createDocumentNavigator:()=>proxy,createInitialNoteRenderPreserver:()=>()=>false,formatWorkspaceCreatedAt:()=>'',generationFailureDetailsHtml:()=>'',generationFailureMessage:()=>'',generationLoadingHtml:()=>'',scheduleDelayedGenerationStatus:no,createTranscribeLayout:()=>({attach:no}),createAudioCaptureController:()=>({attachDomListeners:no,isLiveCaptureUiActive:()=>false,isCaptureUiActive:()=>false,shouldPreserveLiveMicStatus:()=>false}),attachTelehealthControls:()=>({sync:no,isActive:()=>false,isRecording:()=>false,isRecordingSwitchBlocked:()=>false,isSelectedOrUnresolved:()=>false,isUnresolved:()=>false,setOrdinaryControlsSync:no}),createStructuredEditor:(options)=>{onWorkingNoteChange=options.onNoteEditorChanged||no;return structured;},attachSmartPhraseExpander:no,attachNoteReordering:no,createGuidedTour:()=>({attach:no}),csrfFetch,csrfToken:()=> 'synthetic-csrf',DeepgramLiveStream,trimPinnedVadSpeechBuffer,createOwnedMicStream,createVadCaptureOptions,isWorkingNoteTargetId:(targetId)=>String(targetId||'').startsWith('working:'),workingNoteTargetId:(transcriptId)=>`working:${transcriptId}`,captureNoteDirtyBaseline:()=>'',noteBaselineForSave:()=>'',createWorkingNoteAttemptStore,createTemplateSuggestionController:()=>({onTranscriptChanged:no,attach:no}),createExampleConsultationBoundary:exampleHelperSandbox.createExampleConsultationBoundary,createExampleConsultationInitializer:exampleHelperSandbox.createExampleConsultationInitializer,createMultipleProblemsController:()=>proxy,createSplitAnalysisRestorationPoller:()=>proxy,createSplitGenerateController:()=>proxy,createSplitPartialActionsController:()=>proxy,createSplitReviewController:()=>proxy,createWorkspaceFetchCoordinator:()=>proxy,dispatchTemplateGeneration:async()=>false,isConsultationSplitCreateEnabled:()=>false,splitDiagnosticMessage:()=>'',formatSessionRailCreatedAt:()=>'',keepSessionRailItemVisible:no,reconcileSessionRailItems:()=>[],sessionRailGroup:()=>'',sortSessionRailItems:()=>[],syncSessionRailCreatedAt:no};
+let audioCaptureOptions, applyWorkspace;
+const deps={attachTranscribeActions:(options)=>{Object.assign(appActions,options);},readTranscribeBootstrap:()=>bootstrap,clearDelayedGenerationStatus:no,createDocumentNavigator:()=>proxy,createInitialNoteRenderPreserver:()=>()=>false,formatWorkspaceCreatedAt:()=>'',generationFailureDetailsHtml:()=>'',generationFailureMessage:()=>'',generationLoadingHtml:()=>'',scheduleDelayedGenerationStatus:no,createTranscribeLayout:()=>({attach:no}),createAudioCaptureController:(options)=>{audioCaptureOptions=options;return {attachDomListeners:no,isLiveCaptureUiActive:()=>false,isCaptureUiActive:()=>false,shouldPreserveLiveMicStatus:()=>false}},attachTelehealthControls:()=>({sync:no,isActive:()=>false,isRecording:()=>false,isRecordingSwitchBlocked:()=>false,isSelectedOrUnresolved:()=>false,isUnresolved:()=>false,setOrdinaryControlsSync:no}),createStructuredEditor:(options)=>{onWorkingNoteChange=options.onNoteEditorChanged||no;return structured;},attachSmartPhraseExpander:no,attachNoteReordering:no,createGuidedTour:()=>({attach:no}),csrfFetch,csrfToken:()=> 'synthetic-csrf',DeepgramLiveStream,trimPinnedVadSpeechBuffer,createOwnedMicStream,createVadCaptureOptions,isWorkingNoteTargetId:(targetId)=>String(targetId||'').startsWith('working:'),workingNoteTargetId:(transcriptId)=>`working:${transcriptId}`,captureNoteDirtyBaseline:()=>'',noteBaselineForSave:()=>'',createWorkingNoteAttemptStore,createTemplateSuggestionController:()=>({onTranscriptChanged:no,requestIfEligible:no,attach:no}),createExampleConsultationBoundary:exampleHelperSandbox.createExampleConsultationBoundary,createExampleConsultationInitializer:exampleHelperSandbox.createExampleConsultationInitializer,createMultipleProblemsController:()=>proxy,createSplitAnalysisRestorationPoller:()=>proxy,createSplitGenerateController:()=>proxy,createSplitPartialActionsController:()=>proxy,createSplitReviewController:()=>proxy,createWorkspaceFetchCoordinator:(options)=>{applyWorkspace=options.applyWorkspacePayload;return proxy},dispatchTemplateGeneration:async()=>false,isConsultationSplitCreateEnabled:()=>false,splitDiagnosticMessage:()=>'',formatSessionRailCreatedAt:()=>'',keepSessionRailItemVisible:no,reconcileSessionRailItems:()=>[],sessionRailGroup:()=>'',sortSessionRailItems:()=>[],syncSessionRailCreatedAt:no};
 // Exercise the actual shared save controller; the unrelated transcript-turn
 // editor stays inactive in these dictation-only scenarios.
 deps.createAutosaveController = (options) => createAutosaveController({ ...options, timers: window });
 deps.createMicVisualizer = createMicVisualizer;
 deps.createTranscriptTurnsEditor = () => ({ dirty: false, flush: async () => null });
+deps.createTranscriptDraftEditor = () => ({ dirty: false, flush: async () => true, applySource: no, text: "" });
 class Evt{constructor(type,init={}){this.type=type;Object.assign(this,init);this.defaultPrevented=false} preventDefault(){this.defaultPrevented=true}}
 let operationIdCounter=0;
-const sandbox={...deps,document,window,globalThis:null,crypto:{randomUUID:()=>`00000000-0000-4000-8000-${String(++operationIdCounter).padStart(12,'0')}`},navigator:{mediaDevices:{getUserMedia:()=>{mediaRequests++;return useDeferredMedia?mediaPromise:(denyMedia?Promise.reject(new Error('synthetic denial')):Promise.resolve({getTracks:()=>[{stop(){trackStops++}}]}))}}},MediaRecorder:Recorder,console,URL,Event:Evt,CustomEvent:Evt,HTMLElement:El,HTMLInputElement:El,HTMLTextAreaElement:El,Element:El,Blob,FormData,Date,Math,Number,String,Boolean,Array,Object,JSON,Map,Set,Promise,WeakMap,WeakSet,Intl,AbortController,fetch:async()=>{fetchWorkspaceCount++;return response({})},setTimeout:window.setTimeout,clearTimeout:window.clearTimeout}; sandbox.globalThis=sandbox; vm.createContext(sandbox);
+const sandbox={...deps,URLSearchParams,document,window,globalThis:null,crypto:{randomUUID:()=>`00000000-0000-4000-8000-${String(++operationIdCounter).padStart(12,'0')}`},navigator:{mediaDevices:{getUserMedia:()=>{mediaRequests++;return useDeferredMedia?mediaPromise:(denyMedia?Promise.reject(new Error('synthetic denial')):Promise.resolve({getTracks:()=>[{stop(){trackStops++}}]}))}}},MediaRecorder:Recorder,console,URL,Event:Evt,CustomEvent:Evt,HTMLElement:El,HTMLInputElement:El,HTMLTextAreaElement:El,Element:El,Blob,FormData,Date,Math,Number,String,Boolean,Array,Object,JSON,Map,Set,Promise,WeakMap,WeakSet,Intl,AbortController,fetch:async()=>{fetchWorkspaceCount++;return response({})},setTimeout:window.setTimeout,clearTimeout:window.clearTimeout}; sandbox.globalThis=sandbox; vm.createContext(sandbox);
 if(workingNoteScenario){const output=get('[data-latest-generated-output]');output.dataset.latestGeneratedId='working:tx-a';output.dataset.latestGeneratedKind='working_note';output.dataset.latestGeneratedMode='freeform';output.dataset.latestGeneratedUpdatedAt='synthetic-time-0';output.dataset.latestGeneratedRevision='0';}
 vm.runInContext(source,sandbox,{filename:sourcePath});
+if(scenario==='live-chunk-sequence-workspace'){
+  const state=audioCaptureOptions.getState;
+  const apply=applyWorkspace;
+  const payload=(id,seq)=>({active_transcript:{id,ingestion_mode:'live_chunked',next_live_chunk_sequence_no_upload:seq},recent_transcripts:[]});
+  apply(payload('tx-a',7));
+  audioCaptureOptions.setNextLiveChunkSequenceNo(8,'tx-a');
+  assert.equal(state().nextLiveChunkSequenceNo,8);
+  apply(payload('tx-a',3));
+  assert.equal(state().nextLiveChunkSequenceNo,8,'stale same-transcript workspace cannot rewind upload sequence');
+  apply(payload('tx-b',2));
+  assert.equal(state().nextLiveChunkSequenceNo,2,'switching transcript adopts its server sequence');
+  apply(payload('tx-b',1));
+  audioCaptureOptions.setNextLiveChunkSequenceNo(9,'tx-a');
+  assert.equal(state().nextLiveChunkSequenceNo,2,'stale payload on newly selected transcript cannot rewind sequence');
+  process.exit(0);
+}
 const modal=get('[data-dictation-modal]'); modal.hidden=false;
 const input=get('[data-dictation-combined-input]'); input.value='typed words';
 const selector=get('[data-template-select]'); selector.value='template-a'; selector.options=[{value:'template-a',dataset:{templateMode:'freeform',templateName:'Synthetic'},textContent:'Synthetic'}]; selector.selectedOptions=selector.options;
@@ -363,7 +382,7 @@ if(scenario==='live-save' || scenario==='live-generate' || scenario==='live-paus
   previewResolvers[0].resolve(response({text:previewResult})); await turns(20);
   assert.match(input.value,/recognized synthetic words/);
 } else if(scenario==='permission-denied'){
-  denyMedia=true; record.click(); await turns(12);
+  denyMedia=true; record.click(); await waitFor(()=>mediaRequests>0 && !record.disabled);
   assert.equal(record.disabled,false,'Record must be selectable again after microphone permission is denied');
   assert.equal(record.dataset.state,'idle');
 } else if(scenario==='failed-retry'){
@@ -403,7 +422,7 @@ if(scenario==='live-save' || scenario==='live-generate' || scenario==='live-paus
   assert.equal(modal.hidden,true);
   assert.equal(calls.some(c=>c.method==='PATCH'||c.url.endsWith('/generate-output')),false);
 } else if(scenario==='permission-close'){
-  useDeferredMedia=true; record.click(); await turns(5);
+  useDeferredMedia=true; record.click(); await waitFor(()=>mediaRequests>0);
   get('[data-dictation-cancel]').click(); resolveMedia({getTracks:()=>[{stop(){trackStops++}}]}); await turns(30);
   assert.equal(recorder,undefined,'late microphone permission must not start a recorder');
   assert.equal(trackStops,1);
@@ -500,3 +519,7 @@ def test_live_dictation_ready_then_socket_failure_does_not_start_late_vad() -> N
 
 def test_live_dictation_cancel_stops_late_microphone_permission_grant() -> None:
     run_scenario("live-permission-close")
+
+
+def test_stale_live_chunk_workspace_sequence_does_not_rewind_or_leak_across_transcripts() -> None:
+    run_scenario("live-chunk-sequence-workspace")

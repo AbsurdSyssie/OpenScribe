@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from urllib.parse import urlsplit
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 from uuid import UUID
@@ -64,6 +65,36 @@ def provider_output_token_cap(*, adapter_kind: LlmAdapterKind, model: str, nomin
     if adapter_kind is LlmAdapterKind.gemini_enterprise:
         return gemini_output_token_cap(model, nominal_cap)
     return nominal_cap
+
+
+def writing_output_token_cap(
+    *, adapter_kind: LlmAdapterKind | str, model: str, nominal_cap: int,
+    provider_preset: object = None, base_url: str | None = None,
+) -> int:
+    """Apply known first-party OpenAI writing limits; leave compatible hosts alone."""
+    adapter = str(getattr(adapter_kind, "value", adapter_kind))
+    preset = str(getattr(provider_preset, "value", provider_preset))
+    hostname = None
+    try:
+        hostname = urlsplit(base_url or "").hostname
+    except ValueError:
+        pass
+    if adapter == LlmAdapterKind.openai_chat.value and preset == "openai" and hostname == "api.openai.com":
+        normalized = model.strip().lower()
+        # These exact documented text models have a 16,384-token ceiling.
+        # Do not infer a limit for dated, audio, or otherwise new variants.
+        if normalized in {"gpt-4o", "gpt-4o-mini"}:
+            return min(nominal_cap, 16_384)
+    return provider_output_token_cap(
+        adapter_kind=LlmAdapterKind(adapter), model=model, nominal_cap=nominal_cap
+    )
+
+
+def config_writing_output_token_cap(config: object, model: str, nominal_cap: int) -> int:
+    return writing_output_token_cap(
+        adapter_kind=getattr(config, "adapter_kind"), model=model, nominal_cap=nominal_cap,
+        provider_preset=getattr(config, "provider_preset", None), base_url=getattr(config, "base_url", None),
+    )
 
 
 def generation_request_snapshot(

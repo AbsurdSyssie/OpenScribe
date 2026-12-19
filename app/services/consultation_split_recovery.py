@@ -24,7 +24,10 @@ from app.services.consultation_split_locks import lock_consultation_split_source
 from app.services.consultation_splits import (
     queue_split_execution, read_split_batch_json, read_split_execution_json, read_split_topic_outcome_output,
 )
-from app.services.llm_adapters.runtime import build_provider_snapshot
+from app.services.llm_adapters.runtime import (
+    build_provider_snapshot, config_writing_output_token_cap, writing_output_token_cap,
+)
+from app.services.llm_adapters.types import GENERATION_OUTPUT_TOKEN_CAP
 from app.services.llm_generation_provider import resolve_frozen_split_retry_provider
 from app.services.consultation_split_gates import batch_split_enabled, consultation_splitting_available
 from app.services.preferences import consultation_splitting_enabled
@@ -153,6 +156,7 @@ def _queue_recovery(
         writing_provider = resolve_frozen_split_retry_provider(db, actor, batch=batch)
         config, model = writing_provider.config, writing_provider.model_name
         snapshot = build_provider_snapshot(config=config, model=model).to_dict()
+        output_token_cap = config_writing_output_token_cap(config, model, GENERATION_OUTPUT_TOKEN_CAP)
     else:
         config = db.get(TeamLlmConfig, initial.llm_config_id) if initial.llm_config_id else None
         if config is None or config.team_id != actor.team_id:
@@ -167,12 +171,23 @@ def _queue_recovery(
         except (AppError, UnicodeDecodeError):
             db.rollback()
             return None
+        if not isinstance(snapshot, dict):
+            db.rollback()
+            return None
+        output_token_cap = writing_output_token_cap(
+            adapter_kind=snapshot.get("adapter_kind", config.adapter_kind),
+            model=model,
+            nominal_cap=GENERATION_OUTPUT_TOKEN_CAP,
+            provider_preset=snapshot.get("provider_preset"),
+            base_url=snapshot.get("base_url"),
+        )
     prepared = prepare_split_generation_recovery_request(
         source_snapshot=read_split_batch_json(db, actor, batch=batch, field="source_snapshot_encrypted") or {},
         clinical_snapshot=read_split_batch_json(db, actor, batch=batch, field="clinical_snapshot_encrypted") or {},
         confirmed_plan=read_split_batch_json(db, actor, batch=batch, field="confirmed_plan_encrypted") or {},
         note_options_snapshot=read_split_batch_json(db, actor, batch=batch, field="note_options_snapshot_encrypted") or {},
         failed_topic_uuids=[topic.topic_uuid for topic in failed], accepted_sibling_outputs=siblings,
+        output_token_cap_override=output_token_cap,
     )
     request = split_generation_request_snapshot(
         prepared, adapter_kind=config.adapter_kind, model=model.strip(), user_id=actor.id,

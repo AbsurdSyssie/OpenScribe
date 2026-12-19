@@ -15,3 +15,19 @@ The inventory below covers browser assets served from `app/static/vendor`. Each 
 | Apache ECharts | 6.1.0 | [Apache-2.0 licence](app/static/vendor/echarts/6.1.0/LICENSE) and [NOTICE](app/static/vendor/echarts/6.1.0/NOTICE) | Existing vendor licence and notice remain beside `echarts.min.js`; do not remove either file. |
 
 The package archive is a provenance record, not a runtime dependency. Re-vendor only from the pinned source above and update this inventory, the relevant licence text, and checksums together.
+
+## Synthetic STT probe clip
+
+`app/assets/stt_provider_probe.wav` is a first-party synthetic test sample. OpenScribe authored the spoken phrase, “This is a synthetic transcription test.” It contains no transcript excerpt or recorded speaker audio.
+
+The waveform was generated offline with FFmpeg 6.1.1-3ubuntu5 built with libflite, using the bundled `kal` voice from CMU Flite 2.2 (Debian package `libflite1` 2.2-6build3). The [official Flite README](https://github.com/festvox/flite) documents the built-in `kal` voice; the [official Flite COPYING file](https://github.com/festvox/flite/blob/master/COPYING) provides the software distribution terms and third-party notices. This is provenance and attribution for the generator and voice only; it does not claim that Flite's software license separately licenses synthesized waveform output. Neither Flite nor its contributors endorse OpenScribe. Flite and FFmpeg are not bundled and are not runtime dependencies.
+
+The clip is mono, 16 kHz, signed 16-bit little-endian PCM WAV, 2.77225 seconds. SHA-256: `1c86f9e2b7387c6c58749eb43bf531f09bb4243b1f14620a97d4ec6e53ebb6fe`.
+
+Reproduce it offline with FFmpeg built with libflite 2.2:
+
+```bash
+ffmpeg -hide_banner -loglevel error \
+  -f lavfi -i "flite=text='This is a synthetic transcription test':voice=kal" \
+  -ac 1 -ar 16000 -c:a pcm_s16le -y app/assets/stt_provider_probe.wav
+```

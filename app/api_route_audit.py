@@ -21,6 +21,7 @@ PLACEHOLDER_UUID_2 = "22222222-2222-2222-2222-222222222222"
 class AccessTier(str, Enum):
     public = "public"
     authenticated = "authenticated"
+    onboarding = "onboarding"
     full = "full"
     manager = "manager"
     system_admin = "system_admin"
@@ -116,11 +117,11 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
         AccessTier.manager,
         json_body=_json(review_notes="rejected"),
     ),
-    AuditCase("POST", "/api/v1/onboarding/password", AccessTier.authenticated, json_body=_json(new_password="password-2")),
-    AuditCase("POST", "/api/v1/onboarding/totp/start", AccessTier.authenticated),
-    AuditCase("POST", "/api/v1/onboarding/totp/verify", AccessTier.authenticated, json_body=_json(code="123456")),
-    AuditCase("POST", "/api/v1/onboarding/recovery-codes", AccessTier.authenticated),
-    AuditCase("POST", "/api/v1/onboarding/skip-recovery-codes", AccessTier.authenticated),
+    AuditCase("POST", "/api/v1/onboarding/password", AccessTier.onboarding, json_body=_json(new_password="SyntheticPass123")),
+    AuditCase("POST", "/api/v1/onboarding/totp/start", AccessTier.onboarding),
+    AuditCase("POST", "/api/v1/onboarding/totp/verify", AccessTier.onboarding, json_body=_json(code="123456")),
+    AuditCase("POST", "/api/v1/onboarding/recovery-codes", AccessTier.onboarding),
+    AuditCase("POST", "/api/v1/onboarding/skip-recovery-codes", AccessTier.onboarding),
     AuditCase("POST", "/api/v1/teams", AccessTier.system_admin, json_body=_json(name="Security Team", status="active", default_retention_days=30)),
     AuditCase("GET", "/api/v1/teams", AccessTier.system_admin),
     AuditCase(
@@ -162,7 +163,7 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
         "POST",
         "/api/v1/stt-configs/inspect",
         AccessTier.system_admin,
-        json_body=_json(team_id=PLACEHOLDER_UUID, adapter_kind="openai_compatible_rest", base_url="http://127.0.0.1:9000", bearer_token="secret"),
+        json_body=_json(team_id=PLACEHOLDER_UUID, adapter_kind="openai_compatible_rest", base_url="http://127.0.0.1:9000/v1"),
     ),
     AuditCase("POST", f"/api/v1/stt-configs/{PLACEHOLDER_UUID}/inspect", AccessTier.system_admin),
     AuditCase(
@@ -171,17 +172,16 @@ ALL_AUDIT_CASES: tuple[AuditCase, ...] = (
         AccessTier.system_admin,
         json_body=_json(
             team_id=PLACEHOLDER_UUID,
-            provider_preset="openai",
+            provider_preset="custom_openai_compatible",
             label="Audit STT Draft",
-            base_url="https://api.openai.com/v1",
-            bearer_token="secret",
+            base_url="http://127.0.0.1:9000/v1",
         ),
     ),
     AuditCase(
         "POST",
         f"/api/v1/stt-configs/{PLACEHOLDER_UUID}/finalize",
         AccessTier.system_admin,
-        json_body=_json(team_id=PLACEHOLDER_UUID, label="Audit STT", model_name="whisper-1", is_active=True),
+        json_body=_json(team_id=PLACEHOLDER_UUID, label="Audit STT", model_name="test-stt-model", is_active=True),
     ),
     AuditCase(
         "POST",
@@ -723,6 +723,12 @@ NEGATIVE_EXPECTATIONS: dict[AccessTier, dict[str, AuditExpectation]] = {
     AccessTier.authenticated: {
         "anonymous": AuditExpectation(401, "unauthorized"),
         "invalid_cookie": AuditExpectation(401, "unauthorized"),
+    },
+    AccessTier.onboarding: {
+        "anonymous": AuditExpectation(401, "unauthorized"),
+        "invalid_cookie": AuditExpectation(401, "unauthorized"),
+        "pending_mfa": AuditExpectation(403, "onboarding_session_required"),
+        "full_user": AuditExpectation(403, "onboarding_session_required"),
     },
     AccessTier.full: {
         "anonymous": AuditExpectation(401, "unauthorized"),

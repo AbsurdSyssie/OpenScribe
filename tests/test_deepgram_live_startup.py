@@ -234,3 +234,226 @@ await waitFor(() => !controller.isCaptureUiActive(), 'retry stop');
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is required for the synthetic media-controller test")
+def test_live_chunk_drain_blocks_restart_and_retries_before_queued_parts(tmp_path):
+    root = tmp_path / "module-root"
+    transcribe = root / "app/static/js/transcribe"
+    transcribe.mkdir(parents=True)
+    (root / "package.json").write_text('{"type":"module"}')
+    source_root = Path(__file__).parents[1]
+    (root / "app/static/js/csrf.js").write_text((source_root / "app/static/js/csrf.js").read_text())
+    for name in ("media.js", "micVisualizer.js", "deepgramLiveStream.js", "vadCapture.js"):
+        (transcribe / name).write_text((source_root / "app/static/js/transcribe" / name).read_text())
+
+    script = r"""
+import assert from 'node:assert/strict';
+import { pathToFileURL } from 'node:url';
+
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+};
+const timers = new Map();
+let timerId = 0;
+const fastTimeout = (callback, delay = 0) => {
+  const id = ++timerId;
+  const timer = setTimeout(() => { timers.delete(id); callback(); }, Math.min(delay, 1));
+  timers.set(id, timer);
+  return id;
+};
+const clearFastTimeout = (id) => { clearTimeout(timers.get(id)); timers.delete(id); };
+globalThis.window = {
+  location: { protocol: 'https:', host: 'openscribe.test', href: 'https://openscribe.test/transcribe' },
+  localStorage: { getItem: () => null, setItem: () => {} },
+  crypto: { randomUUID: (() => { let n = 0; return () => `synthetic-id-${++n}`; })() },
+  setTimeout: fastTimeout, clearTimeout: clearFastTimeout,
+  setInterval: () => ++timerId, clearInterval: () => {}, confirm: () => true,
+};
+const documentListeners = new Map();
+globalThis.document = {
+  hidden: false, cookie: '',
+  addEventListener(name, callback) { const list = documentListeners.get(name) || []; list.push(callback); documentListeners.set(name, list); },
+  dispatchEvent(event) { for (const callback of documentListeners.get(event.type) || []) callback(event); },
+  querySelector: () => null,
+};
+globalThis.CustomEvent = class CustomEvent { constructor(type, init = {}) { this.type = type; Object.assign(this, init); } };
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
+});
+const vadInstances = [];
+class FakeMicVAD {
+  static async new(options) { const vad = new FakeMicVAD(options); vadInstances.push(vad); return vad; }
+  constructor(options) { this.options = options; this.frameProcessor = { audioBuffer: [] }; this.started = false; }
+  async start() { await this.options.getStream(); this.started = true; }
+  async pause() { this.started = false; if (this.fireMisfireOnPause) this.options.onVADMisfire(); }
+  destroy() { this.started = false; }
+}
+window.vad = { MicVAD: FakeMicVAD };
+const listeners = {};
+const recordButton = { disabled: false, addEventListener(name, fn) { (listeners[name] ||= []).push(fn); }, click() { for (const fn of listeners.click || []) fn(); } };
+const retryListeners = {};
+const retryButton = { disabled: false, addEventListener(name, fn) { (retryListeners[name] ||= []).push(fn); }, click() { if (!this.disabled) for (const fn of retryListeners.click || []) fn(); } };
+const discardListeners = {};
+const discardButton = { disabled: false, addEventListener(name, fn) { (discardListeners[name] ||= []).push(fn); }, click() { if (!this.disabled) for (const fn of discardListeners.click || []) fn(); } };
+const retryRegion = { hidden: true };
+const retryMessage = { textContent: '' };
+let transcriptId = 'tx-a';
+let nextSequence = 1;
+let uploadCalls = [];
+let initialUpload = deferred();
+let mode = 'hold-first';
+let failRequestsRemaining = 0;
+let holdRetryCallNumber = null;
+let heldRetryUpload = null;
+let finalized = [];
+const statuses = [];
+const response = (status = 202, body = {}) => ({ ok: status >= 200 && status < 300, status, json: async () => body, headers: { get: () => null } });
+const csrfFetch = async (url, options = {}) => {
+  if (url === '/api/v1/capture-activity' && options.method === 'POST') return response(201, { id: `lease-${transcriptId}` });
+  if (url.includes('/capture-activity/') && options.method === 'DELETE') return response(204);
+  if (url.endsWith('/audio-chunks')) {
+    const call = { url, body: options.body, key: options.headers?.['Idempotency-Key'] };
+    uploadCalls.push(call);
+    if (mode === 'hold-first' && uploadCalls.length === 1) return initialUpload.promise;
+    if (mode === 'fail-first' && failRequestsRemaining > 0) { failRequestsRemaining -= 1; return response(500); }
+    if (mode === 'hold-retry' && uploadCalls.length === holdRetryCallNumber) return heldRetryUpload.promise;
+    return response(202, {});
+  }
+  return response(200, {});
+};
+globalThis.fetch = csrfFetch;
+window.OpenScribeCSRF = { getToken: () => 'synthetic-csrf' };
+const { createAudioCaptureController } = await import(pathToFileURL(process.argv[1]));
+const controller = createAudioCaptureController({
+  dom: {
+    recordToggleButton: recordButton,
+    pendingAudioRetryButton: retryButton,
+    pendingAudioDiscardButton: discardButton,
+    pendingAudioRetryRegion: retryRegion,
+    pendingAudioRetryMessage: retryMessage,
+  },
+  config: {
+    batchVadPreRollMs: 0, batchVadSilenceThresholdMs: 0, batchVadTrailingBufferMs: 0,
+    liveChunkOverlapMs: 0, liveChunkUploadMinIntervalMs: 0, liveMaxChunkMs: 30000,
+    liveMinChunkMs: 100, livePostRollTrimMs: 0, livePreRollMs: 0,
+    liveRestartDelayMs: 0, liveSilenceThresholdMs: 2000,
+    liveVadAssetBasePath: '/', liveVadModel: 'synthetic', liveVadOnnxBasePath: '/', liveVadSampleRate: 16000,
+  },
+  canUseLiveInput: () => true, canUseWholeFileInput: () => false,
+  getState: () => ({ transcriptId, activeIngestionMode: 'live_chunked', deepgramLiveStreamingAvailable: false, nextLiveChunkSequenceNo: nextSequence }),
+  setNextLiveChunkSequenceNo: (value, uploadTranscriptId) => { if (uploadTranscriptId === transcriptId) nextSequence = Math.max(nextSequence, value); },
+  getDefaultMicStatusState: () => ({ message: 'ready', kind: '' }),
+  syncTranscriptTitleIfNeeded: async () => {}, finalizeLiveCapture: async ({ transcriptId: target }) => { finalized.push(target); },
+  fetchWorkspace: async () => null, pollWorkspace: () => {}, scheduleWorkspaceRefreshBurst: () => {},
+  parseErrorResponse: async () => ({ message: 'synthetic upload failure' }), parseErrorMessage: async (_response, fallback) => fallback,
+  setMicButtons: () => {}, setMicStatus: (value) => statuses.push(value), setVisibleStatus: () => {}, setSessionProgress: () => {},
+  setRetryAvailability: () => {}, showFlash: () => {}, reflectBackendStatus: () => {}, reportMicIssue: (error) => statuses.push(error?.message || ''),
+  confirmBeforeStartRecording: async () => true,
+});
+controller.attachDomListeners();
+const waitFor = async (predicate, label) => {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  assert.fail(`Timed out waiting for ${label}; status events: ${statuses.join(' | ')}`);
+};
+const start = async (index) => {
+  recordButton.click();
+  await waitFor(() => vadInstances.length > index && vadInstances[index].started, `capture ${index + 1} start`);
+};
+const emitSpeech = (vad) => {
+  vad.options.onSpeechStart();
+  vad.options.onSpeechEnd(new Float32Array(16000));
+};
+
+// A Stop drain stays reserved until the accepted upload and finalization finish.
+await start(0);
+emitSpeech(vadInstances[0]);
+await waitFor(() => uploadCalls.length === 1, 'first upload request');
+vadInstances[0].fireMisfireOnPause = true;
+recordButton.click();
+await waitFor(() => !controller.isCaptureUiActive(), 'stop while upload is pending');
+recordButton.click();
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(vadInstances.length, 1, 'a second capture cannot start before the prior upload drain finishes');
+assert.equal(uploadCalls.length, 1, 'stop/restart cannot send a duplicate chunk sequence');
+initialUpload.resolve(response(202));
+await waitFor(() => finalized.includes('tx-a'), 'old transcript finalization');
+assert.equal(finalized.filter((id) => id === 'tx-a').length, 1, 'VAD misfire and Stop share one guarded finalization');
+await start(1);
+
+// A failed first utterance holds later queued audio. Retry keeps its sequence/key;
+// the second utterance is sent only after that retry is accepted.
+mode = 'fail-first';
+failRequestsRemaining = 3;
+const firstTryIndex = uploadCalls.length;
+emitSpeech(vadInstances[1]);
+emitSpeech(vadInstances[1]);
+await waitFor(() => retryRegion.hidden === false, 'failed chunk retry prompt');
+assert.equal(uploadCalls.length, firstTryIndex + 3, 'the queued successor stays behind the failed part');
+const failedAttempts = uploadCalls.slice(firstTryIndex, firstTryIndex + 3);
+assert.deepEqual(failedAttempts.map((call) => call.body.get('chunk_sequence_no')), ['2', '2', '2']);
+assert.equal(new Set(failedAttempts.map((call) => call.key)).size, 1, 'automatic retries reuse the idempotency key');
+assert.equal(nextSequence, 2, 'failed uploads do not advance the sequence');
+transcriptId = 'tx-b';
+for (const callback of documentListeners.get('transcribe:active-transcript-changed') || []) callback({ type: 'transcribe:active-transcript-changed' });
+assert.equal(retryButton.disabled, true, 'retry is unavailable while another transcript is active');
+recordButton.click();
+await new Promise((resolve) => setTimeout(resolve, 10));
+assert.equal(vadInstances.length, 2, 'a pending transcript drain blocks capture on a different transcript');
+assert.ok(uploadCalls.every((call) => call.url.includes('/tx-a/')), 'no queued retry is posted to the newly selected transcript');
+transcriptId = 'tx-a';
+for (const callback of documentListeners.get('transcribe:active-transcript-changed') || []) callback({ type: 'transcribe:active-transcript-changed' });
+mode = 'hold-retry';
+holdRetryCallNumber = firstTryIndex + 4;
+heldRetryUpload = deferred();
+retryButton.click();
+await waitFor(() => uploadCalls.length === firstTryIndex + 4, 'manual retry request');
+discardButton.click();
+assert.equal(discardButton.disabled, true, 'discard waits while the retry is in flight');
+assert.equal(uploadCalls.length, firstTryIndex + 4, 'queued successor cannot pass an unresolved retry');
+mode = 'accepted';
+heldRetryUpload.resolve(response(202));
+await waitFor(() => uploadCalls.length === firstTryIndex + 5, 'retry accepted and successor uploaded');
+const retried = uploadCalls[firstTryIndex + 3];
+const successor = uploadCalls[firstTryIndex + 4];
+assert.equal(retried.body.get('chunk_sequence_no'), '2');
+assert.equal(retried.key, failedAttempts[0].key, 'manual retry reuses the failed part key');
+assert.equal(successor.body.get('chunk_sequence_no'), '3', 'queued successor follows accepted retry');
+assert.notEqual(successor.key, retried.key);
+await waitFor(() => finalized.filter((id) => id === 'tx-a').length >= 2, 'queued transcript drain finalized');
+assert.equal(nextSequence, 4);
+
+// Discard stays usable for later pending parts and resolves each one only once.
+await start(2);
+mode = 'fail-first';
+failRequestsRemaining = 3;
+emitSpeech(vadInstances[2]);
+await waitFor(() => retryRegion.hidden === false, 'first explicit discard prompt');
+assert.equal(discardButton.disabled, false);
+discardButton.click();
+await waitFor(() => retryRegion.hidden, 'first pending part discarded');
+await waitFor(() => finalized.filter((id) => id === 'tx-a').length >= 3, 'first discarded drain finalized');
+assert.equal(discardButton.disabled, false, 'discard control is reset after resolving a part');
+
+await start(3);
+failRequestsRemaining = 3;
+emitSpeech(vadInstances[3]);
+await waitFor(() => retryRegion.hidden === false, 'second explicit discard prompt');
+assert.equal(discardButton.disabled, false, 'discard control is available for the next pending part');
+discardButton.click();
+await waitFor(() => retryRegion.hidden, 'second pending part discarded');
+await waitFor(() => finalized.filter((id) => id === 'tx-a').length >= 4, 'second discarded drain finalized');
+"""
+    result = subprocess.run(
+        [shutil.which("node"), "--input-type=module", "-e", script, str(transcribe / "media.js")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

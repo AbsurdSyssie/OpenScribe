@@ -654,13 +654,15 @@ def test_quota_editors_warn_when_assigned_gemini_cap_meets_or_exceeds_finite_lim
 def test_quota_provider_output_caps_match_runtime_primary_backup_and_checker_selections(
     db_session, make_team, make_user, make_llm_config, make_llm_selection
 ):
-    from app.services.llm_adapters.runtime import provider_output_token_cap
+    from app.services.llm_adapters.runtime import provider_output_token_cap, writing_output_token_cap
+    from app.services.llm_adapters.types import GENERATION_OUTPUT_TOKEN_CAP
     from app.services.templates import GPT_OSS_CHECKER_MIN_COMPLETION_TOKENS, NOTE_GENERATION_LENGTH_TOKEN_CAPS
     from app.web.presentation import _quota_provider_output_caps
 
     team = make_team(name="Quota provider cap semantics team")
     admin = make_user(email="quota-provider-cap-admin@example.com", password="password-1", is_system_admin=True)
     note_cap = max(NOTE_GENERATION_LENGTH_TOKEN_CAPS.values())
+    writer_cap = GENERATION_OUTPUT_TOKEN_CAP
 
     primary_config = make_llm_config(
         team=team,
@@ -712,15 +714,17 @@ def test_quota_provider_output_caps_match_runtime_primary_backup_and_checker_sel
 
     caps = _quota_provider_output_caps(primary=primary, backup=backup, checker=checker)
     expected = {
-        "gpt-4o-mini": provider_output_token_cap(
+        "gpt-4o-mini": writing_output_token_cap(
             adapter_kind=primary_config.adapter_kind,
             model="gpt-4o-mini",
-            nominal_cap=note_cap,
+            nominal_cap=writer_cap,
+            provider_preset=primary_config.provider_preset,
+            base_url=primary_config.base_url,
         ),
         "backup-model": provider_output_token_cap(
             adapter_kind=backup_config.adapter_kind,
             model="backup-model",
-            nominal_cap=note_cap,
+            nominal_cap=writer_cap,
         ),
         "gpt-oss-20b": provider_output_token_cap(
             adapter_kind=checker_config.adapter_kind,
@@ -2779,7 +2783,7 @@ def test_user_home_can_save_llm_preference(client, db_session, make_team, make_u
     page = client.get("/workspace/preferences")
     assert "Writing style" in page.text
     assert "Writing assistant model" in page.text
-    assert "Short (up to ~1 page)" in page.text
+    assert "Short (about 1 page)" in page.text
     assert "Detailed" in page.text
     assert "Team allows:" not in page.text
 

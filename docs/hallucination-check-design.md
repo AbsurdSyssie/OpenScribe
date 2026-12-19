@@ -10,6 +10,8 @@ An enabled checker can use the team's frozen [LLM backup provider](llm-providers
 
 Before checking, generation commits the validated structured draft and sections under the existing owner encryption boundary and records `validated_draft_at`. The primary checker has at most 30 seconds, including its existing invalid-output retry. A configured backup checker has its own 30-second call budget; both remain subject to the active ordinary generation attempt's 150-second deadline and the transcript retention boundary. If lifecycle reconciliation expires checking or the main attempt, it promotes only an already validated encrypted draft whose transcript root remains live to ready. It marks checking unavailable only when saved checker configuration or an attempt shows that checking was selected; a crash before checker selection preserves the existing status. Submitted ambiguous attempts retain conservative unknown settlement. An expired or deleted root is never promoted. Late generation or checker results cannot replace a ready, edited or terminal document. With no selected checker, normal completion remains `skipped_not_configured`.
 
+For newly accepted ordinary Template notes, the checker uses the former Normal limits of 50 edits and a nominal 1,600 completion tokens, subject to its existing provider and model overrides. The clinician's length preference guides the note-writing prompt. Previously accepted notes retain their original checker limits.
+
 Current route/provider/generation behavior is also documented in [api.md](api.md), [llm-providers.md](llm-providers.md), [security.md](security.md), and [transcript-capture.md](transcript-capture.md).
 
 ## Scope

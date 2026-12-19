@@ -389,6 +389,7 @@ def make_user(db_session: Session, make_team: Callable[..., Team]) -> Callable[.
         mfa_required: bool = True,
         onboarding_state: UserOnboardingState = UserOnboardingState.complete,
         must_change_password: bool = False,
+        first_use_activation_eligible: bool = False,
         mfa_enabled: bool = True,
     ) -> User:
         resolved_team = None if is_system_admin else (team or make_team())
@@ -401,6 +402,7 @@ def make_user(db_session: Session, make_team: Callable[..., Team]) -> Callable[.
             is_system_admin=is_system_admin,
             status=status,
             must_change_password=must_change_password,
+            first_use_activation_eligible=first_use_activation_eligible,
             onboarding_state=onboarding_state,
             mfa_required=mfa_required,
             mfa_enabled=mfa_enabled,

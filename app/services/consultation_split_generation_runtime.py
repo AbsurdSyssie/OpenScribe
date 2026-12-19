@@ -34,7 +34,7 @@ from app.services.consultation_splits import read_split_batch_json, read_split_b
 from app.services.content_crypto import encrypt_json_for_existing_owner
 from app.services.llm_adapters import runtime as llm_runtime
 from app.services.llm_adapters.runtime import validate_provider_snapshot_for_config
-from app.services.llm_adapters.types import LlmProviderSnapshot
+from app.services.llm_adapters.types import GENERATION_OUTPUT_TOKEN_CAP, LlmProviderSnapshot
 from app.services.llm_credentials import resolve_generation_credential
 from app.services.llm_backup import backup_is_distinct, read_backup_provider, reserve_backup_attempt
 from app.services.llm_backup_policy import can_failover, prepare_backup_request, tag_provider_failure, tag_output_validation_failure
@@ -336,6 +336,11 @@ def _try_pre_submit_backup_generation(db: Session, *, work: _Work,
         cap = llm_runtime.request_output_token_cap(primary_request)
         if not isinstance(cap, int) or cap <= 0:
             return None
+        cap = min(cap, llm_runtime.writing_output_token_cap(
+            adapter_kind=backup.adapter_kind, model=backup.model,
+            nominal_cap=GENERATION_OUTPUT_TOKEN_CAP,
+            provider_preset=backup.provider_preset, base_url=backup.base_url,
+        ))
         try:
             validate_provider_snapshot_for_config(backup.to_dict(), config=config, expected_model=backup.model)
             request = prepare_backup_request(backup, primary_request, owner.id,
@@ -447,6 +452,11 @@ def _try_backup_generation(db: Session, *, execution_id: UUID, error: AppError,
         cap = llm_runtime.request_output_token_cap(primary_request)
         if not isinstance(cap, int) or cap <= 0:
             return None
+        cap = min(cap, llm_runtime.writing_output_token_cap(
+            adapter_kind=backup.adapter_kind, model=backup.model,
+            nominal_cap=GENERATION_OUTPUT_TOKEN_CAP,
+            provider_preset=backup.provider_preset, base_url=backup.base_url,
+        ))
         plan = read_split_batch_json(lookup, owner, batch=batch, field="confirmed_plan_encrypted") or {}
         all_topics = _topics_from_plan(plan)
         if execution.attempt_no == 1:
@@ -635,34 +645,51 @@ def _prepared(db: Session, execution_id: UUID) -> tuple[_Work, LlmProviderSnapsh
         clinical = read_split_batch_json(db, work.owner, batch=work.batch, field="clinical_snapshot_encrypted") or {}
         plan = read_split_batch_json(db, work.owner, batch=work.batch, field="confirmed_plan_encrypted") or {}
         options = read_split_batch_json(db, work.owner, batch=work.batch, field="note_options_snapshot_encrypted") or {}
-        if work.execution.attempt_no == 1:
-            prepared = prepare_split_generation_request(source_snapshot=source, clinical_snapshot=clinical, confirmed_plan=plan, note_options_snapshot=options)
-        else:
+        is_recovery = work.execution.attempt_no > 1
+        if is_recovery:
             failed = [topic.topic_uuid for topic in work.topics if topic.disposition is ConsultationSplitTopicDisposition.separate_note and work.outcomes[topic.id].status is ConsultationSplitTopicOutcomeStatus.failed]
             siblings = {topic.topic_uuid: read_split_topic_outcome_output(db, work.owner, outcome=work.outcomes[topic.id])
                         for topic in work.topics if work.outcomes[topic.id].status is ConsultationSplitTopicOutcomeStatus.validated}
-            prepared = prepare_split_generation_recovery_request(source_snapshot=source, clinical_snapshot=clinical, confirmed_plan=plan, note_options_snapshot=options, failed_topic_uuids=failed, accepted_sibling_outputs=siblings)
-        request = split_generation_request_snapshot(
-            prepared, adapter_kind=config.adapter_kind, model=provider.model, user_id=work.owner.id,
-        )
+
+        def build_request(
+            *, legacy_length_budget: bool = False, legacy_provider_schema: bool = False,
+            legacy_nominal_cap: bool = False,
+        ):
+            inputs = {
+                "source_snapshot": source, "clinical_snapshot": clinical,
+                "confirmed_plan": plan, "note_options_snapshot": options,
+                "legacy_length_budget": legacy_length_budget,
+            }
+            if not legacy_length_budget and not legacy_nominal_cap:
+                inputs["output_token_cap_override"] = llm_runtime.writing_output_token_cap(
+                    adapter_kind=provider.adapter_kind, model=provider.model,
+                    nominal_cap=GENERATION_OUTPUT_TOKEN_CAP, provider_preset=provider.provider_preset,
+                    base_url=provider.base_url,
+                )
+            elif legacy_nominal_cap:
+                inputs["output_token_cap_override"] = GENERATION_OUTPUT_TOKEN_CAP
+            if is_recovery:
+                prepared = prepare_split_generation_recovery_request(
+                    **inputs, failed_topic_uuids=failed, accepted_sibling_outputs=siblings,
+                    legacy_provider_schema=legacy_provider_schema,
+                )
+            else:
+                prepared = prepare_split_generation_request(**inputs)
+            return split_generation_request_snapshot(
+                prepared, adapter_kind=config.adapter_kind, model=provider.model, user_id=work.owner.id,
+            )
+
         stored_request = read_split_execution_json(db, work.owner, execution=work.execution, field="request_payload_encrypted")
-        if request != stored_request and work.execution.attempt_no > 1:
-            # Jobs queued before the recovery-schema tightening froze the
-            # initial broad schema. Reconstruct that one exact legacy request
-            # from the immutable batch snapshots; never trust its stored schema
-            # as input. New queue winners always use the narrowed schema.
-            legacy_prepared = prepare_split_generation_recovery_request(
-                source_snapshot=source, clinical_snapshot=clinical,
-                confirmed_plan=plan, note_options_snapshot=options,
-                failed_topic_uuids=failed, accepted_sibling_outputs=siblings,
-                legacy_provider_schema=True,
-            )
-            legacy_request = split_generation_request_snapshot(
-                legacy_prepared, adapter_kind=config.adapter_kind,
-                model=provider.model, user_id=work.owner.id,
-            )
-            if legacy_request == stored_request:
-                request = legacy_request
+        request = build_request()
+        if request != stored_request:
+            # Work accepted before provider-aware clamping retains its exact
+            # 30,000-token request and reservation.
+            request = build_request(legacy_nominal_cap=True)
+        if request != stored_request:
+            # Older requests retain their note-length cap and broader recovery schema.
+            request = build_request(legacy_length_budget=True)
+            if request != stored_request and is_recovery:
+                request = build_request(legacy_length_budget=True, legacy_provider_schema=True)
         if request != stored_request: raise AppError(422, "invalid", "invalid")
     except (AppError, UnicodeDecodeError, KeyError, TypeError):
         return _terminal(db, work, "consultation_split_provider_binding_invalid", submitted=False)
@@ -901,10 +928,23 @@ def _finalize(db: Session, execution_id: UUID) -> SplitGenerationRuntimeResult:
         )
         backup_snapshot = (read_backup_provider(db, source=work.batch)
             if work.attempt.backup_of_attempt_id is not None else None)
+        accepted_request = read_split_execution_json(
+            db, work.owner, execution=work.execution, field="request_payload_encrypted",
+        )
+        accepted_cap = llm_runtime.request_output_token_cap(accepted_request) if isinstance(accepted_request, dict) else None
+        if not isinstance(accepted_cap, int) or accepted_cap <= 0:
+            raise AppError(500, "consultation_split_provider_binding_invalid", "Consultation split content is unavailable")
+        if backup_snapshot is not None:
+            accepted_cap = min(accepted_cap, llm_runtime.writing_output_token_cap(
+                adapter_kind=backup_snapshot.adapter_kind, model=backup_snapshot.model,
+                nominal_cap=GENERATION_OUTPUT_TOKEN_CAP,
+                provider_preset=backup_snapshot.provider_preset, base_url=backup_snapshot.base_url,
+            ))
         provider_metadata = SplitDocumentProviderMetadata(
             _provider_config_id(work), work.attempt.provider_model,
             work.attempt.provider_adapter,
             backup_snapshot.base_url if backup_snapshot is not None else work.execution.provider_base_url,
+            accepted_cap,
         )
         for note in complete_notes:
             topic=by_uuid[note.topic_uuid]; outcome=work.outcomes[topic.id]

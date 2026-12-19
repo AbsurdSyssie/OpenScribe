@@ -38,6 +38,7 @@ from app.services.stt_presets import (
     default_stt_config_label,
     get_stt_provider_preset,
     is_deepgram_stt_base_url,
+    normalize_openai_compatible_stt_base_url,
     resolve_stt_provider_preset,
 )
 from app.services.security_audit import record_security_event
@@ -86,6 +87,9 @@ DEEPGRAM_FALSE_VALUES = {"false", "0", "no", "off"}
 logger = logging.getLogger("openscribe.stt")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_STT_SAMPLE_PATH = REPO_ROOT / "tests" / "example_audio.wav"
+CUSTOM_STT_PROBE_SAMPLE_PATH = REPO_ROOT / "app" / "assets" / "stt_provider_probe.wav"
+CUSTOM_STT_PROBE_TIMEOUT_SECONDS = 30.0
+OPENAI_STT_TRANSCRIBE_PATH = "/v1/audio/transcriptions"
 STT_TRANSCRIPTION_TIMEOUT_SECONDS = float(os.getenv("STT_TRANSCRIPTION_TIMEOUT_SECONDS", str(4 * 60 * 60)))
 STT_MODEL_DISCOVERY_MAX_RESPONSE_BYTES = 1024 * 1024
 STT_PROVIDER_ERROR_RESPONSE_MAX_BYTES = 64 * 1024
@@ -686,6 +690,56 @@ def list_selectable_stt_configs(db: Session, actor: User, *, team_id: UUID | Non
     return list(db.scalars(stmt))
 
 
+def _custom_stt_sample_verification_fingerprint(config: TeamSttConfig) -> str:
+    """Bind a verified model to the exact saved transcription contract."""
+    material = {
+        "provider_preset": resolve_stt_provider_preset(config.provider_preset, config.adapter_kind, config.base_url),
+        "adapter_kind": _enum_value(config.adapter_kind),
+        "base_url": config.base_url,
+        "transcribe_path": config.transcribe_path,
+        "file_field_name": config.file_field_name,
+        "model_name": config.model_name,
+        "model_field_name": config.model_field_name,
+        "language": config.language,
+        "language_field_name": config.language_field_name,
+        "response_text_path": config.response_text_path,
+        "extra_form_fields": config.extra_form_fields_json or {},
+        "credential_fingerprint": config.credential_fingerprint,
+    }
+    encoded = json.dumps(material, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def selectable_stt_models_for_config(config: TeamSttConfig) -> list[str]:
+    """Return model overrides allowed for this saved provider contract."""
+    available = list(config.available_models_json or [])
+    metadata = config.inspection_metadata_json if isinstance(config.inspection_metadata_json, dict) else {}
+    provider_preset = resolve_stt_provider_preset(config.provider_preset, config.adapter_kind, config.base_url)
+    verified_context = metadata.get("sample_verified_context_hash")
+    if (
+        provider_preset == SttProviderPreset.custom_openai_compatible.value
+        and config.adapter_kind in {SttAdapterKind.generic_rest, SttAdapterKind.openai_compatible_rest}
+        and metadata.get("sample_verified_at")
+    ):
+        if (
+            isinstance(verified_context, str)
+            and hmac.compare_digest(verified_context, _custom_stt_sample_verification_fingerprint(config))
+            and config.model_name
+        ):
+            return [config.model_name]
+        return []
+    return available
+
+
+def _sample_verification_metadata(config: TeamSttConfig | None) -> dict[str, Any]:
+    metadata = config.inspection_metadata_json if config is not None and isinstance(config.inspection_metadata_json, dict) else {}
+    return {
+        key: metadata[key]
+        for key in ("sample_verified_at", "sample_verified_context_hash")
+        if key in metadata
+    }
+
+
 def get_team_stt_selection(
     db: Session,
     actor: User,
@@ -719,31 +773,37 @@ def set_team_stt_selection(db: Session, actor: User, payload: SttSelectionUpsert
         raise AppError(422, "business_rule_violation", "Invalid STT provider credentials cannot be selected", {"field": "stt_config_id"})
     ensure_stt_config_credential_ready(team_id=team.id, config=config)
 
-    provider_models = list(config.available_models_json or [])
-    override = payload.model_name_override.strip() if payload.model_name_override else None
-    if config.adapter_kind is SttAdapterKind.elevenlabs_speech_to_text and override:
-        _validated_elevenlabs_model(override, field="model_name_override")
-    if override:
-        if not provider_models:
-            raise AppError(
-                422,
-                "business_rule_violation",
-                "Selected STT provider does not currently expose selectable models",
-                {"field": "model_name_override"},
-            )
-        if override not in provider_models:
-            raise AppError(
-                422,
-                "business_rule_violation",
-                "Selected STT model is not available for this provider",
-                {"field": "model_name_override"},
-            )
     selection = db.scalar(
         select(TeamSttSelection).where(
             TeamSttSelection.team_id == team.id,
             TeamSttSelection.purpose == payload.purpose,
         )
     )
+    provider_models = selectable_stt_models_for_config(config)
+    override = payload.model_name_override.strip() if payload.model_name_override else None
+    keep_existing_override = bool(
+        override
+        and selection is not None
+        and selection.stt_config_id == config.id
+        and selection.model_name_override == override
+    )
+    if config.adapter_kind is SttAdapterKind.elevenlabs_speech_to_text and override:
+        _validated_elevenlabs_model(override, field="model_name_override")
+    if override:
+        if not provider_models and not keep_existing_override:
+            raise AppError(
+                422,
+                "business_rule_violation",
+                "Selected STT provider does not currently expose selectable models",
+                {"field": "model_name_override"},
+            )
+        if override not in provider_models and not keep_existing_override:
+            raise AppError(
+                422,
+                "business_rule_violation",
+                "Selected STT model is not available for this provider",
+                {"field": "model_name_override"},
+            )
     if selection is None:
         selection = TeamSttSelection(
             id=uuid4(),
@@ -889,6 +949,8 @@ def _stt_config_requires_saved_credential(config: TeamSttConfig) -> bool:
         preset = get_stt_provider_preset(resolve_stt_provider_preset(config.provider_preset, config.adapter_kind, config.base_url))
     except ValueError:
         return False
+    if preset.key == SttProviderPreset.custom_openai_compatible.value:
+        return config.auth_mode is SttAuthMode.bearer
     return preset.requires_api_key
 
 
@@ -924,7 +986,7 @@ def ensure_stt_config_credential_ready(*, team_id: UUID, config: TeamSttConfig) 
 
 def _normalized_known_adapter_fields(adapter_kind: SttAdapterKind) -> tuple[str, str, str]:
     if adapter_kind in {SttAdapterKind.openai_cloud, SttAdapterKind.openai_compatible_rest}:
-        return "/v1/audio/transcriptions", "file", "text"
+        return OPENAI_STT_TRANSCRIBE_PATH, "file", "text"
     if adapter_kind is SttAdapterKind.elevenlabs_speech_to_text:
         return "/v1/speech-to-text", "file", "text"
     raise ValueError(f"Unsupported known adapter kind: {adapter_kind}")
@@ -972,6 +1034,50 @@ def _list_openai_transcription_models(*, api_key: str, base_url: str) -> list[st
             if getattr(model, "id", None) in SUPPORTED_OPENAI_TRANSCRIPTION_MODELS
         }
     )
+
+
+def _list_openai_compatible_stt_models(*, api_key: str | None, base_url: str) -> list[str]:
+    require_safe_provider_url(base_url)
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        with httpx.stream(
+            "GET", f"{base_url}/v1/models", headers=headers, timeout=10.0, follow_redirects=False,
+        ) as response:
+            response.raise_for_status()
+            payload = json.loads(read_limited_httpx_response(response, max_bytes=STT_MODEL_DISCOVERY_MAX_RESPONSE_BYTES))
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        if status_code in {401, 403}:
+            raise AppError(
+                401, "stt_credential_invalid", "The STT provider rejected authentication for model discovery.",
+                {"provider_status": status_code},
+            ) from exc
+        raise AppError(
+            502, "stt_inspection_failed", "Could not load available STT models", {"provider_status": status_code},
+        ) from exc
+    except ProviderResponseTooLargeError as exc:
+        raise AppError(
+            502, "stt_inspection_failed", "STT model discovery response exceeded the permitted size",
+            {"provider_error_code": "response_too_large"},
+        ) from exc
+    except httpx.HTTPError as exc:
+        raise AppError(
+            502, "stt_inspection_failed", "Could not load available STT models",
+            {"provider_error_code": _safe_http_error_details(exc).get("provider_error_code")},
+        ) from exc
+    except ValueError as exc:
+        raise AppError(
+            502, "stt_inspection_failed", "STT model discovery returned invalid JSON",
+            {"provider_error_code": "invalid_json"},
+        ) from exc
+    models = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return []
+    return sorted({
+        model_id for item in models if isinstance(item, dict)
+        if isinstance(model_id := item.get("id"), str)
+        and 0 < len(model_id) <= 255 and model_id == model_id.strip() and model_id.isprintable()
+    })
 
 
 def _list_deepgram_stt_models(*, api_key: str, base_url: str) -> list[str]:
@@ -1650,10 +1756,13 @@ def _transcribe_via_http(
     diarization_field_name: str | None = None,
     diarization_on_value: str = "true",
     diarization_off_value: str = "false",
+    timeout_seconds: float = STT_TRANSCRIPTION_TIMEOUT_SECONDS,
 ) -> str | SttTranscriptResult:
     require_safe_provider_url(base_url)
-    url = f"{base_url.rstrip('/')}{transcribe_path}"
     resolved_provider_preset = resolve_stt_provider_preset(provider_preset, adapter_kind or SttAdapterKind.generic_rest, base_url)
+    if resolved_provider_preset == SttProviderPreset.custom_openai_compatible.value and transcribe_path == OPENAI_STT_TRANSCRIBE_PATH:
+        base_url = normalize_openai_compatible_stt_base_url(base_url)
+    url = f"{base_url.rstrip('/')}{transcribe_path}"
     if adapter_kind is SttAdapterKind.elevenlabs_speech_to_text:
         return _transcribe_via_elevenlabs_speech_to_text(
             base_url=base_url,
@@ -1733,7 +1842,7 @@ def _transcribe_via_http(
             headers=headers,
             data=form_fields,
             files={file_field_name: (filename, audio_bytes, content_type)},
-            timeout=STT_TRANSCRIPTION_TIMEOUT_SECONDS,
+            timeout=timeout_seconds,
         ) as response:
             _raise_for_stt_stream_status(response)
             try:
@@ -2117,6 +2226,7 @@ def _transcribe_metered_audio(
     provider_adapter: str,
     provider_model: str | None,
     provider_call: Any,
+    timeout_seconds: float = STT_TRANSCRIPTION_TIMEOUT_SECONDS,
 ) -> str:
     """Reserve, durably submit, then settle one synchronous STT request.
 
@@ -2124,6 +2234,7 @@ def _transcribe_metered_audio(
     commits an enclosing provider-configuration or content transaction.
     """
     now = utcnow()
+    deadline = now + timedelta(seconds=timeout_seconds + SYNC_STT_RESERVATION_GRACE_SECONDS)
     with Session(bind=db.get_bind(), future=True) as accounting_db:
         attempt = reserve_provider_attempt(
             accounting_db,
@@ -2134,7 +2245,7 @@ def _transcribe_metered_audio(
             correlation_id=uuid4(),
             attempt_number=1,
             reserved_units=ceil(measured_duration_seconds),
-            reservation_valid_until=now + timedelta(seconds=STT_TRANSCRIPTION_TIMEOUT_SECONDS + SYNC_STT_RESERVATION_GRACE_SECONDS),
+            reservation_valid_until=deadline,
             authorized_at=now,
             transcript_id=transcript_id,
             provider_adapter=provider_adapter,
@@ -2144,7 +2255,7 @@ def _transcribe_metered_audio(
         mark_provider_attempt_submitted(
             accounting_db,
             attempt_id=attempt.id,
-            deadline_at=now + timedelta(seconds=STT_TRANSCRIPTION_TIMEOUT_SECONDS + SYNC_STT_RESERVATION_GRACE_SECONDS),
+            deadline_at=deadline,
         )
         # Network boundary: attempt state must survive process loss now.
         accounting_db.commit()
@@ -2529,11 +2640,14 @@ def _verify_generic_stt_config_with_sample(
     *,
     bearer_token: str | None,
     sample_path: Path | None = None,
+    model_selection: tuple[str, str | None] | None = None,
+    timeout_seconds: float = STT_TRANSCRIPTION_TIMEOUT_SECONDS,
 ) -> None:
     sample_path = sample_path or DEFAULT_STT_SAMPLE_PATH
     audio_bytes = _read_stt_test_sample(sample_path)
 
     measured_duration_seconds = normalized_wav_duration_seconds(audio_bytes=audio_bytes)
+    model_name, language = model_selection if model_selection is not None else (config.model_name, config.language)
     _transcribe_metered_audio(
         db,
         team_id=config.team_id,
@@ -2542,7 +2656,8 @@ def _verify_generic_stt_config_with_sample(
         attempt_kind=AttemptKind.stt_provider_test,
         measured_duration_seconds=measured_duration_seconds,
         provider_adapter=config.adapter_kind.value,
-        provider_model=config.model_name,
+        provider_model=model_name,
+        timeout_seconds=timeout_seconds,
         provider_call=lambda: _transcribe_via_http(
         base_url=config.base_url,
         transcribe_path=config.transcribe_path,
@@ -2552,9 +2667,9 @@ def _verify_generic_stt_config_with_sample(
         bearer_token=bearer_token,
         provider_preset=config.provider_preset,
         adapter_kind=config.adapter_kind,
-        model_name=config.model_name,
+        model_name=model_name,
         model_field_name=config.model_field_name or "model",
-        language=config.language,
+        language=language,
         language_field_name=config.language_field_name or "language",
         segments_path=config.segments_path,
         segment_text_field=config.segment_text_field,
@@ -2564,6 +2679,7 @@ def _verify_generic_stt_config_with_sample(
         audio_bytes=audio_bytes,
         filename=sample_path.name,
         content_type="audio/wav",
+        timeout_seconds=timeout_seconds,
         ),
     )
 
@@ -2588,7 +2704,16 @@ def create_stt_config_draft(db: Session, actor: User, payload: SttConfigDraftCre
     provider_preset = _resolve_stt_provider_preset_for_admin_write(provider_preset, adapter_kind, base_url)
     preset = get_stt_provider_preset(provider_preset)
     bearer_token = payload.bearer_token
+    custom_openai = provider_preset == SttProviderPreset.custom_openai_compatible.value
     inherits_bearer_token = not bearer_token and preset.requires_api_key and target is not None and bool(target.vault_secret_ref)
+    if custom_openai:
+        if payload.credential_action == "remove" and bearer_token:
+            raise AppError(422, "business_rule_violation", "A replacement key cannot be supplied when removing the saved key.", {"field": "bearer_token"})
+        if (payload.credential_action == "keep" and not bearer_token and target is not None
+                and target.vault_secret_ref):
+            if normalize_openai_compatible_stt_base_url(target.base_url) != base_url:
+                raise AppError(422, "business_rule_violation", "Enter an API key for the new STT endpoint or explicitly remove the saved key.", {"field": "bearer_token"})
+            inherits_bearer_token = True
     if inherits_bearer_token:
         bearer_token = read_team_stt_bearer_token(
             team_id=team.id,
@@ -2624,6 +2749,8 @@ def create_stt_config_draft(db: Session, actor: User, payload: SttConfigDraftCre
             {"duplicate_config_id": str(duplicate.id), "team_id": str(team.id), "provider_type": "stt"},
         )
     status = _inspection_status(inspection, had_secret=bool(bearer_token)) if bearer_token else ProviderCredentialStatus.unknown
+    if custom_openai:
+        status = ProviderCredentialStatus.pending_inspection
     config = TeamSttConfig(
         id=uuid4(),
         team_id=team.id,
@@ -2633,7 +2760,7 @@ def create_stt_config_draft(db: Session, actor: User, payload: SttConfigDraftCre
         adapter_kind=inspection.adapter_kind,
         base_url=inspection.base_url,
         transcribe_path=inspection.transcribe_path,
-        auth_mode=SttAuthMode.bearer if preset.requires_api_key or payload.bearer_token else SttAuthMode.none,
+        auth_mode=SttAuthMode.bearer if preset.requires_api_key or bearer_token else SttAuthMode.none,
         model_name=None,
         model_field_name=inspection.model_field_name,
         available_models_json=list(inspection.available_models),
@@ -2698,20 +2825,59 @@ def finalize_stt_config_draft(db: Session, actor: User, payload: SttConfigFinali
     config = db.scalar(select(TeamSttConfig).where(TeamSttConfig.id == payload.config_id, TeamSttConfig.team_id == team.id))
     if config is None:
         raise AppError(404, "not_found", "STT config not found", {"resource": "stt_config", "config_id": str(payload.config_id)})
+    provider_preset = resolve_stt_provider_preset(config.provider_preset, config.adapter_kind, config.base_url)
+    custom_openai = provider_preset == SttProviderPreset.custom_openai_compatible.value
+    model_name = payload.model_name.strip() if payload.model_name else None
+    language = normalize_stt_language(payload.language)
+    probe_state = None
+    if custom_openai:
+        if not model_name:
+            raise AppError(422, "business_rule_violation", "Enter or select the exact STT model ID.", {"field": "model_name"})
+        if config.available_models_json and model_name not in config.available_models_json:
+            raise AppError(422, "business_rule_violation", "Selected model is not available for this provider", {"field": "model_name"})
+        if config.setup_status != SttConfigSetupStatus.ready or (config.model_name, config.language) != (model_name, language):
+            if _stt_config_has_in_flight_jobs(db, config_id=config.revision_of_config_id or config.id):
+                raise AppError(409, "conflict", "Cannot edit this STT config while transcription jobs are queued or processing", {"config_id": str(config.id)})
+            probe_state = (config.updated_at, config.revision_of_config_id)
+            bearer_token = _read_saved_stt_bearer_token(team_id=team.id, config=config)
+            try:
+                _verify_generic_stt_config_with_sample(
+                    db, config, bearer_token=bearer_token,
+                    sample_path=CUSTOM_STT_PROBE_SAMPLE_PATH,
+                    model_selection=(model_name, language),
+                    timeout_seconds=CUSTOM_STT_PROBE_TIMEOUT_SECONDS,
+                )
+            except AppError as exc:
+                provider_status = (exc.details or {}).get("provider_status_code")
+                if provider_status in {401, 403}:
+                    raise AppError(
+                        401, "stt_credential_invalid", "The STT provider rejected authentication for the sample transcription.",
+                        {"provider_status": provider_status},
+                    ) from exc
+                raise
     target = None
     if config.revision_of_config_id is not None:
         target = db.scalar(select(TeamSttConfig).where(TeamSttConfig.id == config.revision_of_config_id, TeamSttConfig.team_id == team.id, TeamSttConfig.revision_of_config_id.is_(None)).with_for_update())
         if target is None:
             raise AppError(409, "conflict", "STT revision target is unavailable")
+    if probe_state is not None:
+        # Keep the network call outside configuration locks and bind success
+        # to the exact draft that supplied the endpoint and saved credential.
+        config = db.scalar(
+            select(TeamSttConfig)
+            .where(TeamSttConfig.id == payload.config_id, TeamSttConfig.team_id == team.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if config is None or (config.updated_at, config.revision_of_config_id) != probe_state:
+            raise AppError(409, "conflict", "The STT draft changed during verification. Reload and try again.")
     job_config_id = target.id if target is not None else config.id
     if _stt_config_has_in_flight_jobs(db, config_id=job_config_id):
         raise AppError(409, "conflict", "Cannot edit this STT config while transcription jobs are queued or processing", {"config_id": str(config.id)})
     label = payload.label.strip()
     _ensure_unique_stt_config_label(db, team_id=team.id, label=label, current_config_id=target.id if target is not None else config.id)
-    model_name = payload.model_name.strip() if payload.model_name else None
     if config.adapter_kind is SttAdapterKind.elevenlabs_speech_to_text:
         model_name = _validated_elevenlabs_model(model_name)
-    provider_preset = resolve_stt_provider_preset(config.provider_preset, config.adapter_kind, config.base_url)
     _validate_diarization_admin_config(
         provider_preset=provider_preset, adapter_kind=config.adapter_kind,
         live_enabled=payload.diarization_live_enabled, batch_enabled=payload.diarization_batch_enabled,
@@ -2735,7 +2901,7 @@ def finalize_stt_config_draft(db: Session, actor: User, payload: SttConfigFinali
     config.label = label
     config.model_name = model_name
     config.available_models_json = available
-    config.language = normalize_stt_language(payload.language)
+    config.language = language
     config.diarization_live_enabled = payload.diarization_live_enabled
     config.diarization_batch_enabled = payload.diarization_batch_enabled
     config.diarization_field_name = payload.diarization_field_name.strip() if payload.diarization_field_name else None
@@ -2744,6 +2910,14 @@ def finalize_stt_config_draft(db: Session, actor: User, payload: SttConfigFinali
     config.setup_status = SttConfigSetupStatus.ready
     config.is_active = payload.is_active
     config.updated_by_user_id = actor.id
+    if probe_state is not None:
+        config.credential_status = ProviderCredentialStatus.verified
+        config.inspection_metadata_json = {
+            **(config.inspection_metadata_json or {}),
+            "status": ProviderCredentialStatus.verified.value,
+            "sample_verified_at": utcnow().isoformat(),
+            "sample_verified_context_hash": _custom_stt_sample_verification_fingerprint(config),
+        }
     result = config
     old_secret_ref = ""
     revision_secret_ref = ""
@@ -2823,6 +2997,9 @@ def replace_stt_config_draft_credential(db: Session, actor: User, payload: SttCo
             config.vault_secret_ref = new_secret_ref
             config.credential_fingerprint = _credential_fingerprint(payload.bearer_token)
             config.credential_status = _inspection_status(inspection, had_secret=True)
+            if provider_preset == SttProviderPreset.custom_openai_compatible.value:
+                config.auth_mode = SttAuthMode.bearer
+                config.credential_status = ProviderCredentialStatus.pending_inspection
             config.available_models_json = list(inspection.available_models)
             config.provider_preset = provider_preset
             config.extra_form_fields_json = _normalize_deepgram_extra_query_params(
@@ -2880,6 +3057,7 @@ def upsert_stt_config(db: Session, actor: User, payload: SttConfigUpsert) -> Tea
                 "Cannot edit this STT config while transcription jobs are queued or processing",
                 {"config_id": str(config.id)},
             )
+    sample_verification = _sample_verification_metadata(config)
     creating = config is None
     old_secret_ref = config.vault_secret_ref if config is not None else ""
     pending_secret_ref = ""
@@ -3013,6 +3191,7 @@ def upsert_stt_config(db: Session, actor: User, payload: SttConfigUpsert) -> Tea
         config.inspection_metadata_json = {
             "status": ProviderCredentialStatus.unknown.value,
             "reason": "credential_removed",
+            **sample_verification,
         }
     elif payload.adapter_kind in {SttAdapterKind.generic_rest, SttAdapterKind.openai_compatible_rest} and creating:
         config.vault_secret_ref = ""
@@ -3024,8 +3203,16 @@ def upsert_stt_config(db: Session, actor: User, payload: SttConfigUpsert) -> Tea
         raise AppError(422, "business_rule_violation", "API key is required for ElevenLabs STT configs", {"field": "bearer_token"})
 
     if replacing_secret and payload.bearer_token:
+        config.credential_fingerprint = fingerprint
         try:
-            if payload.adapter_kind in {SttAdapterKind.generic_rest, SttAdapterKind.openai_compatible_rest}:
+            if provider_preset == SttProviderPreset.custom_openai_compatible.value:
+                _verify_generic_stt_config_with_sample(
+                    db, config, bearer_token=payload.bearer_token,
+                    sample_path=CUSTOM_STT_PROBE_SAMPLE_PATH,
+                    timeout_seconds=CUSTOM_STT_PROBE_TIMEOUT_SECONDS,
+                )
+                inspection = None
+            elif payload.adapter_kind in {SttAdapterKind.generic_rest, SttAdapterKind.openai_compatible_rest}:
                 _verify_generic_stt_config_with_sample(db, config, bearer_token=payload.bearer_token)
                 inspection = None
             elif payload.adapter_kind is SttAdapterKind.elevenlabs_speech_to_text:
@@ -3057,7 +3244,10 @@ def upsert_stt_config(db: Session, actor: User, payload: SttConfigUpsert) -> Tea
                         logger.warning("stt_config_secret_cleanup_failed", extra={"config_id": str(failed_config_id), "team_id": str(team.id), "error_code": cleanup_exc.code})
                 raise AppError(422, "provider_credential_invalid", "STT provider rejected the supplied credential", {"provider_type": "stt"}) from exc
             config.credential_status = ProviderCredentialStatus.partial
-            config.inspection_metadata_json = {"status": "partial", "warning": exc.message, "error_code": exc.code}
+            config.inspection_metadata_json = {
+                "status": "partial", "warning": exc.message, "error_code": exc.code,
+                **sample_verification,
+            }
         else:
             if inspection is None:
                 config.credential_status = ProviderCredentialStatus.verified
@@ -3066,14 +3256,19 @@ def upsert_stt_config(db: Session, actor: User, payload: SttConfigUpsert) -> Tea
                     "adapter_kind": config.adapter_kind.value,
                     "candidate_paths": [config.transcribe_path],
                     "sample_test": "passed",
+                    **sample_verification,
+                    "sample_verified_at": utcnow().isoformat(),
+                    "sample_verified_context_hash": _custom_stt_sample_verification_fingerprint(config),
                 }
             elif inspection.available_models:
                 config.available_models_json = list(inspection.available_models)
                 config.credential_status = _inspection_status(inspection, had_secret=True)
                 config.inspection_metadata_json = _status_metadata_from_inspection(inspection, status=config.credential_status)
+                config.inspection_metadata_json.update(sample_verification)
             else:
                 config.credential_status = _inspection_status(inspection, had_secret=True)
                 config.inspection_metadata_json = _status_metadata_from_inspection(inspection, status=config.credential_status)
+                config.inspection_metadata_json.update(sample_verification)
     try:
         with provider_credential_write_transaction(db, kind=ProviderSecretCleanupKind.stt) as register_written_secret:
             if replacing_secret and payload.bearer_token:
@@ -3105,6 +3300,7 @@ def upsert_stt_config(db: Session, actor: User, payload: SttConfigUpsert) -> Tea
 
 def reinspect_stt_config(db: Session, actor: User, *, config_id: UUID, team_id: UUID | None = None) -> TeamSttConfig:
     config = get_stt_config(db, actor, config_id=config_id, team_id=team_id)
+    sample_verification = _sample_verification_metadata(config)
     bearer_token = _read_saved_stt_bearer_token(team_id=config.team_id, config=config)
     provider_preset = resolve_stt_provider_preset(config.provider_preset, config.adapter_kind, config.base_url)
     try:
@@ -3123,19 +3319,36 @@ def reinspect_stt_config(db: Session, actor: User, *, config_id: UUID, team_id: 
         if _is_credential_rejection(exc):
             config.credential_status = ProviderCredentialStatus.invalid
             config.inspection_metadata_json = {"status": "invalid", "error_code": exc.code, "warning": exc.message}
+            config.inspection_metadata_json.update(sample_verification)
             _clear_stt_selections_for_config(db, config_id=config.id)
         else:
             config.credential_status = ProviderCredentialStatus.degraded
             config.inspection_metadata_json = {"status": "degraded", "error_code": exc.code, "warning": exc.message}
+            config.inspection_metadata_json.update(sample_verification)
         config.updated_by_user_id = actor.id
         db.add(config)
         db.commit()
         db.refresh(config)
         return config
 
-    _apply_stt_inspection_to_config(config, inspection)
-    config.credential_status = _inspection_status(inspection, had_secret=bool(bearer_token))
+    status = _inspection_status(inspection, had_secret=bool(bearer_token))
+    if provider_preset == SttProviderPreset.custom_openai_compatible.value:
+        # A catalog refresh must not change the model used by an existing
+        # provider default or team selection.
+        overrides = db.scalars(
+            select(TeamSttSelection.model_name_override).where(TeamSttSelection.stt_config_id == config.id)
+        )
+        config.available_models_json = list(dict.fromkeys(
+            model for model in (*inspection.available_models, config.model_name, *overrides) if model
+        ))
+        if config.setup_status != SttConfigSetupStatus.ready:
+            status = ProviderCredentialStatus.pending_inspection
+    else:
+        _apply_stt_inspection_to_config(config, inspection)
+    config.credential_status = status
     config.inspection_metadata_json = _status_metadata_from_inspection(inspection, status=config.credential_status)
+    if provider_preset == SttProviderPreset.custom_openai_compatible.value:
+        config.inspection_metadata_json.update(sample_verification)
     config.updated_by_user_id = actor.id
     db.add(config)
     db.commit()
@@ -3427,9 +3640,10 @@ def inspect_stt_contract(db: Session, actor: User, payload: SttInspectRequest) -
         )
     if payload.adapter_kind in {SttAdapterKind.openai_cloud, SttAdapterKind.openai_compatible_rest}:
         transcribe_path, file_field_name, response_text_path = _normalized_known_adapter_fields(payload.adapter_kind)
+        base_url = payload.base_url
         available_models: list[str] = []
         available_model_options: list[SttModelOption] = []
-        default_model = "whisper-1"
+        default_model: str | None = "whisper-1"
         notes = ["This adapter uses a known fixed request contract; no OpenAPI fetch was required."]
         if payload.adapter_kind is SttAdapterKind.openai_cloud:
             if payload.bearer_token:
@@ -3455,12 +3669,23 @@ def inspect_stt_contract(db: Session, actor: User, payload: SttInspectRequest) -
                 default_model = available_models[0]
             notes.append("This adapter uses the official OpenAI transcription contract and loads available models through the OpenAI Python SDK.")
         else:
-            available_models = _fallback_openai_transcription_models()
-            available_model_options = _openai_model_options(available_models, source="default")
-            default_model = available_models[0]
-            notes.append("This adapter is intended for OpenAI-compatible REST transcription endpoints on custom hosts.")
+            base_url = normalize_openai_compatible_stt_base_url(base_url)
+            try:
+                available_models = _list_openai_compatible_stt_models(api_key=payload.bearer_token, base_url=base_url)
+            except AppError as exc:
+                if _is_credential_rejection(exc):
+                    raise
+                diagnostic = _provider_inspection_diagnostic(exc)
+                notes.append("STT model discovery failed. Enter the exact model ID." + (f" {diagnostic}" if diagnostic else ""))
+            else:
+                if available_models:
+                    notes.append("Discovered model IDs from /v1/models. The selected model will be tested with synthetic audio before saving.")
+                else:
+                    notes.append("The endpoint returned no model IDs. Enter the exact model ID.")
+            available_model_options = _stt_model_options(available_models, source="provider")
+            default_model = available_models[0] if available_models else None
         return SttInspectResult(
-            base_url=payload.base_url,
+            base_url=base_url,
             openapi_path=payload.openapi_path,
             adapter_kind=payload.adapter_kind,
             transcribe_path=transcribe_path,

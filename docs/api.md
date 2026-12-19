@@ -58,6 +58,7 @@ Access tiers used by the route audit:
 
 - `public`: no session required;
 - `authenticated`: any valid session, including onboarding or pending MFA where explicitly allowed;
+- `onboarding`: the caller's active onboarding session, with the proof required for the requested setup step;
 - `full`: completed onboarding and MFA/trusted-device requirements;
 - `manager`: full system administrator or own-team leader;
 - `system_admin`: full system-administrator session;
@@ -106,7 +107,7 @@ Authentication responses expose the next browser destination in `redirect_to`: o
 - `POST /api/v1/onboarding/recovery-codes`
 - `POST /api/v1/onboarding/skip-recovery-codes`
 
-Onboarding sessions cannot use normal content/provider/management routes.
+Onboarding sessions cannot use normal content/provider/management routes. After password-only temporary recovery with an enrolled factor, the password response reports `pending_mfa`. Continue with `POST /api/v1/auth/mfa/totp`. During enrollment, only a session that successfully called the TOTP verification endpoint can generate or skip recovery codes. A session resuming at `pending_recovery_codes` must verify the already enrolled factor before completing that step.
 
 ## Management routes
 

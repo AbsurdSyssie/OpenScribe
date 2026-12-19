@@ -38,6 +38,7 @@ class SplitDocumentProviderMetadata:
     model: str | None
     adapter_kind: str | None
     base_url: str | None
+    output_token_cap: int | None = None
 
 
 def require_batch_materialization_version(
@@ -111,6 +112,10 @@ def materialize_split_document(
         original_output_text_encrypted="", edited_output_text_encrypted="",
         retention_expires_at=batch.retention_expires_at, model_used=metadata.model,
         llm_adapter_kind=metadata.adapter_kind, llm_base_url=metadata.base_url,
+        generation_snapshot_json=(
+            {"_openscribe_generation_output_token_cap": metadata.output_token_cap}
+            if type(metadata.output_token_cap) is int and metadata.output_token_cap > 0 else None
+        ),
     )
     document.regeneration_lineage_id = document.id
     document.original_output_text_encrypted = encrypt_text_for_owner(

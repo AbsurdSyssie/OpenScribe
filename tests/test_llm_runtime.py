@@ -16,6 +16,27 @@ from app.services import templates as template_service
 _USER_ID = UUID("00000000-0000-0000-0000-000000000001")
 
 
+def test_writing_cap_clamps_only_known_first_party_openai_models():
+    cap = runtime.writing_output_token_cap
+    assert cap(
+        adapter_kind=LlmAdapterKind.openai_chat, model="gpt-4o-mini", nominal_cap=30_000,
+        provider_preset="openai", base_url="https://api.openai.com/v1",
+    ) == 16_384
+    assert cap(
+        adapter_kind=LlmAdapterKind.openai_chat, model="gpt-4o", nominal_cap=30_000,
+        provider_preset="openai", base_url="https://api.openai.com/v1",
+    ) == 16_384
+    for model, preset, url in (
+        ("gpt-4o-mini", "custom_openai_compatible", "https://llm.example/v1"),
+        ("gpt-4o-mini-2024-07-18", "openai", "https://api.openai.com/v1"),
+        ("new-openai-model", "openai", "https://api.openai.com/v1"),
+    ):
+        assert cap(
+            adapter_kind=LlmAdapterKind.openai_chat, model=model, nominal_cap=30_000,
+            provider_preset=preset, base_url=url,
+        ) == 30_000
+
+
 @pytest.mark.parametrize(
     ("adapter", "expected"),
     [

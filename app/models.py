@@ -558,6 +558,7 @@ class User(Base):
     is_system_admin: Mapped[bool] = mapped_column(default=False, nullable=False)
     status: Mapped[UserStatus] = mapped_column(Enum(UserStatus), default=UserStatus.active, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(default=False, nullable=False)
+    first_use_activation_eligible: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
     onboarding_state: Mapped[UserOnboardingState] = mapped_column(
         Enum(UserOnboardingState),
         default=UserOnboardingState.complete,
@@ -948,6 +949,7 @@ class UserSession(Base):
     # NULL means an existing session has not resolved the Scribe Terms rollout;
     # zero pins that no Terms publication existed; positive values pin a version.
     scribe_terms_version_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    totp_enrollment_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped[User] = relationship(back_populates="sessions")
 

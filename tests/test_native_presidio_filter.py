@@ -151,12 +151,14 @@ def test_native_flow_suppresses_speaker_and_dose_qualified_medication_false_posi
 def test_native_lexicon_medication_filter_uses_exact_case_insensitive_terms(monkeypatch, tmp_path):
     asset = tmp_path / "medications.json"
     asset.write_text(
-        '{"generic":["metformin","amlodipine","co-amoxiclav","senna"],'
+        '{"generic":["metformin","amlodipine","co-amoxiclav","senna","penicillin","calpol"],'
         '"contextual":["met","ventolin","eliquis"]}',
         encoding="utf-8",
     )
     monkeypatch.setattr(redaction_policy, "_NATIVE_MEDICATION_ASSET", asset)
     redaction_policy._native_medication_terms.cache_clear()
+    redaction_policy._native_multiword_medication_pattern.cache_clear()
+    redaction_policy._native_multiword_medication_words.cache_clear()
 
     def is_filtered(text, value, entity="PERSON"):
         start = text.index(value)
@@ -169,9 +171,30 @@ def test_native_lexicon_medication_filter_uses_exact_case_insensitive_terms(monk
         )
 
     assert is_filtered("Patient takes METFORMIN", "METFORMIN")
+    # Speaker labels are transcript structure, not evidence that the following
+    # clinical answer is a person's name.
+    assert is_filtered("Patient: Penicillin", "Penicillin")
     assert is_filtered("Patient has an AmlOdIpInE allergy", "AmlOdIpInE", "LOCATION")
     assert is_filtered("Ventolin is the caller's town", "Ventolin", "LOCATION")
     assert not is_filtered("Mr Senna called", "Senna")
+    assert not is_filtered("My name is Metformin", "Metformin")
+    assert not is_filtered("Mr Metformin attended", "Metformin")
+    assert not is_filtered("Metformin Smith attended", "Metformin")
+    assert not is_filtered("Metformin is my daughter", "Metformin")
+    assert not is_filtered("Metformin called about the appointment", "Metformin")
+    assert not is_filtered("My daughter Senna takes medication for constipation", "Senna")
+    assert not is_filtered("My brother Oxygen takes Ventolin", "Oxygen")
+    assert is_filtered("Calpol is the name on the bottle from my old prescription", "Calpol")
+    assert not is_filtered("My name is Calpol", "Calpol")
+    assert is_filtered("For diabetes, take metformin with food", "metformin")
+    assert is_filtered("Oxygen is running at two litres", "Oxygen", "ORG")
+    external = SimpleNamespace(
+        start=len("My name is "), end=len("My name is Metformin"), entity_type="PERSON",
+        score=0.9, recognition_metadata={"recognizer_name": "PatternRecognizer"},
+    )
+    assert not redaction_policy.is_native_false_positive_exemption(
+        "My name is Metformin", external.start, external.end, external
+    )
     assert not is_filtered("Patient takes Jane Smith", "Jane Smith")
     assert not is_filtered("Patient met a friend", "met")
     assert not is_filtered("Patient met 500 mg", "met")
@@ -199,6 +222,95 @@ def test_native_lexicon_medication_filter_uses_exact_case_insensitive_terms(monk
     assert not is_filtered("Senna is my daughter with constipation", "Senna")
     assert not is_filtered("constipation " + ("unrelated words " * 7) + "Senna", "Senna")
     redaction_policy._native_medication_terms.cache_clear()
+    redaction_policy._native_multiword_medication_pattern.cache_clear()
+    redaction_policy._native_multiword_medication_words.cache_clear()
+
+
+def test_native_medicine_context_exemptions_are_narrow_and_spacy_only():
+    def exempt(text, value, recognizer="SpacyRecognizer"):
+        start = text.index(value)
+        result = SimpleNamespace(
+            start=start, end=start + len(value), entity_type="PERSON", score=0.9,
+            recognition_metadata={"recognizer_name": recognizer},
+        )
+        return redaction_policy.is_native_false_positive_exemption(
+            text, start, start + len(value), result
+        )
+
+    assert exempt("Any allergies? Penicillin.", "Penicillin")
+    assert exempt("Clinician: Any allergies to medicines?\nPatient: Penicillin.", "Penicillin")
+    assert exempt("Allergy to what? Sulfa, I think.", "Sulfa")
+    assert exempt("The patient reports an allergy to Penicillin", "Penicillin")
+    assert exempt("I use Ventolin when wheezy, or Vento-lin", "Vento-lin")
+    assert not exempt("Penicillin called about the appointment", "Penicillin")
+    assert not exempt("My cousin Penicillin called", "Penicillin")
+    assert not exempt("My name is Sulfa", "Sulfa")
+    assert not exempt("My cousin Vento-lin called", "Vento-lin")
+    assert not exempt("Ventolin is the name of the town, or Vento-lin", "Vento-lin")
+    assert not exempt("Any allergies? Penicillin.", "Penicillin", "PatternRecognizer")
+
+
+def test_native_multiword_medicine_fragments_need_immediate_action_context():
+    def exempt(text, start, end, recognizer="SpacyRecognizer"):
+        result = SimpleNamespace(
+            start=start, end=end, entity_type="PERSON", score=0.9,
+            recognition_metadata={"recognizer_name": recognizer},
+        )
+        return redaction_policy.is_native_false_positive_exemption(text, start, end, result)
+
+    phrase = "I take folic acid daily"
+    medicine_start = phrase.index("folic acid")
+    assert exempt(phrase, medicine_start, medicine_start + len("folic"))
+    assert exempt(phrase, medicine_start, len(phrase))
+    label = "Medication: folic acid"
+    assert exempt(label, label.index("folic"), label.index("folic") + len("folic"))
+    assert not exempt("I met folic acid yesterday", 6, 11)
+    unrelated_action = "I take another tablet folic acid"
+    assert not exempt(unrelated_action, unrelated_action.index("folic"), unrelated_action.index("folic") + len("folic"))
+    unrelated = "I take folic acid every day"
+    assert not exempt(unrelated, unrelated.index("folic"), len(unrelated))
+    extra_tail = "I take folic acid daily as advised"
+    assert not exempt(extra_tail, extra_tail.index("folic"), len(extra_tail))
+    adjacent_name = "I take Folic Acid Smith"
+    assert not exempt(adjacent_name, adjacent_name.index("Folic"), adjacent_name.index("Folic") + len("Folic"))
+    assert not exempt(phrase, medicine_start, medicine_start + len("folic"), "PatternRecognizer")
+
+
+@pytest.mark.parametrize("medicine", ["Levothyroxine", "Dorzolamide", "Propylthiouracil"])
+def test_native_spacy_exact_medicine_daily_span_uses_immediate_action_context(medicine):
+    from app.services.redaction import _detect_with_presidio
+
+    text = f"Patient takes {medicine} daily."
+    start = text.index(medicine)
+    end = start + len(medicine + " daily")
+    result = SimpleNamespace(
+        start=start, end=end, entity_type="ORGANIZATION", score=0.85,
+        recognition_metadata={"recognizer_name": "SpacyRecognizer"},
+    )
+    assert redaction_policy.is_native_false_positive_exemption(text, start, end, result)
+
+    detection = _detect_with_presidio(
+        text, language="en", score_threshold=0.35, entities=None
+    )
+    assert not any(span.start < end and span.end > start for span in detection.spans)
+
+
+def test_native_daily_medicine_expansion_keeps_name_and_context_guards():
+    def exempt(text, value, recognizer="SpacyRecognizer"):
+        start = text.index(value)
+        result = SimpleNamespace(
+            start=start, end=start + len(value), entity_type="ORGANIZATION", score=0.85,
+            recognition_metadata={"recognizer_name": recognizer},
+        )
+        return redaction_policy.is_native_false_positive_exemption(
+            text, start, start + len(value), result
+        )
+
+    assert not exempt("Levothyroxine daily was mentioned", "Levothyroxine daily")
+    assert not exempt("Mr Levothyroxine daily attended", "Levothyroxine daily")
+    assert not exempt("Patient takes Levothyroxine daily Smith", "Levothyroxine daily")
+    assert not exempt("Patient takes Senna daily", "Senna daily")
+    assert not exempt("Patient takes Levothyroxine daily", "Levothyroxine daily", "PatternRecognizer")
 
 
 def test_native_flow_suppresses_family_relation_in_tight_family_history_exchange(monkeypatch):

@@ -243,6 +243,37 @@ _SENNA_KINSHIP_SUFFIX = re.compile(
     r"grandmother|grandfather|grandma|grandad|granddad|niece|nephew|partner|wife|husband)\b",
     re.IGNORECASE,
 )
+_NATIVE_KINSHIP_PREFIX = re.compile(
+    r"\b(?:my|your|his|her|our|their)\s+"
+    r"(?:daughter|son|sister|brother|mother|father|mum|dad|aunt|uncle|cousin|"
+    r"grandmother|grandfather|grandma|grandad|granddad|niece|nephew|partner|wife|husband)\s+$",
+    re.IGNORECASE,
+)
+_NATIVE_MEDICINE_PRODUCT_NAME_SUFFIX = re.compile(
+    r"^\s+is\s+(?:the\s+)?name\s+on\s+(?:the\s+)?"
+    r"(?:bottle|packet|box|label|prescription)\b",
+    re.IGNORECASE,
+)
+_NATIVE_ALLERGY_QUESTION_PREFIX = re.compile(
+    r"(?:\bany\s+allerg(?:y|ies)(?:\s+to\s+(?:medicines?|meds?|drugs?))?|"
+    r"\ballergy\s+to\s+what)\?\s*(?:(?:patient|pt\.?)\s*:\s*)?$",
+    re.IGNORECASE,
+)
+_NATIVE_ALLERGY_TO_PREFIX = re.compile(
+    r"\b(?:allergy|allergic|allergies)\s+(?:to|for)\s+$",
+    re.IGNORECASE,
+)
+_NATIVE_VENTOLIN_ASR_PREFIX = re.compile(
+    r"\b(?:i\s+)?(?:use|uses|take|takes|took|used)\s+ventolin\b"
+    r"[^.!?;\n]{0,60}\bor\s*$",
+    re.IGNORECASE,
+)
+_NATIVE_MEDICATION_ACTION_PREFIX = re.compile(
+    r"(?:\b(?:take|takes|taking|use|uses|using|prescribe|prescribes|prescribed|"
+    r"prescribing|administer|administers|administered|administering)\s+|"
+    r"(?:^|\n)[ \t]*medication[ \t]*:[ \t]*)$",
+    re.IGNORECASE,
+)
 _SENNA_TITLE_PREFIX = re.compile(r"\b(?:dr|doctor|mr|mrs|ms|miss|prof)\.?\s*$", re.IGNORECASE)
 _SENNA_PERSONAL_VERB = re.compile(
     r"^\s+(?:has|had|called|lives|works|came|went|said|told|texted|spoke)\b",
@@ -374,6 +405,105 @@ def is_labelled_acknowledgement_person(text: str, start: int, end: int, entity_t
     )
 
 
+def _native_explicit_identity_context(text: str, start: int, end: int) -> bool:
+    """Keep an exact medicine-like token when nearby wording identifies a person."""
+    prefix = text[max(0, start - 64):start]
+    suffix = text[end:min(len(text), end + 64)]
+    return bool(
+        _NATIVE_IDENTITY_PREFIX.search(prefix)
+        or (
+            _SENNA_EXPLICIT_NAME_SUFFIX.search(suffix)
+            and not _NATIVE_MEDICINE_PRODUCT_NAME_SUFFIX.match(suffix)
+        )
+        or _SENNA_TITLE_PREFIX.search(prefix)
+        or _SENNA_CALLED_NAME_PREFIX.search(prefix)
+        or _NATIVE_KINSHIP_PREFIX.search(prefix)
+        or _NATIVE_TITLE_CASE_SUFFIX.search(suffix)
+        or _SENNA_KINSHIP_SUFFIX.search(suffix)
+        or _SENNA_PERSONAL_VERB.match(suffix)
+    )
+
+
+def _native_medication_context_exemption(text: str, start: int, term: str) -> bool:
+    """Recognize a few unambiguous medication contexts for native NER false positives."""
+    prefix = text[max(0, start - 128):start]
+    if term in {"penicillin", "sulfa"}:
+        if _NATIVE_ALLERGY_QUESTION_PREFIX.search(prefix) or _NATIVE_ALLERGY_TO_PREFIX.search(prefix):
+            return True
+    if term == "vento-lin" and _NATIVE_VENTOLIN_ASR_PREFIX.search(prefix):
+        return True
+    return False
+
+
+@lru_cache(maxsize=1)
+def _native_multiword_medication_pattern() -> re.Pattern[str] | None:
+    """Compile the shipped multiword medicine list once for bounded span matching."""
+    terms = sorted((term for term in _native_medication_terms() if " " in term), key=len, reverse=True)
+    if not terms:
+        return None
+    alternatives = "|".join(re.escape(term) for term in terms)
+    return re.compile(rf"(?<![\w])(?:{alternatives})(?![\w])", re.IGNORECASE)
+
+
+@lru_cache(maxsize=1)
+def _native_multiword_medication_words() -> frozenset[str]:
+    return frozenset(
+        word
+        for term in _native_medication_terms()
+        if " " in term
+        for word in re.findall(r"[a-z0-9]+", term)
+    )
+
+
+def _native_multiword_medication_fragment_exemption(text: str, start: int, end: int) -> bool:
+    """Keep only strict native fragments of a multiword medicine after an immediate action cue."""
+    detected_words = set(re.findall(r"[a-z0-9]+", text[start:end].casefold()))
+    if not detected_words.intersection(_native_multiword_medication_words()):
+        return False
+    pattern = _native_multiword_medication_pattern()
+    if pattern is None:
+        return False
+    for match in pattern.finditer(text, max(0, start - 128), min(len(text), end + 128)):
+        medicine_start, medicine_end = match.span()
+        if start >= medicine_start and end <= medicine_end:
+            if start == medicine_start and end == medicine_end:
+                continue
+            prefix = text[max(0, medicine_start - 64):medicine_start]
+            if not _NATIVE_MEDICATION_ACTION_PREFIX.search(prefix):
+                continue
+            if _native_explicit_identity_context(text, medicine_start, medicine_end):
+                continue
+            return True
+        if start == medicine_start and end > medicine_end:
+            if text[medicine_end:end].casefold() != " daily":
+                continue
+            prefix = text[max(0, medicine_start - 64):medicine_start]
+            if not _NATIVE_MEDICATION_ACTION_PREFIX.search(prefix):
+                continue
+            if _native_explicit_identity_context(text, medicine_start, end):
+                continue
+            return True
+    return False
+
+
+def _native_daily_medication_expansion_exemption(text: str, start: int, end: int) -> bool:
+    """Allow only an exact shipped medicine followed by the literal word daily."""
+    detected = text[start:end].casefold()
+    if not detected.endswith(" daily"):
+        return False
+    term = detected[:-len(" daily")]
+    if not term or term == "senna" or term not in _native_medication_terms():
+        return False
+    medicine_end = start + len(term)
+    if (
+        _native_explicit_identity_context(text, start, medicine_end)
+        or _native_explicit_identity_context(text, start, end)
+    ):
+        return False
+    prefix = text[max(0, start - 64):start]
+    return bool(_NATIVE_MEDICATION_ACTION_PREFIX.search(prefix))
+
+
 def is_native_false_positive_exemption(text: str, start: int, end: int, result: Any) -> bool:
     """Recognize narrow native spaCy false positives after span normalization."""
     metadata = getattr(result, "recognition_metadata", None) or {}
@@ -383,24 +513,25 @@ def is_native_false_positive_exemption(text: str, start: int, end: int, result: 
 
     value = text[start:end]
     term = value.strip().casefold()
-    if term in _native_medication_terms() or term in NATIVE_MEDICATION_TERMS or term == "oxygen":
-        if _is_attached_name_fragment(text, start, end):
-            return False
+    is_medication_term = (
+        term in _native_medication_terms() or term in NATIVE_MEDICATION_TERMS or term == "oxygen"
+    )
+    is_context_candidate = is_medication_term or term in {"penicillin", "sulfa", "vento-lin"}
+    if _is_attached_name_fragment(text, start, end):
+        return False
+    if is_context_candidate and _native_explicit_identity_context(text, start, end):
+        return False
+    if _native_daily_medication_expansion_exemption(text, start, end):
+        return True
+    if _native_multiword_medication_fragment_exemption(text, start, end):
+        return True
+    if _native_medication_context_exemption(text, start, term):
+        return True
+    if is_medication_term:
         if term != "senna":
             return True
         prefix = text[max(0, start - 64):start]
         suffix = text[end:min(len(text), end + 64)]
-        if (
-            _NATIVE_IDENTITY_PREFIX.search(prefix)
-            or _SENNA_EXPLICIT_NAME_SUFFIX.search(suffix)
-            or _SENNA_TITLE_PREFIX.search(prefix)
-            or _SENNA_CALLED_NAME_PREFIX.search(prefix)
-            or _NATIVE_TITLE_CASE_SUFFIX.search(suffix)
-            or _SENNA_KINSHIP_SUFFIX.search(suffix)
-        ):
-            return False
-        if _SENNA_PERSONAL_VERB.match(suffix):
-            return False
         # Clause punctuation bounds evidence; commas are allowed so a clinician can
         # say “For constipation, try Senna” without losing the medicinal cue.
         left_bound = max(0, start - 64)

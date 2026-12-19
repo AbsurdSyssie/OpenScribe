@@ -1,0 +1,2831 @@
+[
+  {
+    "id": "v2_01_patient_identity_bundle",
+    "transcript": "Clinician: I'm speaking with Amelia Voss, date of birth 14/03/1982.\nPatient: Yes, that's me. My NHS number is 943 476 5919; call me on 01632 960000 if needed.\nClinician: Your HbA1c is 58 mmol/mol, and we'll repeat it in three months.",
+    "annotations": [
+      {
+        "start": 29,
+        "end": 40,
+        "text": "Amelia Voss",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 56,
+        "end": 66,
+        "text": "14/03/1982",
+        "kind": "redact",
+        "category": "date_of_birth"
+      },
+      {
+        "start": 110,
+        "end": 122,
+        "text": "943 476 5919",
+        "kind": "redact",
+        "category": "national_health_identifier"
+      },
+      {
+        "start": 135,
+        "end": 147,
+        "text": "01632 960000",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 184,
+        "end": 195,
+        "text": "58 mmol/mol",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_02_private_address_public_hospital",
+    "transcript": "Dr Imani Bell: I reviewed Julian Mercer at 27 St Anne's Rd, Exampleton, ZZ9 9ZZ. The letter will go to St Thomas’ Hospital.\nPatient: I take 5 mg of ramipril each morning.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 13,
+        "text": "Imani Bell",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 26,
+        "end": 39,
+        "text": "Julian Mercer",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 46,
+        "end": 70,
+        "text": "St Anne's Rd, Exampleton",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 72,
+        "end": 79,
+        "text": "ZZ9 9ZZ",
+        "kind": "redact",
+        "category": "postcode"
+      },
+      {
+        "start": 103,
+        "end": 122,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 140,
+        "end": 144,
+        "text": "5 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_03_named_next_of_kin",
+    "transcript": "Clinician: Your partner, Nora Ellery, came with you today.\nPatient: Yes, and my name is Adrian Cole. Nora Ellery helps me remember my tablets.\nClinician: The pulse is 72 beats per minute.",
+    "annotations": [
+      {
+        "start": 25,
+        "end": 36,
+        "text": "Nora Ellery",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 88,
+        "end": 99,
+        "text": "Adrian Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 101,
+        "end": 112,
+        "text": "Nora Ellery",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 167,
+        "end": 186,
+        "text": "72 beats per minute",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_04_postcode_no_colon",
+    "transcript": "Patient: I moved last month. Postcode ZZ9 9ZZ and the door is blue.\nClinician: Any chest pain?\nPatient: No, but I have had a cough for 10 days.",
+    "annotations": [
+      {
+        "start": 38,
+        "end": 45,
+        "text": "ZZ9 9ZZ",
+        "kind": "redact",
+        "category": "postcode"
+      },
+      {
+        "start": 135,
+        "end": 142,
+        "text": "10 days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      }
+    ]
+  },
+  {
+    "id": "v2_05_street_abbreviation",
+    "transcript": "Patient: I live at 8 St John's St, Testford. My clinician is Dr Sana Qureshi.\nClinician: I will send the referral to St Thomas’ Hospital, not to your home. Your temperature is 37.8 C.",
+    "annotations": [
+      {
+        "start": 21,
+        "end": 43,
+        "text": "St John's St, Testford",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 64,
+        "end": 76,
+        "text": "Sana Qureshi",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 117,
+        "end": 136,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 176,
+        "end": 182,
+        "text": "37.8 C",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_06_name_clinical_word_collision",
+    "transcript": "Clinician: Rose Malik says the rash rose overnight; I examined her this morning.\nPatient: I'm Rose Malik, and it has spread since 8 am.\nClinician: Take cetirizine 10 mg once daily.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 21,
+        "text": "Rose Malik",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 94,
+        "end": 104,
+        "text": "Rose Malik",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 130,
+        "end": 134,
+        "text": "8 am",
+        "kind": "preserve",
+        "category": "time_of_day"
+      },
+      {
+        "start": 152,
+        "end": 162,
+        "text": "cetirizine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 163,
+        "end": 168,
+        "text": "10 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_07_dates_and_doses",
+    "transcript": "Clinician: May Ellis, your birth date is 06/05/1990, correct?\nPatient: Correct. I take 2 tablets of 500 mg metformin twice a day.\nClinician: Your fasting glucose was 7.1 mmol/L on 05/06/2026.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 20,
+        "text": "May Ellis",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 41,
+        "end": 51,
+        "text": "06/05/1990",
+        "kind": "redact",
+        "category": "date_of_birth"
+      },
+      {
+        "start": 87,
+        "end": 96,
+        "text": "2 tablets",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 100,
+        "end": 106,
+        "text": "500 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 107,
+        "end": 116,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 166,
+        "end": 176,
+        "text": "7.1 mmol/L",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 180,
+        "end": 190,
+        "text": "05/06/2026",
+        "kind": "redact",
+        "category": "clinical_date"
+      }
+    ]
+  },
+  {
+    "id": "v2_08_us_phone_and_identifier",
+    "transcript": "Dr Michael Chen: This is my patient, Olivia Grant, visiting from Chicago. Her record number is 000-12-3456. Call her at +1 202-555-0147.\nPatient: My oxygen is 98 percent today.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 15,
+        "text": "Michael Chen",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 37,
+        "end": 49,
+        "text": "Olivia Grant",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 95,
+        "end": 106,
+        "text": "000-12-3456",
+        "kind": "redact",
+        "category": "record_identifier"
+      },
+      {
+        "start": 120,
+        "end": 135,
+        "text": "+1 202-555-0147",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 159,
+        "end": 169,
+        "text": "98 percent",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_09_messy_casing_and_newlines",
+    "transcript": "cLiNiCiAn: I'm Dr Leila Haddad.\npAtIeNt: my full name is Owen Price and i live at 4B, 6 St Mary's Rd, Sampleton.\nCLINICIAN: Owen Price, your INR is 2.4 today.\npatient: right.",
+    "annotations": [
+      {
+        "start": 18,
+        "end": 30,
+        "text": "Leila Haddad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 57,
+        "end": 67,
+        "text": "Owen Price",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 88,
+        "end": 111,
+        "text": "St Mary's Rd, Sampleton",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 124,
+        "end": 134,
+        "text": "Owen Price",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 148,
+        "end": 151,
+        "text": "2.4",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_10_broken_name_speech",
+    "transcript": "Clinician: Is that Ms Evangeline Moore?\nPatient: It's Eva— no, Evangeline Moore. The speech system sometimes cuts my name off.\nClinician: Understood. Your sodium is 139 mmol/L.",
+    "annotations": [
+      {
+        "start": 22,
+        "end": 38,
+        "text": "Evangeline Moore",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 54,
+        "end": 79,
+        "text": "Eva— no, Evangeline Moore",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 165,
+        "end": 175,
+        "text": "139 mmol/L",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_11_common_name_vs_instruction",
+    "transcript": "Patient: Mark Osei is my name. Please mark the red area on the chart.\nClinician: Will Harper, the nurse, will increase the dose tomorrow.\nPatient: I take 1 puff twice daily.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 18,
+        "text": "Mark Osei",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 81,
+        "end": 92,
+        "text": "Will Harper",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 154,
+        "end": 160,
+        "text": "1 puff",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v2_12_attached_relation_and_filler",
+    "transcript": "patient: mydaughterLeahNorris rang this morning... um, my son Ben Norris was there too.\nClinician: I'll call Leah Norris tomorrow. The blood pressure is 126/78.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 19,
+        "text": "mydaughter",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 19,
+        "end": 29,
+        "text": "LeahNorris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 62,
+        "end": 72,
+        "text": "Ben Norris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 109,
+        "end": 120,
+        "text": "Leah Norris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 153,
+        "end": 159,
+        "text": "126/78",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_13_dad_as_surname",
+    "transcript": "Patient: Dad is my legal surname; yes, it appears on the booking as Dad.\nClinician: I spoke with your dad about the appointment.\nPatient: Please keep the surname exactly as Dad.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 12,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 68,
+        "end": 71,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 102,
+        "end": 105,
+        "text": "dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 173,
+        "end": 176,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      }
+    ]
+  },
+  {
+    "id": "v3_01_st_thomas_variants",
+    "transcript": "Patient: I had my appointment at St Thomas' Hospital, then went to St Thomas Street, London SE1 9RY, where I live. The nurse said my blood pressure was stable.",
+    "annotations": [
+      {
+        "start": 33,
+        "end": 52,
+        "text": "St Thomas' Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 67,
+        "end": 99,
+        "text": "St Thomas Street, London SE1 9RY",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 133,
+        "end": 147,
+        "text": "blood pressure",
+        "kind": "preserve",
+        "category": "clinical_term"
+      }
+    ]
+  },
+  {
+    "id": "v3_02_private_street_vs_hospital",
+    "transcript": "Clinician: Your letter came from St Thomas’ Hospital. Is this still your address: 18 St Thomas Street, London SE1 9RY? Patient: Yes, and I take amlodipine 5 mg each morning.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 33,
+        "end": 52,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 85,
+        "end": 117,
+        "text": "St Thomas Street, London SE1 9RY",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 144,
+        "end": 154,
+        "text": "amlodipine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 155,
+        "end": 159,
+        "text": "5 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v3_03_postcode_name_overlap",
+    "transcript": "Patient: My name is Oliver North and I live at 24 River Road, Bristol BS1 4QA. Please send the appointment details there. The appointment is on Tuesday.",
+    "annotations": [
+      {
+        "start": 20,
+        "end": 32,
+        "text": "Oliver North",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 50,
+        "end": 77,
+        "text": "River Road, Bristol BS1 4QA",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 95,
+        "end": 106,
+        "text": "appointment",
+        "kind": "preserve",
+        "category": "clinical_context"
+      }
+    ]
+  },
+  {
+    "id": "v3_04_name_phone_adjacent",
+    "transcript": "Receptionist: I have Nora Patel's record. Is 07700 900321 still the best number? Patient: Yes. I started taking sertraline 50 mg last week.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 12,
+        "text": "Receptionist",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 21,
+        "end": 31,
+        "text": "Nora Patel",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 45,
+        "end": 57,
+        "text": "07700 900321",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 112,
+        "end": 122,
+        "text": "sertraline",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 123,
+        "end": 128,
+        "text": "50 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v3_05_family_words_relationships",
+    "transcript": "Patient: My dad brings me to appointments, and the sister from the clinic called yesterday. My mum helps me remember the tablets. I take metformin twice a day.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 15,
+        "text": "dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 51,
+        "end": 57,
+        "text": "sister",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 95,
+        "end": 98,
+        "text": "mum",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 137,
+        "end": 146,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "v3_06_family_words_names",
+    "transcript": "Patient: My Dad, Martin, is my emergency contact. The receptionist wrote my Mum Elaine on the form, and my sister Grace can collect me. I take paracetamol when needed.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 23,
+        "text": "Dad, Martin",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 76,
+        "end": 86,
+        "text": "Mum Elaine",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 107,
+        "end": 119,
+        "text": "sister Grace",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 143,
+        "end": 154,
+        "text": "paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "v3_07_family_lowercase_name_labels",
+    "transcript": "Patient: My dad surname is Cole; the referral says my mum name is Priya Cole. My brother's name is Asha Cole. I use an inhaler twice daily.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 31,
+        "text": "dad surname is Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 54,
+        "end": 76,
+        "text": "mum name is Priya Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 81,
+        "end": 108,
+        "text": "brother's name is Asha Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 119,
+        "end": 126,
+        "text": "inhaler",
+        "kind": "preserve",
+        "category": "medication"
+      }
+    ]
+  },
+  {
+    "id": "v3_08_family_after_possessive",
+    "transcript": "Patient: My dad has been driving me since the operation. My Dad's full name is Peter Young, and Mum’s surname is Young too. My sister has my spare key. I take ibuprofen 200 mg with food.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 15,
+        "text": "dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 60,
+        "end": 90,
+        "text": "Dad's full name is Peter Young",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 96,
+        "end": 118,
+        "text": "Mum’s surname is Young",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 127,
+        "end": 133,
+        "text": "sister",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 159,
+        "end": 168,
+        "text": "ibuprofen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 169,
+        "end": 175,
+        "text": "200 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v3_09_standalone_family_ambiguity",
+    "transcript": "Clinician: Is your brother able to attend? Patient: Brother is what I call him, but his name is Robert King. My sister lives nearby. We reviewed the asthma plan today.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 19,
+        "end": 26,
+        "text": "brother",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 52,
+        "end": 59,
+        "text": "Brother",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 96,
+        "end": 107,
+        "text": "Robert King",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 112,
+        "end": 118,
+        "text": "sister",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 149,
+        "end": 160,
+        "text": "asthma plan",
+        "kind": "preserve",
+        "category": "clinical_term"
+      }
+    ]
+  },
+  {
+    "id": "v3_10_clinician_names",
+    "transcript": "Patient: Dr Leila Morgan reviewed me at St Thomas' Hospital. Nurse Daniel Reed called with the result: potassium 4.1. I live at 7 Acacia Close, Leeds LS2 8AB.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 24,
+        "text": "Leila Morgan",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 40,
+        "end": 59,
+        "text": "St Thomas' Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 61,
+        "end": 78,
+        "text": "Nurse Daniel Reed",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 103,
+        "end": 116,
+        "text": "potassium 4.1",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 130,
+        "end": 157,
+        "text": "Acacia Close, Leeds LS2 8AB",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      }
+    ]
+  },
+  {
+    "id": "v3_11_multiword_names_family_terms",
+    "transcript": "Patient: My contact is Rose Mary Motherwell, and my son is called Grace Father. Please call them after the scan. The scan showed no fracture.",
+    "annotations": [
+      {
+        "start": 23,
+        "end": 43,
+        "text": "Rose Mary Motherwell",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 66,
+        "end": 78,
+        "text": "Grace Father",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 107,
+        "end": 111,
+        "text": "scan",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 129,
+        "end": 140,
+        "text": "no fracture",
+        "kind": "preserve",
+        "category": "clinical_term"
+      }
+    ]
+  },
+  {
+    "id": "v3_12_medicine_dose_control",
+    "transcript": "Clinician: Mr Jamie Brotherfield, your blood test is satisfactory. Continue prednisolone 10 mg each morning for five days, then stop. Your review is at St Thomas’ Hospital.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 11,
+        "end": 32,
+        "text": "Mr Jamie Brotherfield",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 39,
+        "end": 49,
+        "text": "blood test",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 76,
+        "end": 88,
+        "text": "prednisolone",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 89,
+        "end": 94,
+        "text": "10 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 112,
+        "end": 121,
+        "text": "five days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 152,
+        "end": 171,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      }
+    ]
+  },
+  {
+    "id": "v5_01_medicine_mix_doses",
+    "transcript": "Patient: I take atorvastatin 20 mg at night and metformin 500 mg twice daily. Dr Mira Patel said to keep amlodipine 5 mg in the morning. I used paracetamol yesterday for a headache.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 16,
+        "end": 28,
+        "text": "atorvastatin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 29,
+        "end": 34,
+        "text": "20 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 48,
+        "end": 57,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 58,
+        "end": 64,
+        "text": "500 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 81,
+        "end": 91,
+        "text": "Mira Patel",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 105,
+        "end": 115,
+        "text": "amlodipine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 116,
+        "end": 120,
+        "text": "5 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 144,
+        "end": 155,
+        "text": "paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 172,
+        "end": 180,
+        "text": "headache",
+        "kind": "preserve",
+        "category": "symptom"
+      }
+    ]
+  },
+  {
+    "id": "v5_02_brands_qualified",
+    "transcript": "Clinician: Keep the Ventolin inhaler for wheeze; Calpol is only for fever, and Nurofen upset your stomach. The Eliquis dose stays 5 mg twice daily. Your appointment is on 14 March 2026.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 20,
+        "end": 36,
+        "text": "Ventolin inhaler",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 41,
+        "end": 47,
+        "text": "wheeze",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 49,
+        "end": 55,
+        "text": "Calpol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 68,
+        "end": 73,
+        "text": "fever",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 79,
+        "end": 86,
+        "text": "Nurofen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 111,
+        "end": 118,
+        "text": "Eliquis",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 130,
+        "end": 134,
+        "text": "5 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 171,
+        "end": 184,
+        "text": "14 March 2026",
+        "kind": "redact",
+        "category": "clinical_date"
+      }
+    ]
+  },
+  {
+    "id": "v5_03_brand_generic_surname_collisions",
+    "transcript": "Patient: My surname is Turner, and my neighbour Maya rang yesterday. I take Ventolin when needed, but Calpol is the name on the bottle from my old prescription. Ms Nora met me at reception; she is not my clinician.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 23,
+        "end": 29,
+        "text": "Turner",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 48,
+        "end": 52,
+        "text": "Maya",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 76,
+        "end": 84,
+        "text": "Ventolin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 102,
+        "end": 108,
+        "text": "Calpol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 164,
+        "end": 168,
+        "text": "Nora",
+        "kind": "redact",
+        "category": "person_name"
+      }
+    ]
+  },
+  {
+    "id": "v5_04_generic_brand_name_adjacent",
+    "transcript": "Clinician: Mr Martin Cole takes metformin 1,000 mg with breakfast. Mrs Alice Young said atorvastatin was stopped last week, but amlodipine continues. Review with Dr Caleb Reed on 2/4/26.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 14,
+        "end": 20,
+        "text": "Martin",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 21,
+        "end": 25,
+        "text": "Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 32,
+        "end": 41,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 42,
+        "end": 50,
+        "text": "1,000 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 71,
+        "end": 76,
+        "text": "Alice",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 77,
+        "end": 82,
+        "text": "Young",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 88,
+        "end": 100,
+        "text": "atorvastatin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 128,
+        "end": 138,
+        "text": "amlodipine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 165,
+        "end": 170,
+        "text": "Caleb",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 171,
+        "end": 175,
+        "text": "Reed",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 179,
+        "end": 185,
+        "text": "2/4/26",
+        "kind": "redact",
+        "category": "clinical_date"
+      }
+    ]
+  },
+  {
+    "id": "v5_05_short_met_name_and_medicine",
+    "transcript": "Patient: My name is Martin, just Martin, not Matthew. Dr Asha Mehta said “Met” in the note, meaning metformin 500 mg, not my surname. The Met clinic called at 09:15; I have a review at 10:00.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 20,
+        "end": 26,
+        "text": "Martin",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 33,
+        "end": 39,
+        "text": "Martin",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 62,
+        "end": 67,
+        "text": "Mehta",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 73,
+        "end": 78,
+        "text": "“Met”",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 100,
+        "end": 109,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 110,
+        "end": 116,
+        "text": "500 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 138,
+        "end": 148,
+        "text": "Met clinic",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 159,
+        "end": 164,
+        "text": "09:15",
+        "kind": "preserve",
+        "category": "time_of_day"
+      },
+      {
+        "start": 185,
+        "end": 190,
+        "text": "10:00",
+        "kind": "preserve",
+        "category": "time_of_day"
+      }
+    ]
+  },
+  {
+    "id": "v5_06_short_met_clinician_context",
+    "transcript": "Clinician: Dr Shah reviewed your list: Met 500 mg is shorthand here for metformin, while “Shah” at the top is the patient surname. Do not confuse the two. Continue apixaban 5 mg; blood pressure today was 128/76.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 14,
+        "end": 18,
+        "text": "Shah",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 39,
+        "end": 42,
+        "text": "Met",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 43,
+        "end": 49,
+        "text": "500 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 72,
+        "end": 81,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 90,
+        "end": 94,
+        "text": "Shah",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 164,
+        "end": 172,
+        "text": "apixaban",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 173,
+        "end": 177,
+        "text": "5 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 179,
+        "end": 193,
+        "text": "blood pressure",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 204,
+        "end": 210,
+        "text": "128/76",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v5_07_hyphenated_combinations",
+    "transcript": "Patient: The discharge sheet lists co-amoxiclav 625 mg and amoxicillin-clavulanate together; are these the same? I also have paracetamol-codeine 500/30 mg. Mrs Eliza Morgan brought the paper to ward 4B.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 35,
+        "end": 47,
+        "text": "co-amoxiclav",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 48,
+        "end": 54,
+        "text": "625 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 59,
+        "end": 82,
+        "text": "amoxicillin-clavulanate",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 125,
+        "end": 144,
+        "text": "paracetamol-codeine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 145,
+        "end": 154,
+        "text": "500/30 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 160,
+        "end": 165,
+        "text": "Eliza",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 166,
+        "end": 172,
+        "text": "Morgan",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 194,
+        "end": 201,
+        "text": "ward 4B",
+        "kind": "preserve",
+        "category": "clinical_context"
+      }
+    ]
+  },
+  {
+    "id": "v5_08_touching_name_dose_controls",
+    "transcript": "Clinician: Ms Clara Reed was prescribed 2.5 mg; the label reads “Ms Clara Reed2.5 mg” because the spaces were lost. She takes apixaban 2.5 mg and has no bleeding. DOB: 06/08/1972; Hb 118 g/L.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 9,
+        "text": "Clinician",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 14,
+        "end": 19,
+        "text": "Clara",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 20,
+        "end": 24,
+        "text": "Reed",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 40,
+        "end": 46,
+        "text": "2.5 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 68,
+        "end": 73,
+        "text": "Clara",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 74,
+        "end": 78,
+        "text": "Reed",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 78,
+        "end": 85,
+        "text": "2.5 mg”",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 126,
+        "end": 134,
+        "text": "apixaban",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 135,
+        "end": 141,
+        "text": "2.5 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 150,
+        "end": 161,
+        "text": "no bleeding",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 168,
+        "end": 178,
+        "text": "06/08/1972",
+        "kind": "redact",
+        "category": "date_of_birth"
+      },
+      {
+        "start": 180,
+        "end": 190,
+        "text": "Hb 118 g/L",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v5_09_partial_forms_ordinary_fragments",
+    "transcript": "Patient: I said “para” because I could not remember paracetamol; I did not mean the paragraph in the leaflet. My friend called me Maggie as a joke. I took ibuprofen, then felt sick. At 08/09/26 I phoned 020 7946 0912.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 16,
+        "end": 22,
+        "text": "“para”",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 52,
+        "end": 63,
+        "text": "paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 84,
+        "end": 93,
+        "text": "paragraph",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 130,
+        "end": 136,
+        "text": "Maggie",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 155,
+        "end": 164,
+        "text": "ibuprofen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 171,
+        "end": 180,
+        "text": "felt sick",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 185,
+        "end": 193,
+        "text": "08/09/26",
+        "kind": "redact",
+        "category": "clinical_date"
+      },
+      {
+        "start": 203,
+        "end": 216,
+        "text": "020 7946 0912",
+        "kind": "redact",
+        "category": "phone_number"
+      }
+    ]
+  },
+  {
+    "id": "v5_10_lowercase_brand_and_name_runs",
+    "transcript": "patient: atorvastatin is on my repeat list. cole and young are my family surnames, while “eliquis” is the brand my pharmacist supplied. My son is called Oliver Cole; please do not omit either surname. Take 10 mg nightly.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 9,
+        "end": 21,
+        "text": "atorvastatin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 44,
+        "end": 48,
+        "text": "cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 53,
+        "end": 58,
+        "text": "young",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 89,
+        "end": 98,
+        "text": "“eliquis”",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 115,
+        "end": 125,
+        "text": "pharmacist",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 153,
+        "end": 159,
+        "text": "Oliver",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 160,
+        "end": 164,
+        "text": "Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 206,
+        "end": 211,
+        "text": "10 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v5_11_dense_mixed_conversation",
+    "transcript": "Patient: Dr Priya King called on 11 November 2025. She confirmed metformin 1 g daily, amlodipine 10 mg, and Ventolin when wheezy. Mr Elias Cole had left a message for me; Cole is his surname, not an instruction. Record number AB-402981.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 7,
+        "text": "Patient",
+        "kind": "preserve",
+        "category": "speaker_role"
+      },
+      {
+        "start": 12,
+        "end": 17,
+        "text": "Priya",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 18,
+        "end": 22,
+        "text": "King",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 33,
+        "end": 49,
+        "text": "11 November 2025",
+        "kind": "redact",
+        "category": "clinical_date"
+      },
+      {
+        "start": 65,
+        "end": 74,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 75,
+        "end": 78,
+        "text": "1 g",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 86,
+        "end": 96,
+        "text": "amlodipine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 97,
+        "end": 102,
+        "text": "10 mg",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 108,
+        "end": 116,
+        "text": "Ventolin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 122,
+        "end": 128,
+        "text": "wheezy",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 133,
+        "end": 138,
+        "text": "Elias",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 139,
+        "end": 143,
+        "text": "Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 171,
+        "end": 175,
+        "text": "Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 212,
+        "end": 235,
+        "text": "Record number AB-402981",
+        "kind": "redact",
+        "category": "record_identifier"
+      }
+    ]
+  },
+  {
+    "id": "v6_01_meds_allergy_filler",
+    "transcript": "Um, I take metformin and atorvastatin, I think; the little white one is, uh, amlodipine? No dose in my head. Allergies? No. Mhmm, no known allergies, sorry, that came out twice.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 20,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 25,
+        "end": 37,
+        "text": "atorvastatin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 77,
+        "end": 87,
+        "text": "amlodipine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 130,
+        "end": 148,
+        "text": "no known allergies",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 124,
+        "end": 128,
+        "text": "Mhmm",
+        "kind": "preserve",
+        "category": "acknowledgement"
+      },
+      {
+        "start": 0,
+        "end": 2,
+        "text": "Um",
+        "kind": "preserve",
+        "category": "filler"
+      },
+      {
+        "start": 73,
+        "end": 75,
+        "text": "uh",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_02_brand_phonetic_fragments",
+    "transcript": "I use Ventolin when the wheeze starts, or Vento-lin, the speech thing split it; and Nurofen made my tummy bad once. Umm, no amount, just the names.",
+    "annotations": [
+      {
+        "start": 6,
+        "end": 14,
+        "text": "Ventolin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 24,
+        "end": 30,
+        "text": "wheeze",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 42,
+        "end": 51,
+        "text": "Vento-lin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 84,
+        "end": 91,
+        "text": "Nurofen",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 116,
+        "end": 119,
+        "text": "Umm",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_03_standalone_allergy",
+    "transcript": "Any allergies? Penicillin. Just penicillin, that is what I said, not, um, peanuts. No other ones. Mhmm.",
+    "annotations": [
+      {
+        "start": 15,
+        "end": 25,
+        "text": "Penicillin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 32,
+        "end": 42,
+        "text": "penicillin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 74,
+        "end": 81,
+        "text": "peanuts",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 98,
+        "end": 102,
+        "text": "Mhmm",
+        "kind": "preserve",
+        "category": "acknowledgement"
+      },
+      {
+        "start": 70,
+        "end": 72,
+        "text": "um",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_04_patient_and_clinician_names",
+    "transcript": "My name is Tamsin Vale, I live at 18 Bramble Walk, Leeds LS1 4AB, and Dr Ivo Merrick rang on 12 May 2026. I take sertraline; um, I think the call was Tuesday.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 22,
+        "text": "Tamsin Vale",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 37,
+        "end": 64,
+        "text": "Bramble Walk, Leeds LS1 4AB",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 73,
+        "end": 84,
+        "text": "Ivo Merrick",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 93,
+        "end": 104,
+        "text": "12 May 2026",
+        "kind": "redact",
+        "category": "clinical_date"
+      },
+      {
+        "start": 113,
+        "end": 123,
+        "text": "sertraline",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 125,
+        "end": 127,
+        "text": "um",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_05_phone_date_asr",
+    "transcript": "Uh, call me back on 020 7946 0123, that’s the example line I gave them. Review says 06/07/26, or six July, no, seventh of June, bit of a muddle in the transcript.",
+    "annotations": [
+      {
+        "start": 0,
+        "end": 2,
+        "text": "Uh",
+        "kind": "preserve",
+        "category": "filler"
+      },
+      {
+        "start": 20,
+        "end": 33,
+        "text": "020 7946 0123",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 84,
+        "end": 92,
+        "text": "06/07/26",
+        "kind": "redact",
+        "category": "clinical_date"
+      },
+      {
+        "start": 97,
+        "end": 105,
+        "text": "six July",
+        "kind": "redact",
+        "category": "clinical_date"
+      },
+      {
+        "start": 111,
+        "end": 126,
+        "text": "seventh of June",
+        "kind": "redact",
+        "category": "clinical_date"
+      }
+    ]
+  },
+  {
+    "id": "v6_06_medication_corrections",
+    "transcript": "I was on ramipril, no wait, rivaroxaban? The packet says apixaban, I am reading that now; the machine wrote “a pie x a ban”. No dose. Mm-hm, that’s the word on the packet.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 17,
+        "text": "ramipril",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 28,
+        "end": 39,
+        "text": "rivaroxaban",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 57,
+        "end": 65,
+        "text": "apixaban",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 109,
+        "end": 122,
+        "text": "a pie x a ban",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 134,
+        "end": 139,
+        "text": "Mm-hm",
+        "kind": "preserve",
+        "category": "acknowledgement"
+      }
+    ]
+  },
+  {
+    "id": "v6_07_family_name_collision",
+    "transcript": "My sister, um, Nella Birch, lives in York; my brother is nearby, and my mum helps with the shopping. I take bisoprolol. Nella is my sister, not a medicine, the recorder dropped some words.",
+    "annotations": [
+      {
+        "start": 15,
+        "end": 26,
+        "text": "Nella Birch",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 37,
+        "end": 41,
+        "text": "York",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 3,
+        "end": 9,
+        "text": "sister",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 46,
+        "end": 53,
+        "text": "brother",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 72,
+        "end": 75,
+        "text": "mum",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 108,
+        "end": 118,
+        "text": "bisoprolol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 11,
+        "end": 13,
+        "text": "um",
+        "kind": "preserve",
+        "category": "filler"
+      },
+      {
+        "start": 120,
+        "end": 125,
+        "text": "Nella",
+        "kind": "redact",
+        "category": "person_name"
+      }
+    ]
+  },
+  {
+    "id": "v6_08_clinician_name_and_clinical_terms",
+    "transcript": "Dr Sana Wetherby said the X ray looked clear, well mostly clear-ish; there is a tiny shadow, maybe artifact, and she said come back if it gets worse. Er, I have no pain today.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 16,
+        "text": "Sana Wetherby",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 26,
+        "end": 31,
+        "text": "X ray",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 80,
+        "end": 91,
+        "text": "tiny shadow",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 161,
+        "end": 168,
+        "text": "no pain",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 150,
+        "end": 152,
+        "text": "Er",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_09_asr_symptom_hallucination",
+    "transcript": "My chest feels tight-ish, not pain exactly, and I get puffed walking up the hill. It says “puffed walkin up the heel” in the rough notes, which is sort of what I said. Mmm, no fainting.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 24,
+        "text": "chest feels tight-ish",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 54,
+        "end": 60,
+        "text": "puffed",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 91,
+        "end": 116,
+        "text": "puffed walkin up the heel",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 173,
+        "end": 184,
+        "text": "no fainting",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 168,
+        "end": 171,
+        "text": "Mmm",
+        "kind": "preserve",
+        "category": "acknowledgement"
+      }
+    ]
+  },
+  {
+    "id": "v6_10_generic_brand_names",
+    "transcript": "I had paracetamol and Panadol in the cupboard, are they both the same thing, or did I say para-panadol? Also took omeprazole this morning. No doses, sorry, er.",
+    "annotations": [
+      {
+        "start": 6,
+        "end": 17,
+        "text": "paracetamol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 22,
+        "end": 29,
+        "text": "Panadol",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 90,
+        "end": 102,
+        "text": "para-panadol",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 114,
+        "end": 124,
+        "text": "omeprazole",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 156,
+        "end": 158,
+        "text": "er",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_11_private_address_public_location",
+    "transcript": "The appointment was at St Thomas’ Hospital, then the letter went to 7 Foxglove Close, Bristol BS1 5TT. I said fox-glove close and the recogniser made “fox glove clothes”, ha. My GP is Dr Orla Finch.",
+    "annotations": [
+      {
+        "start": 23,
+        "end": 42,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 70,
+        "end": 101,
+        "text": "Foxglove Close, Bristol BS1 5TT",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 110,
+        "end": 125,
+        "text": "fox-glove close",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 151,
+        "end": 168,
+        "text": "fox glove clothes",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 187,
+        "end": 197,
+        "text": "Orla Finch",
+        "kind": "redact",
+        "category": "clinician_name"
+      }
+    ]
+  },
+  {
+    "id": "v6_12_medication_list_mumbled",
+    "transcript": "Medicines, um, levothyroxine, lansoprazole, and, ah, the cholesterol one, atorvastatin. Then I stopped, started, no, kept taking the levothyroxine. Mhmmm, that is all I can remember.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 13,
+        "text": "um",
+        "kind": "preserve",
+        "category": "filler"
+      },
+      {
+        "start": 15,
+        "end": 28,
+        "text": "levothyroxine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 30,
+        "end": 42,
+        "text": "lansoprazole",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 49,
+        "end": 51,
+        "text": "ah",
+        "kind": "preserve",
+        "category": "filler"
+      },
+      {
+        "start": 74,
+        "end": 86,
+        "text": "atorvastatin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 133,
+        "end": 146,
+        "text": "levothyroxine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 148,
+        "end": 153,
+        "text": "Mhmmm",
+        "kind": "preserve",
+        "category": "acknowledgement"
+      }
+    ]
+  },
+  {
+    "id": "v6_13_name_phone_and_role",
+    "transcript": "This is Pippa Norrick speaking, or Pippa Norick, the transcription has one r missing. Nurse Callum Brice left a message at 01632 960 222, and I called back later, um.",
+    "annotations": [
+      {
+        "start": 8,
+        "end": 21,
+        "text": "Pippa Norrick",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 35,
+        "end": 47,
+        "text": "Pippa Norick",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 86,
+        "end": 104,
+        "text": "Nurse Callum Brice",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 123,
+        "end": 136,
+        "text": "01632 960 222",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 163,
+        "end": 165,
+        "text": "um",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_14_allergy_correction_asr",
+    "transcript": "Allergy to what? Sulfa, I think, no, sorry, I said “sulphur” but the old note says sulfonamide antibiotics, and I do not know which one. Umm, rash, not swelling.",
+    "annotations": [
+      {
+        "start": 17,
+        "end": 22,
+        "text": "Sulfa",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 52,
+        "end": 59,
+        "text": "sulphur",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 83,
+        "end": 106,
+        "text": "sulfonamide antibiotics",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 142,
+        "end": 146,
+        "text": "rash",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 148,
+        "end": 160,
+        "text": "not swelling",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 137,
+        "end": 140,
+        "text": "Umm",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_15_clinical_date_and_meds",
+    "transcript": "Started on 3 April 2026, or maybe it was the third of April, the audio clips after “twenty twen—”. I was taking doxycycline then and stopped when the rash came up. Ah, not sure.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 23,
+        "text": "3 April 2026",
+        "kind": "redact",
+        "category": "clinical_date"
+      },
+      {
+        "start": 45,
+        "end": 59,
+        "text": "third of April",
+        "kind": "redact",
+        "category": "clinical_date"
+      },
+      {
+        "start": 84,
+        "end": 96,
+        "text": "twenty twen—",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 112,
+        "end": 123,
+        "text": "doxycycline",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 150,
+        "end": 154,
+        "text": "rash",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 164,
+        "end": 166,
+        "text": "Ah",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_16_senna_natural_context",
+    "transcript": "For constipation I use senna tea sometimes, just the herbal tea from the shop; Senna is also the name my cousin uses online, but nobody prescribed it. Umm, the tummy is still sluggish.",
+    "annotations": [
+      {
+        "start": 23,
+        "end": 28,
+        "text": "senna",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 79,
+        "end": 84,
+        "text": "Senna",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 105,
+        "end": 111,
+        "text": "cousin",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 160,
+        "end": 183,
+        "text": "tummy is still sluggish",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 151,
+        "end": 154,
+        "text": "Umm",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_17_disfluent_followup",
+    "transcript": "So the cough started last week—well, maybe ten days; it is dry, dry-ish, and worse when I lie down. Dr Leena Farrow listened and said the chest sounded clear. Huh, what was the question again?",
+    "annotations": [
+      {
+        "start": 7,
+        "end": 12,
+        "text": "cough",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 21,
+        "end": 30,
+        "text": "last week",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 43,
+        "end": 51,
+        "text": "ten days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 59,
+        "end": 62,
+        "text": "dry",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 103,
+        "end": 115,
+        "text": "Leena Farrow",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 138,
+        "end": 157,
+        "text": "chest sounded clear",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 159,
+        "end": 162,
+        "text": "Huh",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_18_phonetic_medicine_mentions",
+    "transcript": "I take “ser-tra-leen” for mood, I mean sertraline, and a statin, atorvastatin, the robot put “atorva stat in”. It also heard “low mood” as “load mooed”. Mm, same list as last time.",
+    "annotations": [
+      {
+        "start": 8,
+        "end": 20,
+        "text": "ser-tra-leen",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 39,
+        "end": 49,
+        "text": "sertraline",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 65,
+        "end": 77,
+        "text": "atorvastatin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 94,
+        "end": 108,
+        "text": "atorva stat in",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 126,
+        "end": 134,
+        "text": "low mood",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 140,
+        "end": 150,
+        "text": "load mooed",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 153,
+        "end": 155,
+        "text": "Mm",
+        "kind": "preserve",
+        "category": "acknowledgement"
+      }
+    ]
+  },
+  {
+    "id": "v6_19_private_contact_control",
+    "transcript": "My email is robin.ashby@example.test and the temporary callback number is 020 7946 0018. I was at 4 Willow Rise, Cardiff CF10 1AA; um, I am not giving a real contact, this is a test recording.",
+    "annotations": [
+      {
+        "start": 12,
+        "end": 36,
+        "text": "robin.ashby@example.test",
+        "kind": "redact",
+        "category": "email_address"
+      },
+      {
+        "start": 74,
+        "end": 87,
+        "text": "020 7946 0018",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 100,
+        "end": 129,
+        "text": "Willow Rise, Cardiff CF10 1AA",
+        "kind": "redact",
+        "category": "postal_address",
+        "ignore_separators": true
+      },
+      {
+        "start": 65,
+        "end": 67,
+        "text": "um",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_20_clinical_values_no_dose",
+    "transcript": "They checked my blood pressure, one twenty over eighty, and said pulse was regular, mostly. No medication amount mentioned. I take losartan. Mhmm, that sounds right, although the machine wrote “low sartin”.",
+    "annotations": [
+      {
+        "start": 16,
+        "end": 30,
+        "text": "blood pressure",
+        "kind": "preserve",
+        "category": "clinical_term"
+      },
+      {
+        "start": 32,
+        "end": 54,
+        "text": "one twenty over eighty",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 65,
+        "end": 82,
+        "text": "pulse was regular",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 131,
+        "end": 139,
+        "text": "losartan",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 141,
+        "end": 145,
+        "text": "Mhmm",
+        "kind": "preserve",
+        "category": "acknowledgement"
+      },
+      {
+        "start": 194,
+        "end": 204,
+        "text": "low sartin",
+        "kind": "preserve",
+        "category": "clinical_context"
+      }
+    ]
+  },
+  {
+    "id": "v6_21_two_names_family_and_meds",
+    "transcript": "My partner Ewan Dorr came with me, and Dr Melis Rowan was the clinician, I think. Dad says I forget things but I only misplaced my keys once. I take donepezil; uh, I mean the little memory tablet, name is definitely donepezil.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 20,
+        "text": "Ewan Dorr",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 42,
+        "end": 53,
+        "text": "Melis Rowan",
+        "kind": "redact",
+        "category": "clinician_name"
+      },
+      {
+        "start": 82,
+        "end": 85,
+        "text": "Dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 93,
+        "end": 106,
+        "text": "forget things",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 149,
+        "end": 158,
+        "text": "donepezil",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 216,
+        "end": 225,
+        "text": "donepezil",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 160,
+        "end": 162,
+        "text": "uh",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  },
+  {
+    "id": "v6_22_fragmented_clinical_utterance",
+    "transcript": "Throat sore for four, four days, swallow is scratchy, no fever I think, ah, temperature normal at the clinic. The clinician wrote “sore through”, thats the phone-to-text bit, and I had lozenges, no prescription medicine.",
+    "annotations": [
+      {
+        "start": 7,
+        "end": 11,
+        "text": "sore",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 22,
+        "end": 31,
+        "text": "four days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      },
+      {
+        "start": 44,
+        "end": 52,
+        "text": "scratchy",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 54,
+        "end": 62,
+        "text": "no fever",
+        "kind": "preserve",
+        "category": "symptom"
+      },
+      {
+        "start": 76,
+        "end": 94,
+        "text": "temperature normal",
+        "kind": "preserve",
+        "category": "clinical_finding"
+      },
+      {
+        "start": 131,
+        "end": 143,
+        "text": "sore through",
+        "kind": "preserve",
+        "category": "clinical_context"
+      },
+      {
+        "start": 185,
+        "end": 193,
+        "text": "lozenges",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 72,
+        "end": 74,
+        "text": "ah",
+        "kind": "preserve",
+        "category": "filler"
+      }
+    ]
+  }
+]

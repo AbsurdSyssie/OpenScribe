@@ -17,7 +17,7 @@ These documents are maintained as descriptions of implemented behavior or an exp
 | Persistent single-host Docker runtime | [docker.md](docker.md) |
 | Cloudflare overnight homepage gate | [cloudflare-overnight.md](cloudflare-overnight.md) |
 | Environment variables | [environment.md](environment.md) |
-| Licence, source offer, and browser asset notices | [`LICENSE`](../LICENSE) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) |
+| Licence, source offer, browser asset notices, and shipped-data attribution | [`LICENSE`](../LICENSE), [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md), and the bundled [medication vocabulary notice](../app/redaction/NOTICE.md) |
 | Test strategy | [testing.md](testing.md) |
 | Database test behavior | [dbtesting.md](dbtesting.md) |
 | Persistence architecture | [DatabasePlan.md](DatabasePlan.md) |
@@ -51,6 +51,7 @@ These documents are maintained as descriptions of implemented behavior or an exp
 | User-workspace migration history and legacy `/home` redirects | [home_brief.md](home_brief.md) |
 | Scribe workspace summary | [transcribe_brief.md](transcribe_brief.md) |
 | Transcript capture contracts and remaining roadmap | [transcript-capture.md](transcript-capture.md) |
+| Redaction medicines list maintenance | [updating-redaction-medicines.md](updating-redaction-medicines.md) |
 | Telehealth physical device, crash-recovery and release-validation procedure | [telehealth-crash-walkthrough.md](telehealth-crash-walkthrough.md) |
 | Template-suggestion preference | [template-suggestion-preference.md](template-suggestion-preference.md) |
 | Consultation-splitting preference rollout and partial recovery | [consultation-splitting-preference.md](consultation-splitting-preference.md) |

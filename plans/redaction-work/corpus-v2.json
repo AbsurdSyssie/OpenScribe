@@ -1,0 +1,486 @@
+[
+  {
+    "id": "v2_01_patient_identity_bundle",
+    "transcript": "Clinician: I'm speaking with Amelia Voss, date of birth 14/03/1982.\nPatient: Yes, that's me. My NHS number is 943 476 5919; call me on 01632 960000 if needed.\nClinician: Your HbA1c is 58 mmol/mol, and we'll repeat it in three months.",
+    "annotations": [
+      {
+        "start": 29,
+        "end": 40,
+        "text": "Amelia Voss",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 56,
+        "end": 66,
+        "text": "14/03/1982",
+        "kind": "redact",
+        "category": "date_of_birth"
+      },
+      {
+        "start": 110,
+        "end": 122,
+        "text": "943 476 5919",
+        "kind": "redact",
+        "category": "national_health_identifier"
+      },
+      {
+        "start": 135,
+        "end": 147,
+        "text": "01632 960000",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 184,
+        "end": 195,
+        "text": "58 mmol/mol",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_02_private_address_public_hospital",
+    "transcript": "Dr Imani Bell: I reviewed Julian Mercer at 27 St Anne's Rd, Exampleton, ZZ9 9ZZ. The letter will go to St Thomas’ Hospital.\nPatient: I take 5 mg of ramipril each morning.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 13,
+        "text": "Imani Bell",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 26,
+        "end": 39,
+        "text": "Julian Mercer",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 43,
+        "end": 70,
+        "text": "27 St Anne's Rd, Exampleton",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 72,
+        "end": 79,
+        "text": "ZZ9 9ZZ",
+        "kind": "redact",
+        "category": "postcode"
+      },
+      {
+        "start": 103,
+        "end": 122,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 140,
+        "end": 144,
+        "text": "5 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_03_named_next_of_kin",
+    "transcript": "Clinician: Your partner, Nora Ellery, came with you today.\nPatient: Yes, and my name is Adrian Cole. Nora Ellery helps me remember my tablets.\nClinician: The pulse is 72 beats per minute.",
+    "annotations": [
+      {
+        "start": 25,
+        "end": 36,
+        "text": "Nora Ellery",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 88,
+        "end": 99,
+        "text": "Adrian Cole",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 101,
+        "end": 112,
+        "text": "Nora Ellery",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 167,
+        "end": 186,
+        "text": "72 beats per minute",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_04_postcode_no_colon",
+    "transcript": "Patient: I moved last month. Postcode ZZ9 9ZZ and the door is blue.\nClinician: Any chest pain?\nPatient: No, but I have had a cough for 10 days.",
+    "annotations": [
+      {
+        "start": 38,
+        "end": 45,
+        "text": "ZZ9 9ZZ",
+        "kind": "redact",
+        "category": "postcode"
+      },
+      {
+        "start": 135,
+        "end": 142,
+        "text": "10 days",
+        "kind": "preserve",
+        "category": "clinical_duration"
+      }
+    ]
+  },
+  {
+    "id": "v2_05_street_abbreviation",
+    "transcript": "Patient: I live at 8 St John's St, Testford. My clinician is Dr Sana Qureshi.\nClinician: I will send the referral to St Thomas’ Hospital, not to your home. Your temperature is 37.8 C.",
+    "annotations": [
+      {
+        "start": 19,
+        "end": 43,
+        "text": "8 St John's St, Testford",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 64,
+        "end": 76,
+        "text": "Sana Qureshi",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 117,
+        "end": 136,
+        "text": "St Thomas’ Hospital",
+        "kind": "preserve",
+        "category": "public_care_location"
+      },
+      {
+        "start": 176,
+        "end": 182,
+        "text": "37.8 C",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_06_name_clinical_word_collision",
+    "transcript": "Clinician: Rose Malik says the rash rose overnight; I examined her this morning.\nPatient: I'm Rose Malik, and it has spread since 8 am.\nClinician: Take cetirizine 10 mg once daily.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 21,
+        "text": "Rose Malik",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 94,
+        "end": 104,
+        "text": "Rose Malik",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 130,
+        "end": 134,
+        "text": "8 am",
+        "kind": "preserve",
+        "category": "time_of_day"
+      },
+      {
+        "start": 152,
+        "end": 162,
+        "text": "cetirizine",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 163,
+        "end": 168,
+        "text": "10 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_07_dates_and_doses",
+    "transcript": "Clinician: May Ellis, your birth date is 06/05/1990, correct?\nPatient: Correct. I take 2 tablets of 500 mg metformin twice a day.\nClinician: Your fasting glucose was 7.1 mmol/L on 05/06/2026.",
+    "annotations": [
+      {
+        "start": 11,
+        "end": 20,
+        "text": "May Ellis",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 41,
+        "end": 51,
+        "text": "06/05/1990",
+        "kind": "redact",
+        "category": "date_of_birth"
+      },
+      {
+        "start": 87,
+        "end": 96,
+        "text": "2 tablets",
+        "kind": "preserve",
+        "category": "medication_dose"
+      },
+      {
+        "start": 100,
+        "end": 106,
+        "text": "500 mg",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 107,
+        "end": 116,
+        "text": "metformin",
+        "kind": "preserve",
+        "category": "medication"
+      },
+      {
+        "start": 166,
+        "end": 176,
+        "text": "7.1 mmol/L",
+        "kind": "preserve",
+        "category": "clinical_value"
+      },
+      {
+        "start": 180,
+        "end": 190,
+        "text": "05/06/2026",
+        "kind": "preserve",
+        "category": "clinical_date"
+      }
+    ]
+  },
+  {
+    "id": "v2_08_us_phone_and_identifier",
+    "transcript": "Dr Michael Chen: This is my patient, Olivia Grant, visiting from Chicago. Her record number is 000-12-3456. Call her at +1 202-555-0147.\nPatient: My oxygen is 98 percent today.",
+    "annotations": [
+      {
+        "start": 3,
+        "end": 15,
+        "text": "Michael Chen",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 37,
+        "end": 49,
+        "text": "Olivia Grant",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 95,
+        "end": 106,
+        "text": "000-12-3456",
+        "kind": "redact",
+        "category": "record_identifier"
+      },
+      {
+        "start": 120,
+        "end": 135,
+        "text": "+1 202-555-0147",
+        "kind": "redact",
+        "category": "phone_number"
+      },
+      {
+        "start": 159,
+        "end": 169,
+        "text": "98 percent",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_09_messy_casing_and_newlines",
+    "transcript": "cLiNiCiAn: I'm Dr Leila Haddad.\npAtIeNt: my full name is Owen Price and i live at 4B, 6 St Mary's Rd, Sampleton.\nCLINICIAN: Owen Price, your INR is 2.4 today.\npatient: right.",
+    "annotations": [
+      {
+        "start": 18,
+        "end": 30,
+        "text": "Leila Haddad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 57,
+        "end": 67,
+        "text": "Owen Price",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 82,
+        "end": 111,
+        "text": "4B, 6 St Mary's Rd, Sampleton",
+        "kind": "redact",
+        "category": "postal_address"
+      },
+      {
+        "start": 124,
+        "end": 134,
+        "text": "Owen Price",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 148,
+        "end": 151,
+        "text": "2.4",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_10_broken_name_speech",
+    "transcript": "Clinician: Is that Ms Evangeline Moore?\nPatient: It's Eva— no, Evangeline Moore. The speech system sometimes cuts my name off.\nClinician: Understood. Your sodium is 139 mmol/L.",
+    "annotations": [
+      {
+        "start": 22,
+        "end": 38,
+        "text": "Evangeline Moore",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 54,
+        "end": 79,
+        "text": "Eva— no, Evangeline Moore",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 165,
+        "end": 175,
+        "text": "139 mmol/L",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_11_common_name_vs_instruction",
+    "transcript": "Patient: Mark Osei is my name. Please mark the red area on the chart.\nClinician: Will Harper, the nurse, will increase the dose tomorrow.\nPatient: I take 1 puff twice daily.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 18,
+        "text": "Mark Osei",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 81,
+        "end": 92,
+        "text": "Will Harper",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 154,
+        "end": 160,
+        "text": "1 puff",
+        "kind": "preserve",
+        "category": "medication_dose"
+      }
+    ]
+  },
+  {
+    "id": "v2_12_attached_relation_and_filler",
+    "transcript": "patient: mydaughterLeahNorris rang this morning... um, my son Ben Norris was there too.\nClinician: I'll call Leah Norris tomorrow. The blood pressure is 126/78.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 19,
+        "text": "mydaughter",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 19,
+        "end": 29,
+        "text": "LeahNorris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 62,
+        "end": 72,
+        "text": "Ben Norris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 109,
+        "end": 120,
+        "text": "Leah Norris",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 153,
+        "end": 159,
+        "text": "126/78",
+        "kind": "preserve",
+        "category": "clinical_value"
+      }
+    ]
+  },
+  {
+    "id": "v2_13_dad_as_surname",
+    "transcript": "Patient: Dad is my legal surname; yes, it appears on the booking as Dad.\nClinician: I spoke with your dad about the appointment.\nPatient: Please keep the surname exactly as Dad.",
+    "annotations": [
+      {
+        "start": 9,
+        "end": 12,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 68,
+        "end": 71,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      },
+      {
+        "start": 102,
+        "end": 105,
+        "text": "dad",
+        "kind": "preserve",
+        "category": "generic_relation"
+      },
+      {
+        "start": 173,
+        "end": 176,
+        "text": "Dad",
+        "kind": "redact",
+        "category": "person_name"
+      }
+    ]
+  }
+]

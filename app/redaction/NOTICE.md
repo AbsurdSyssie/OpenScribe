@@ -1,0 +1,11 @@
+# Medication vocabulary data notice
+
+OpenScribe's shipped medication vocabulary (`medications.json`) is an adapted selection of medicine names. The generic-name ranking was derived from the NHS Business Services Authority (NHSBSA) Prescription Cost Analysis (PCA) 2025/26 workbook and linked to names in the NHS Dictionary of Medicines and Devices (dm+d) core release 10.2.0. The selected contextual names include six dm+d supplementary trade-family names and the term “valproate” from NHS England's *Is valproate the right epilepsy treatment for me?* patient decision-support guide (May 2023). The vocabulary contains names only; it does not redistribute prescription counts, dm+d identifiers, or clinical advice.
+
+PCA source: [Prescription Cost Analysis (PCA) Annual Statistics](https://opendata.nhsbsa.net/dataset/prescription-cost-analysis-pca-annual-statistics). Required credit: **NHSBSA Copyright 2021-2026**.
+
+dm+d sources: [NHSBSA dm+d core releases](https://isd.digital.nhs.uk/trud/users/guest/filters/0/categories/6/items/24/releases) and [supplementary releases](https://isd.digital.nhs.uk/trud/users/guest/filters/0/categories/6/items/25/releases). TRUD [core licence](https://isd.digital.nhs.uk/trud/users/guest/filters/0/categories/6/items/24/licences) and [supplementary licence](https://isd.digital.nhs.uk/trud/users/guest/filters/0/categories/6/items/25/licences) apply the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/); TRUD requires an open account to use its content.
+
+Valproate source: NHS England, [*Is valproate the right epilepsy treatment for me?*](https://www.england.nhs.uk/wp-content/uploads/2023/05/Patient-decision-support-tool-is-valproate-the-right-epilepsy-treatment-for-me.pdf). NHS England [website terms](https://www.england.nhs.uk/terms-and-conditions-2/) permit reuse of eligible information under the OGL and exclude third-party material. Attribution: “Contains public sector information licensed under the Open Government Licence v3.0.”
+
+Names and data have been selected and adapted for local redaction use. They are not an endorsement by NHSBSA or NHS England. OGL permissions do not grant trademark rights; medicine and trade names remain subject to their owners' rights. See the linked source terms for full conditions and exclusions.

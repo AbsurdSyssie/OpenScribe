@@ -1,6 +1,10 @@
-# Third-party notices
+# Third-party notices and data attributions
 
-This inventory covers browser assets served from `app/static/vendor`. Each checksum is SHA-256. The archive checksums identify the exact upstream npm distributions reviewed on 11 August 2026. The listed served files were compared byte-for-byte with those distributions unless noted otherwise.
+The deployed application includes a medication-name vocabulary derived from public-sector sources. Its required PCA attribution and source/licence details are in the shipped [`app/redaction/NOTICE.md`](app/redaction/NOTICE.md). This file accompanies `app/redaction/medications.json` in the application image.
+
+The PCA reuse statement required by NHSBSA is: **NHSBSA Copyright 2021-2026**.
+
+The inventory below covers browser assets served from `app/static/vendor`. Each checksum is SHA-256. The archive checksums identify the exact upstream npm distributions reviewed on 11 August 2026. The listed served files were compared byte-for-byte with those distributions unless noted otherwise.
 
 | Component | Version and source | Licence text | Provenance and checksums |
 | --- | --- | --- | --- |

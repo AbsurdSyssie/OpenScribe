@@ -5,6 +5,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
+PRESERVE_STATE=false
+while (( $# )); do
+  case "$1" in
+    --preserve-state) PRESERVE_STATE=true ;;
+    *) echo "Usage: $0 [--preserve-state]" >&2; exit 2 ;;
+  esac
+  shift
+done
+readonly PRESERVE_STATE
+
 if [[ ! -f ".env" ]]; then
   echo ".env not found. Copy .env.example to .env first." >&2
   exit 1
@@ -29,14 +39,48 @@ validate_celery_workers
 : "${DEV_FORWARDED_ALLOW_IPS:=127.0.0.1}"
 export APP_HOST APP_PORT DEV_ALLOW_REMOTE_BIND DEV_PURGE_CELERY_QUEUE DEV_FORWARDED_ALLOW_IPS
 
-docker compose up -d postgres redis vault
+# Apply this after .env so the explicit command-line mode always wins.
+if [[ "$PRESERVE_STATE" == "true" ]]; then
+  APP_HOST=127.0.0.1
+  DEV_ALLOW_REMOTE_BIND=false
+  DEV_RESTART_EXISTING_PROCESSES=false
+  DEV_PURGE_CELERY_QUEUE=false
+  DEV_SEED_TEST_ACCOUNTS=false
+  DEV_START_CELERY=true
+  DEV_START_BRAVE=false
+  export APP_HOST DEV_ALLOW_REMOTE_BIND DEV_RESTART_EXISTING_PROCESSES DEV_PURGE_CELERY_QUEUE DEV_SEED_TEST_ACCOUNTS DEV_START_CELERY DEV_START_BRAVE
+fi
+
+if ! RUNNING_COMPOSE_SERVICES="$(docker compose --profile runtime ps --services --status running 2>/dev/null)"; then
+  echo "Could not inspect the current Compose project before startup. Check Docker Compose and retry; no services were started." >&2
+  exit 1
+fi
+
+if grep -Fxq "openscribe" <<<"$RUNNING_COMPOSE_SERVICES"; then
+  echo "The openscribe app service is already running in this Compose project (runtime profile). Stop it manually with 'docker compose --profile runtime stop openscribe', then start the host development server; this launcher will not stop it." >&2
+  exit 1
+fi
+
+if [[ "$PRESERVE_STATE" == "true" ]]; then
+  docker compose up --no-recreate -d postgres redis vault
+else
+  docker compose up -d postgres redis vault
+fi
 
 .venv/bin/python scripts/security/check_service_exposure.py
 
-echo "Bootstrapping persistent local Vault..."
-.venv/bin/python scripts/bootstrap_local_vault.py
+if [[ "$PRESERVE_STATE" == "true" ]]; then
+  echo "Checking the existing scoped Vault identity without bootstrapping..."
+  .venv/bin/python scripts/check_local_vault.py
+else
+  echo "Bootstrapping persistent local Vault..."
+  .venv/bin/python scripts/bootstrap_local_vault.py
+fi
 
-if [[ -f ".local/vault-runtime/token" ]]; then
+if [[ "$PRESERVE_STATE" == "true" && -n "${LOCAL_VAULT_RUNTIME_TOKEN_FILE:-}" ]]; then
+  export VAULT_TOKEN_FILE="$LOCAL_VAULT_RUNTIME_TOKEN_FILE"
+  unset VAULT_TOKEN
+elif [[ -f ".local/vault-runtime/token" ]]; then
   export VAULT_TOKEN_FILE="${ROOT_DIR}/.local/vault-runtime/token"
   unset VAULT_TOKEN
 fi

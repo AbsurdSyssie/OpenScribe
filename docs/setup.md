@@ -33,6 +33,12 @@ pip install -r requirements-dev.txt
 - seeds reusable localhost-only development accounts by default;
 - starts the web process with reload, one Celery worker, Celery Beat, and scoped Vault token renewal.
 
+In both modes, the launcher checks the current Compose project, including the `runtime` profile, before starting services. It exits if inspection fails or the `openscribe` app is running. To switch from the container app to host development, run `docker compose --profile runtime stop openscribe` first.
+
+To reuse an existing setup, run `./start-dev.sh --preserve-state`. Vault must already be unsealed with a valid scoped runtime token (default `.local/vault-runtime/token`). If the check fails, run the normal Vault bootstrap separately before retrying.
+
+This mode binds to `127.0.0.1`, uses Compose `--no-recreate`, and skips stopping existing processes, purging the queue, seeding accounts, and opening Brave. **Migrations still run, and the Celery worker and Beat can process queued work and schedule new tasks.**
+
 Local Vault root-token and unseal material are stored under `.local/vault/`; bootstrap writes the scoped application token to `.local/vault-runtime/token`. These directories are ignored by Git. Application processes use only the scoped token; do not point their configuration at the root token or use local credentials in production.
 
 For manual host launches, load the reviewed local `.env`, run `.venv/bin/python scripts/bootstrap_local_vault.py` before starting application processes, and keep `.venv/bin/python scripts/renew_vault_token.py` running alongside them. Stop the application processes if renewal exits. `start-dev.sh` supervises renewal automatically. Re-run bootstrap after a Vault restart to unseal it; a healthy scoped lease supports bootstrap without reading the root token. An expired lease or policy change requires privileged provisioning as described in [docker.md](docker.md#upgrading-the-vault-identity-boundary).
@@ -67,6 +73,7 @@ The application defaults to production behavior when `APP_ENV`, `ENVIRONMENT`, a
 - Onboarding: `http://127.0.0.1:8080/onboarding`
 - MFA challenge: `http://127.0.0.1:8080/mfa/challenge`
 - Permanent user workspace: `http://127.0.0.1:8080/workspace`
+- MDT: `http://127.0.0.1:8080/mdt`
 - Admin: `http://127.0.0.1:8080/admin`
 - Health: `http://127.0.0.1:8080/health`
 

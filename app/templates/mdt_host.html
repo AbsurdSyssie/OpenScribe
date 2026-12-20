@@ -1,7 +1,9 @@
 <main id="mdt-host-app" class="host-app workspace-main workspace-main--mdt" data-transcript-id="{{ transcript_id }}" data-meeting-id="{{ meeting_id }}">
   <section class="page-intro" aria-labelledby="page-title">
     <h1 id="page-title">MDT meetings</h1>
+    <button type="button" class="text-button mdt-guide-trigger" aria-controls="mdt-guide" aria-haspopup="dialog">Guide</button>
   </section>
+  {% with guide_role="host" %}{% include "_mdt_guide.html" %}{% endwith %}
   <dialog class="create-panel" id="create-meeting-panel" aria-labelledby="create-heading">
     <form id="create-meeting-form">
       <div class="create-heading-row">
@@ -82,6 +84,7 @@
           </div>
           <button class="text-button" id="back-to-meetings" type="button">Back to MDT meetings</button>
           <span class="state-badge" id="meeting-state"></span>
+          <button type="button" class="text-button mdt-guide-trigger" aria-controls="mdt-guide" aria-haspopup="dialog">Guide</button>
         </header>
         <section class="discussion-banner" aria-labelledby="discussion-banner-label">
           <div class="discussion-banner-copy">

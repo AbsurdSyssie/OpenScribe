@@ -72,7 +72,7 @@ def test_workspace_scribe_and_personal_routes_load(client, make_team, make_user)
         "Review items",
         "Remove",
         "Delete working note permanently",
-        "note-version rail",
+        "list of versions",
         "Use template",
         "Dismiss",
         "Plans save automatically.",

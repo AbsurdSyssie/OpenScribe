@@ -6,6 +6,8 @@ Recommended order:
 
 1. [Onboarding tutorial](onboarding.md)
 2. [User tutorial](user.md)
+   - [Host an MDT meeting](mdt-host.md)
+   - [Join an MDT meeting as a guest](mdt-guest.md)
 3. [Team leader tutorial](team-leader.md)
 4. [Admin tutorial](admin.md)
 5. [System admin setup tutorial](system-admin-setup.md)

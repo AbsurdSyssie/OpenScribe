@@ -187,6 +187,12 @@ def test_transcription_guide_keyboard_reflow_and_safe_states(
     for step in range(1, GUIDE_STEP_COUNT):
         if dialog.get_attribute("data-tour-target-state") == "fallback":
             fallback_steps += 1
+            backdrop = dialog.evaluate("""element => {
+              const style = getComputedStyle(element, '::backdrop');
+              return { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter };
+            }""")
+            assert backdrop["backgroundColor"] != "rgba(0, 0, 0, 0)", "Fallback backdrop is not dimmed"
+            assert backdrop["backdropFilter"] == "none", "Fallback backdrop still blurs workspace content"
         _press_button(dialog, "[data-tour-next]")
         _assert_step(dialog, step + 1)
     if dialog.get_attribute("data-tour-target-state") == "fallback":
@@ -277,6 +283,27 @@ def test_transcription_guide_keyboard_reflow_and_safe_states(
         _assert_step(dialog, step)
         _press_button(dialog, "[data-tour-next]")
         _assert_step(dialog, step + 1)
+        if step + 1 == 5:
+            working_note = page.locator('[data-note-selector] button[data-document-kind="note"][data-document-id^="working:"]')
+            assert working_note.count() == 1 and working_note.is_visible()
+            assert dialog.get_attribute("data-tour-target-state") == "matched"
+            backdrop = dialog.evaluate("""element => {
+              const style = getComputedStyle(element, '::backdrop');
+              return { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter };
+            }""")
+            assert backdrop["backgroundColor"] == "rgba(0, 0, 0, 0)", "Matched target is covered by a dim backdrop"
+            assert backdrop["backdropFilter"] == "none", "Matched target is covered by a blurred backdrop"
+            assert dialog.locator("[data-tour-highlight]").evaluate(
+                """(highlight, target) => {
+                  const a = highlight.getBoundingClientRect();
+                  const b = target.getBoundingClientRect();
+                  return a.left <= b.left && a.top <= b.top
+                    && a.right >= b.right && a.bottom >= b.bottom
+                    && b.left - a.left <= 12 && b.top - a.top <= 12
+                    && a.right - b.right <= 12 && a.bottom - b.bottom <= 12;
+                }""",
+                working_note.element_handle(),
+            ), "Step 5 highlight does not wrap the visible Working note control"
     assert dialog.locator("[data-tour-next]").inner_text().strip() == "Finish"
     _press_button(dialog, "[data-tour-next]")
     dialog.wait_for(state="hidden")

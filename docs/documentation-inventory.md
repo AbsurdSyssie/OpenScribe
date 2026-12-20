@@ -4,6 +4,8 @@ Inventory date: 18 October 2026. This list groups documentation by function. It 
 
 ## Scope and status
 
+The October inventory counts exclude three later maintained guides added in December 2026. See [MDT architecture and operations](mdt.md), [hosting an MDT meeting](tutorials/mdt-host.md) and [joining as a guest](tutorials/mdt-guest.md).
+
 The inventory contains **277 documentation files**, plus the nine in-app documentation source files listed below. It includes first-party Markdown/text references, plans, historical progress notes, compliance records, the migration scaffold note, and the project licence. It excludes dependency documentation, third-party licence copies, generated test reports, caches, editor state, and local agent/skill configuration. [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) indexes bundled third-party licences.
 
 A file listed here has not necessarily passed factual or editorial review. The review record states coverage and limits. Maintained references describe current behavior or label their history and remaining work. Plans describe intended work. Dated evidence records what a reviewer observed at that time. Preserve its results; add a new record for later assessments.

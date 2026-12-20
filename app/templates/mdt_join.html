@@ -7,13 +7,18 @@
   <title>MDT guest room · OpenScribe</title>
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/mdt-guest.css?v=20261215-layout">
+  <link rel="stylesheet" href="/static/css/mdt-guide.css?v=20261220">
+  <script src="/static/js/mdt-guide.js?v=20261220" defer></script>
   <script src="/static/js/mdt-guest.js?v=20261215-layout" type="module"></script>
 </head>
 <body>
   <div class="guest-shell guest-prejoin" id="mdt-guest-app"
        data-transcript-id="{{ transcript_id }}"
        data-meeting-id="{{ meeting_id }}">
-    <header class="guest-header"><span class="brand">OpenScribe</span><span class="guest-role">MDT participant</span></header>
+    <header class="guest-header"><span class="brand">OpenScribe</span><span class="guest-role">MDT participant</span>
+      <button type="button" class="button button-secondary mdt-guide-trigger" aria-controls="mdt-guide" aria-haspopup="dialog">Guide</button>
+    </header>
+    {% with guide_role="guest" %}{% include "_mdt_guide.html" %}{% endwith %}
     <main>
       <div id="guest-prejoin-intro">
         <h1>MDT guest room</h1>

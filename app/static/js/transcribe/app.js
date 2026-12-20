@@ -6692,57 +6692,57 @@ let statusDetailsHideTimer = null;
           {
             target: '[data-tour-target="new-consultation"]',
             title: 'Start a consultation',
-            body: 'Create a new consultation for a new encounter. Check its title before adding audio or notes.',
+            body: 'Choose Create new consultation for each new appointment. Check the title before you record or type anything.',
           },
           {
             target: '[data-tour-target="recent-consultations"]',
-            title: 'Return to recent work',
-            body: 'Reopen a consultation only to continue the same encounter.',
+            title: 'Continue an appointment',
+            body: 'Open Recent consultations to pick up where you left off. Check that the patient and appointment match.',
           },
           {
             target: '[data-tour-target="record-controls"]',
-            title: 'Choose how to add audio',
-            body: 'Confirm the recording mode and consent before starting. Keep the page open while capture is active.',
+            title: 'Record or upload audio',
+            body: 'Confirm permission to record. Choose Start recording, then Stop when you finish. Keep this tab open while the audio uploads. For an existing file, choose Upload audio in Recorded upload mode.',
           },
           {
             target: '[data-tour-target="transcript-tab"]',
-            title: 'Review the transcript',
-            body: 'Check identity, dates, medicines, allergies, key facts, and important omissions. The transcript is draft source material.',
+            title: 'Check the transcript',
+            body: 'Wait for transcription to finish. Open Transcript and check who said what, especially medicines, doses and allergies. Correct errors and check for missed personal details.',
           },
           {
-            target: '[data-tour-target="working-note-source"]',
+            target: '[data-note-selector] button[data-document-kind="note"][data-document-id^="working:"]',
             tab: 'output',
-            title: 'Keep source notes separate',
-            body: 'Keep clinician-authored context in Working note. Check its save status before creating a draft; editing a generated note does not change this source.',
+            title: 'Add your own observations',
+            body: 'In Clinical Note, choose Working note for details you want in the draft, such as examination findings. Check that your changes have saved.',
           },
           {
             target: '[data-tour-target="dictation-source"]',
-            title: 'Post-consultation dictation',
-            body: 'Use this for a separate clinician summary, assessment, or plan. Review the preview and save explicitly; Cancel discards unsaved work.',
+            title: 'Dictate a summary',
+            body: 'To add your assessment or plan, choose Add dictation. Record or type it, check the wording and choose Save dictation.',
           },
           {
             target: '[data-template-picker-button]',
             tab: 'output',
             title: 'Create a draft note',
-            body: 'Choose an approved template and create a draft. Generated text does not replace its source material.',
+            body: 'In Clinical Note, choose a template and select Create. You can use a saved Working note or dictation even without a recording.',
           },
           {
             target: '[data-tour-target="notes-panel"]',
             tab: 'output',
             title: 'Review every section',
-            body: 'Check facts, omissions, invented statements, uncertainty, placement, and versions. Follow Ups and Quick Actions create separate drafts; they are not sent automatically. Correct drafts before copying.',
+            body: 'Compare the draft with your sources. Correct mistakes, add missing details and remove anything you cannot verify. Check that the plan says who will do what and when.',
           },
           {
             target: '[data-tour-target="followups-panel"]',
             tab: 'followups',
-            title: 'Prepare follow-ups carefully',
-            body: 'Choose a Quick Action, add context, then review the resulting draft. OpenScribe does not send follow-ups automatically.',
+            title: 'Draft a follow-up',
+            body: 'In Follow Ups, describe what you need or choose a Quick Action. Select Generate and check the draft. You decide how to send it.',
           },
           {
             target: '[data-copy-structured-lines], [data-copy-structured-section], [data-copy-latest-followup]',
             tab: 'output',
-            title: 'Copy only verified text',
-            body: 'Confirm the patient, consultation, and destination field. Read the pasted EPR text again; section-copy controls cannot verify the destination.',
+            title: 'Check the patient record',
+            body: 'Copy the text you have checked. Open the right patient record, paste into the intended field and read it again before saving.',
           },
         ],
       }).attach();
@@ -6802,7 +6802,8 @@ let statusDetailsHideTimer = null;
         }
         const emptyConsultationSubmitter = newSessionForm?.querySelector('[name="start_if_empty"]');
         const startEmptyConsultation = () => {
-          if (!emptyConsultationSubmitter || transcriptId || transcriptDraftEditor.dirty
+          // A full-page submit would close the Guide. The user can still start a consultation from the sidebar.
+          if (!emptyConsultationSubmitter || tourOverlay?.open || transcriptId || transcriptDraftEditor.dirty
             || transcriptSelectionGeneration !== initialTranscriptSelectionGeneration) return false;
           newSessionForm.requestSubmit(emptyConsultationSubmitter);
           return true;

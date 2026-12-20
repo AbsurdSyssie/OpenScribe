@@ -33,6 +33,10 @@ Migration `7ca9e231d4b0` adds owner-keyed, transcript-scoped digests to new tran
 
 ## MDT meetings
 
+Hosts can open **Guide** from the meetings list or the meeting header. Guests have their own **Guide** at the top of the invitation and room screens. Expand a topic, then choose **Close guide** or press Escape to return. Opening a guide leaves recording and microphone settings unchanged.
+
+See the [host tutorial](tutorials/mdt-host.md), [guest tutorial](tutorials/mdt-guest.md) and [technical guide](mdt.md).
+
 Saved drafts show when their patient source changes. **Patient assignment changed** identifies versions that used speech later assigned to another patient.
 
 **MDT meetings** in the workspace sidebar opens `/mdt` for an eligible signed-in host who has accepted Scribe Terms. The meetings table shows each meeting’s date, status and **Deletes on** deadline; **Open** in the table means the room is not closed. Select its name to view the room, or choose **New meeting** in the table header to enter a name and date. A new meeting starts in **Preparing**. Add its agenda and then choose **Open meeting** when ready. The first explicit open snapshots the current team retention policy and acquires host control; opening a row only views it. Within a meeting, the confirmed discussion patient and recording controls stay available across **Agenda**, **Clinical notes**, **Transcript** and **People**. Use **Switch patient**, **Next patient** or an agenda row's **Discuss** action to change the discussion. Opening a draft leaves the discussion selection in place.
@@ -116,7 +120,7 @@ Outside Scribe, **Create new consultation** submits to `/workspace`. Inside Scri
 
 On the first fully authenticated Scribe visit, new accounts and existing accounts with no sign-in, consultation-root, or recorded root-deletion history receive one fictional **Example consultation**. It includes a sample transcript, structured Working note, saved dictation, editable consultation-note draft, and editable follow-up draft. The example is clearly labelled and follows the owner's normal team retention period. Recording or uploading while the example is open starts a fresh consultation so real content is not added to the example. The example is seeded once; deleting or allowing it to expire does not recreate it.
 
-When an eligible user opens Scribe with no available consultations and no example pending, the workspace starts and opens a blank consultation using their preferred recording mode. This also applies when all previous consultations have been deleted or expired. If a team-transfer notice is open, startup waits until the user closes it. Automatic startup requests reuse an available consultation if one already exists by the time the protected form submits.
+When an eligible user opens Scribe with no available consultations and no example pending, the workspace starts and opens a blank consultation using their preferred recording mode. This also applies when all previous consultations have been deleted or expired. If a team-transfer notice is open, startup waits until the user closes it. If the Scribe **Guide** is open when automatic startup is due, Scribe skips that step to keep the tour open. Choose **Create new consultation** when you finish the tour. Automatic startup requests reuse an available consultation if one already exists by the time the protected form submits.
 
 ## Recording navigation lock
 

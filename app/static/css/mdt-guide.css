@@ -1,0 +1,60 @@
+#mdt-host-app:not(.is-room-open) .page-intro {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: .5rem;
+}
+#mdt-host-app.is-room-open .meeting-summary {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+#mdt-host-app.is-room-open .meeting-summary .mdt-guide-trigger {
+  grid-column: 4;
+  grid-row: 1;
+}
+.guest-header { gap: .6rem; flex-wrap: wrap; }
+.guest-header .guest-role { margin-left: auto; }
+@media (max-width: 600px) {
+  #mdt-host-app.is-room-open .meeting-summary { grid-template-columns: minmax(0, 1fr) auto; }
+  #mdt-host-app.is-room-open .meeting-summary #back-to-meetings { grid-column: 1; }
+  #mdt-host-app.is-room-open .meeting-summary .mdt-guide-trigger { grid-column: 2; justify-self: end; }
+}
+#mdt-guide {
+  width: min(40rem, 100% - 1.5rem);
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font: 400 1rem/1.55 var(--font-body);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+#mdt-guide::backdrop { background: rgb(20 35 45 / 24%); }
+.mdt-guide-heading {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .85rem 1rem;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+#mdt-guide .mdt-guide-heading h2 { margin: 0; font-size: 1.35rem; }
+#mdt-guide .mdt-guide-heading button { flex: none; }
+.mdt-guide-topics { padding: 1rem 1.25rem; }
+#mdt-guide p, #mdt-guide ol { margin: 0 0 1rem; }
+#mdt-guide ol { padding-left: 1.4rem; }
+#mdt-guide li + li { margin-top: .55rem; }
+#mdt-guide details { border-top: 1px solid var(--border); }
+#mdt-guide summary {
+  cursor: pointer;
+  padding: .8rem 0;
+  color: var(--accent);
+  font-weight: 650;
+  scroll-margin-top: 7rem;
+}
+#mdt-guide summary:hover { text-decoration: underline; text-underline-offset: .2em; }
+#mdt-guide summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

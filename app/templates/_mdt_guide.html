@@ -1,0 +1,94 @@
+<dialog id="mdt-guide" aria-labelledby="mdt-guide-title">
+  <div class="mdt-guide-heading">
+    <h2 id="mdt-guide-title">{{ "Host an MDT meeting" if guide_role == "host" else "Join an MDT meeting" }}</h2>
+    <button type="button" class="button button-secondary" id="mdt-guide-close" autofocus>Close guide</button>
+  </div>
+  <div class="mdt-guide-topics">
+    {% if guide_role == "host" %}
+    <p>Record a multidisciplinary team (MDT) discussion and prepare a separate draft note for each patient. Opening this guide leaves recording and microphones as they are.</p>
+    <details>
+      <summary>Prepare the agenda</summary>
+      <ol>
+        <li>Choose <strong>New meeting</strong>, enter a name and date and keep <strong>Require an invitation PIN</strong> selected. Choose <strong>Create meeting</strong>.</li>
+        <li>Check <strong>Deletes on</strong>. Open the meeting before this deadline, even if you scheduled it for later.</li>
+        <li>Under <strong>Agenda</strong>, choose <strong>Add patient</strong>, then <strong>Add to agenda</strong>. To practise, leave the details blank and add a second patient.</li>
+        <li>Choose a <strong>Default template</strong> for the notes and select <strong>Save default</strong>.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Invite people and check who can join</summary>
+      <p>Confirm permission to record and share drafts. Guests can see identifiers and saved drafts for <strong>every patient</strong>, including anyone you add later.</p>
+      <ol>
+        <li>In <strong>People</strong>, use <strong>Add attendee</strong> for each person sharing your microphone before you connect it.</li>
+        <li>Choose <strong>Copy link</strong>. Send it through an approved channel and send the PIN separately.</li>
+        <li>Choose <strong>Open meeting</strong>. Check for <strong>Host control connected</strong> and check the updated deletion deadline.</li>
+        <li>Under <strong>Waiting for admission</strong>, verify each person’s identity and permission to see the whole agenda before you choose <strong>Admit</strong>.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Record and switch patients</summary>
+      <ol>
+        <li>Choose <strong>Discuss</strong> beside the first patient. Check <strong>Currently discussing</strong> before anyone speaks.</li>
+        <li>Choose <strong>Start recording</strong>, allow microphone access and check <strong>Microphone and coverage</strong>. Check remote microphones under <strong>People</strong>.</li>
+        <li>Choose <strong>Next patient</strong> or <strong>Switch patient</strong>. Wait for the banner to change before continuing. <strong>View drafts</strong> only changes what you read.</li>
+      </ol>
+      <p>Switching schedules a draft for the patient you left. If you made a mistake, choose <strong>Undo switch</strong> within 30 seconds, before another switch or generation starts.</p>
+      <p><strong>General discussion</strong> keeps recording without a patient selected. Choose <strong>Pause</strong> for a break. <strong>Stop recording</strong> ends recording permanently.</p>
+    </details>
+    <details>
+      <summary>Check for gaps and correct a late switch</summary>
+      <p>Choose <strong>Finish discussion and review</strong> to pause recording. Check <strong>Recording coverage</strong> for each microphone. Confirm gaps with the team. To record a recap, choose <strong>Resume discussion</strong>, check the patient and choose <strong>Resume recording</strong>.</p>
+      <ol>
+        <li>Under <strong>Transcript</strong>, choose <strong>Open transcript review</strong>. Highlight the speech that belongs to another patient.</li>
+        <li>Select the correct patient and choose <strong>Assign to patient</strong>. If unsure, choose <strong>Needs assignment</strong>.</li>
+        <li>Check both patients’ drafts. Saved versions can still contain the wrong speech. Generate new drafts and verify them.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Review and copy each patient’s note</summary>
+      <ol>
+        <li>Choose <strong>View drafts</strong> and check the patient and <strong>Draft version</strong>. Use <strong>Refresh drafts</strong> to see new versions or <strong>Generate draft</strong> to request one.</li>
+        <li>Read any warnings. Check missing speech, decisions, actions, who is responsible and deadlines with the team. Choose <strong>Edit draft</strong> and <strong>Save draft</strong> for corrections.</li>
+        <li>Read the saved note, then choose <strong>Mark reviewed</strong> and <strong>Copy note</strong>. This copies the patient’s identity too. Paste into the correct patient record and check the saved entry.</li>
+      </ol>
+      <p>Repeat for each patient. <strong>Close meeting</strong> permanently ends guest access. You can return to saved notes until <strong>Deletes on</strong>.</p>
+    </details>
+    <details>
+      <summary>Recover host control</summary>
+      <p>Choose <strong>Open host control</strong>. Use <strong>Take over host control</strong> only to disconnect another tab. Check the roster and remove unexpected participants before choosing <strong>Restore guest access</strong>. Check the patient, recording and microphones again.</p>
+    </details>
+    {% else %}
+    <p>Join a multidisciplinary team (MDT) meeting to read saved drafts and contribute audio if you wish. Opening this guide leaves recording and microphones as they are.</p>
+    <details>
+      <summary>Request to join</summary>
+      <ol>
+        <li>Keep your invitation and PIN private. If asked, enter the six-digit <strong>Invitation PIN</strong> and choose <strong>Request to join</strong>. Ask the host for a current link and PIN if needed.</li>
+        <li>Check the meeting name and date. Choose <strong>Your role</strong> and add your name if you wish. If there are no roles, enter your name.</li>
+        <li>Leave <strong>Enable my microphone when recording starts</strong> unchecked to join silently or set up a shared microphone first.</li>
+        <li>Choose <strong>Request to join</strong>. Keep the page open while you wait for the host to admit you.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Share, enable or mute your microphone</summary>
+      <p>The host controls <strong>Meeting recording</strong>. You can leave <strong>My microphone</strong> off throughout.</p>
+      <ol>
+        <li>If you share a microphone, open <strong>Shared microphone setup</strong> before enabling it. Add each other speaker on a separate line. Other participants may see these names.</li>
+        <li>Choose <strong>Enable my microphone</strong>, allow browser access and wait for <strong>Microphone recording</strong> before speaking for the record.</li>
+        <li>Choose <strong>Mute my microphone</strong> to stop sending audio from your device. Nearby microphones may still pick up your voice.</li>
+      </ol>
+      <p>An enabled microphone can restart when the host resumes recording after a pause or review.</p>
+    </details>
+    <details>
+      <summary>Follow the discussion and read drafts</summary>
+      <p>Check <strong>Currently discussing</strong> before speaking. Ask the host if you expected a different patient.</p>
+      <p>Choose <strong>View saved note</strong> to browse independently. Check the identifiers above the draft and choose a <strong>Draft version</strong>. <strong>Return to host review</strong> follows the host again.</p>
+      <p>Each draft needs clinician review. Check warnings, decisions and actions with the team. Tell the host about errors or omissions. Guests cannot edit notes or open the transcript.</p>
+    </details>
+    <details>
+      <summary>Reconnect or leave the room</summary>
+      <p>If you lose connection, wait for the page to reconnect. The host may need to restore access. Check the patient and both recording statuses again. Tell the host about any missed speech.</p>
+      <p>Choose <strong>Leave room</strong> and wait for <strong>You have left the meeting</strong>. If needed, choose <strong>Retry leaving room</strong> or ask the host to remove you. Leaving keeps audio already received and saved notes.</p>
+    </details>
+    {% endif %}
+  </div>
+</dialog>

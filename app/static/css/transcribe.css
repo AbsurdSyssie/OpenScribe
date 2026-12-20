@@ -3627,9 +3627,8 @@ color: inherit;
 }
 .tour-overlay::backdrop {
 background: rgba(20, 32, 43, 0.58);
-backdrop-filter: blur(2px);
--webkit-backdrop-filter: blur(2px);
 }
+.tour-overlay[data-tour-target-state="matched"]::backdrop { background: transparent; }
 .tour-overlay__highlight {
 position: fixed;
 z-index: 1;
@@ -3637,6 +3636,9 @@ border: 2px solid #fff;
 border-radius: 0.85rem;
 box-shadow: 0 0 0 3px #1a202c, 0 8px 24px rgba(20, 32, 43, 0.3);
 pointer-events: none;
+}
+.tour-overlay[data-tour-target-state="matched"] .tour-overlay__highlight {
+box-shadow: 0 0 0 3px #1a202c, 0 0 0 100vmax rgba(20, 32, 43, 0.58), 0 8px 24px rgba(20, 32, 43, 0.3);
 }
 .tour-overlay__highlight[hidden] { display: none; }
 .tour-overlay__card {
@@ -3672,10 +3674,6 @@ outline: 3px solid #fff;
 outline-offset: 2px;
 box-shadow: 0 0 0 5px #1a202c;
 }
-@media (prefers-reduced-motion: reduce) {
-  .tour-overlay::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
-}
-
 .structured-section-block {
 margin-bottom: 0.95rem;
 overflow: hidden;

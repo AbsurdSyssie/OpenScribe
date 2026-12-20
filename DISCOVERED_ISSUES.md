@@ -1,5 +1,11 @@
 # Discovered issues
 
+### MDT-GENERATE-ALL-UI — 2026-12-20
+
+- At `8e779b9`, both callers of `openNotePanels` in `app/static/js/mdt-host.js` pass a patient entry. In `app/static/js/mdt-host-generation.js`, `open` sets `generateAll.hidden = Boolean(patient)`. The host cannot reach the meeting-wide **Generate all** button through those controls.
+- In the same module, `submit("all")` accepts only `no_source` and `no_template` for skipped patients. The API in `app/routes/mdt_generation_api.py` also permits `transcription_incomplete`, covered by `tests/test_mdt_generate_all.py`. If the panel becomes reachable, a valid batch response with this reason would appear to fail even when other drafts queued.
+- Deferred during documentation work. Confirm where hosts should open the meeting-wide panel, handle all three reasons separately and add a browser check for mixed queued and skipped patients before exposing the action.
+
 ### MDT-STRUCTURED-SECTIONS — 2026-12-16
 
 - Future stretch goal at `9580f35`. Let an MDT define its own ordered note sections and guidance for each section so the model can return a validated structure. Hosts can continue using their existing templates and free-form prompts for now.

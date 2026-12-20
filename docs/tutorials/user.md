@@ -15,6 +15,8 @@ A typical workflow:
 
 OpenScribe does not replace clinical judgement. Transcripts and generated documents can be incomplete, incorrect, overconfident, or placed in the wrong section. You are responsible for checking the final clinical record.
 
+For multidisciplinary team discussions, see [Host an MDT meeting](mdt-host.md) or [Join an MDT meeting as a guest](mdt-guest.md).
+
 ## Before clinical use
 
 Confirm:
@@ -30,55 +32,25 @@ Do not use real patient content until local validation/training is complete.
 
 ## Open the workspace
 
-Normal-user login opens the canonical `/workspace` shell directly.
+After signing in, open **Scribe**. On a phone, open the menu to find the sidebar.
 
-The workspace contains:
+Choose **Guide** in the Scribe sidebar for a ten-step tour. Use **Back** and **Next** to move between steps. Choose **Finish** or **Close**, or press Escape, to leave. If the guide is unavailable, finish recording and close any open dialogue first. If you opened the tour before a blank consultation appeared, choose **Create new consultation** when you finish.
 
-- Scribe;
-- Account;
-- Preferences;
-- My Library;
-- Team sections for leaders.
-
-The Scribe area contains consultation history, recording/upload controls, transcript/history views, working note, generated notes, follow-ups, and quick actions.
-
-Select **Guide** in the Scribe sidebar to open the short, ten-step workflow guide. It does not open automatically. Use **Back** and **Next** to move through the steps; **Finish**, **Close**, or Escape closes it. The guide may be unavailable while recording or another dialog is active. It is a quick reminder, not a substitute for checking the transcript, sources, generated draft, and EPR paste yourself.
-
-Select **Help** in the workspace sidebar for the full reference. It stays available from Scribe, Account, Preferences, Library, and Team pages. The Help page describes workflow controls and settings; the Guide remains the short in-product tour.
+Choose **Help** in the sidebar for the full instructions and a practice exercise you can try without a microphone. For meetings, open **MDT meetings** → **Guide**. Guests can open **Guide** on their invitation page.
 
 ## Create or select the correct consultation
 
-Before adding audio or notes:
-
-1. check the visible consultation title/session;
-2. create a new consultation for a new encounter;
-3. use an existing consultation only when continuing the same encounter/work session;
-4. stop if audio was attached to the wrong consultation—do not continue adding content to it.
-
-The browser remembers only an untrusted transcript UUID for navigation. The server still checks ownership and retention on every request.
+Choose **Create new consultation** for a new appointment. To continue the same appointment, open **Recent consultations**. Check the title before adding anything. If you attach audio to the wrong consultation, stop and follow your organisation’s incident procedure.
 
 ## Capture consultation audio
 
-### Live microphone
+Confirm permission to record under local policy. Allow microphone access when prompted. Use the arrow beside the recording button to choose a mode.
 
-Use live recording when capturing through the browser microphone. During active recording, OpenScribe disables marked workspace navigation and warns before leaving the page.
+- **Recorded upload**. Choose **Start recording** and then **Stop** when you finish. Your browser may upload parts of the recording while you speak.
+- **Live capture**. Start live capture to see text as you speak. Choose **Stop** when you finish. Wait for the final transcript before checking it.
+- **Existing file**. Choose **Recorded upload** → **Upload audio** and select an approved recording for this appointment.
 
-With eligible Deepgram configuration, OpenScribe streams audio to the server relay and commits transcript text in bounded windows. Other live STT selections use VAD speech chunks. Interim text is provisional. If a Deepgram stream fails, recording stops and OpenScribe offers an explicit retry or discard for the unresolved interval; it does not replay audio automatically. A retry uses the exact retained interval when available, and browser-held recovery audio can be lost if you refresh or close the tab. Committed transcript text remains available. See [live capture details](../live_stt.md) for the recovery contract. After stop, transcription can continue in the background; you may open another consultation while the prior one finishes.
-
-### Microphone batch
-
-Depending on the selected mode, the browser may record locally and submit one or more whole-file parts. It automatically rolls over before a recording approaches server size/duration limits.
-
-### File upload
-
-Use upload only for an approved audio file belonging to the current consultation. Whole-file limits include individual and hourly byte/duration safeguards; the UI/API reports controlled errors when a limit is reached.
-
-For all modes:
-
-- confirm local recording consent/policy before starting;
-- verify the browser microphone/file selection;
-- avoid refreshing or closing while active recording controls show `Stop`;
-- do not submit real content as a support/test fixture.
+Keep the tab open while you record or upload. If the upload fails, choose **Retry audio upload** when offered. If a live stream fails, choose **Retry retained interval** before the audio expires. Refreshing or closing the tab can lose unsaved speech. Choose **Discard unresolved interval** only if you can continue without that audio. Check for gaps and verify missing details before using the transcript. See [live capture details](../live_stt.md).
 
 ## Review the transcript
 
@@ -91,34 +63,21 @@ The transcript is draft source material. Check especially:
 - safety-netting and follow-up plans;
 - who said what when speaker information matters.
 
-If the transcript is materially wrong, correct the source/draft where supported and apply extra caution before generation.
+Once transcription finishes, correct the text in **Transcript** or select an editable speaker turn to correct its words. If the text is masked, choose **Show PII** in a private setting. Check that your changes save. If a save fails, keep the tab open and choose **Retry** when offered.
+
+Check **Review items** or tap **Details** on a phone. Use **Add PII** for missed personal details. Stop if a required redaction check fails. **Hide PII** masks known details on screen. **Copy transcript** still includes the original details. Check even a redacted copy before you use it.
 
 ## Working note
 
-Working note is clinician-authored source content separate from the transcript and generated output.
+In **Clinical Note**, choose **Working note** from the list of versions. On a phone, tap **Versions** first. Add your own observations, such as examination findings. You can create a draft from this text without recording a consultation.
 
-- Choose either freeform or structured mode.
-- The mode locks after the first non-empty save.
-- Clearing the working note removes its content and unlocks the mode.
-- Editing a generated note never changes the working note.
-- Generation snapshots the working note used for that request.
-
-Do not use working note as an unreviewed dumping ground. It becomes generation source after redaction and should contain only relevant approved clinical context.
+Choose a **Free text** or **Sectioned** template before typing. The first save with text fixes the Working note’s format. To reset it, choose **Delete working note permanently** and confirm. This clears your Working note and leaves earlier drafts in place. Editing a draft leaves the Working note unchanged.
 
 ## Post-consultation dictation
 
-Use post-consultation dictation for a clinician summary/assessment/plan source separate from the consultation transcript.
+Choose **Add dictation** to record, upload or type your assessment or plan. Check the words in the box and correct any errors. Choose **Save dictation** to keep the text separate from your transcript and Working note, or **Save & generate note** to create a draft as well.
 
-- Opening the modal does not start recording automatically.
-- Record/upload preview returns editable text without saving a dictation row.
-- Save and Save & Generate during recording or pause stop capture, wait for final audio, preview the transcription, then continue with the selected action. You do not need to press Stop first.
-- If preview fails or returns no text, the action stops and captured audio stays available for an explicit Retry transcription; it is not automatically submitted again.
-- Cancel discards unsaved audio/text.
-- Later saved segments contribute to one transcript-owned dictation aggregate.
-- You can edit the combined text; generation then uses that edited version exactly.
-- Clearing edited combined text intentionally removes dictation influence.
-
-Quick Action voice input does not store separate audio. It inserts transcription into the context field. When you generate a draft, OpenScribe encrypts that context as part of the request snapshot and redacts it before sending it to the LLM.
+If you save while recording or paused, OpenScribe stops recording and waits for transcription before continuing. If transcription fails, choose **Retry transcription** when offered. **Cancel** discards unsaved work. Use **Edit dictation** to review and change the combined text from saved entries.
 
 ## Choose preferences and a template
 
@@ -147,7 +106,9 @@ A generation may wait briefly for transcript ingestion to finish. Provider failu
 
 ## Separate notes for distinct problems
 
-If your team has enabled consultation splitting, **Split a consultation into separate notes** controls automatic suggestions. You can also mark **Multiple problems** on an individual consultation and choose **Review problems**, even when automatic splitting is off. Review the suggested topics, titles, and templates. **Suggest problems** or **Update suggestions** explicitly requests analysis; opening the review does not start it. Save your choices, then choose **Create notes** or **Continue as one note**. If some notes fail, use **Retry missing notes** or **Keep available notes** when offered. Every result remains a draft for clinician review. See [../consultation-splitting-preference.md](../consultation-splitting-preference.md) for the current workflow and rollout gate.
+If your team offers this feature, choose **Review problems** to group problems by hand or select **Auto suggest** for a starting point. Choose a template for each note. Check **Primary** for details you have not assigned elsewhere. **Ignore** excludes a problem from all notes. **Delete** removes its assignment, so the same details may appear in Primary.
+
+Check the number of notes before you create them. For example, choose **Create 2 notes** for two groups. If some notes fail, **Retry missing notes** uses the original plan. Review each draft before copying it. See [Separate notes for distinct problems](../consultation-splitting-preference.md).
 
 ## Review and edit
 

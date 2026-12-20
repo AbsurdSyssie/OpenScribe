@@ -124,6 +124,19 @@ def test_host_and_guest_following_are_independent_in_real_browser(
             host_page.locator("#meeting-detail").wait_for(state="visible")
             assert host_page.locator("#meeting-state").inner_text() == "Preparing"
 
+            # The host guide is disclosure content. Opening and dismissing it
+            # must not change the selected meeting or its agenda.
+            host_guide_trigger = host_page.locator(".meeting-summary").get_by_role("button", name="Guide")
+            host_guide = host_page.get_by_role("dialog", name="Host an MDT meeting")
+            host_guide_trigger.click()
+            assert host_guide.is_visible()
+            assert host_guide.get_by_role("heading", name="Host an MDT meeting").is_visible()
+            assert host_page.locator("#meeting-heading").inner_text() == "Synthetic browser MDT"
+            host_page.keyboard.press("Escape")
+            assert host_guide.is_hidden()
+            assert host_guide_trigger.evaluate("button => button === document.activeElement")
+            assert host_page.locator("#meeting-heading").inner_text() == "Synthetic browser MDT"
+
             add_patient = host_page.get_by_role("button", name="Add patient", exact=True)
             assert host_page.locator("#patient-name").is_hidden()
             add_patient.click()
@@ -294,6 +307,21 @@ def test_host_and_guest_following_are_independent_in_real_browser(
             host_page.locator("#waiting-list").get_by_role("button", name="Admit").click()
             guest_page.locator("#room-panel").wait_for(state="visible")
             guest_page.locator("#discussion-name").get_by_text("Synthetic Patient One", exact=True).wait_for()
+
+            guest_guide_trigger = guest_page.locator(".guest-header").get_by_role("button", name="Guide")
+            guest_guide = guest_page.get_by_role("dialog", name="Join an MDT meeting")
+            guest_guide_trigger.click()
+            assert guest_guide.is_visible()
+            assert guest_guide.get_by_role("heading", name="Join an MDT meeting").is_visible()
+            guest_page.set_viewport_size({"width": 320, "height": 700})
+            guide_bounds = guest_guide.bounding_box()
+            assert guide_bounds and guide_bounds["width"] <= 320
+            assert guest_page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
+            guest_guide.get_by_role("button", name="Close guide").click()
+            assert guest_guide.is_hidden()
+            assert guest_guide_trigger.evaluate("button => button === document.activeElement")
+            assert guest_page.locator("#discussion-name").inner_text() == "Synthetic Patient One"
+            guest_page.set_viewport_size({"width": 1440, "height": 960})
 
             guest_page.locator("#agenda").get_by_text("Patient 5", exact=True).wait_for()
             guest_page.locator("#agenda").get_by_role("button", name="View saved note").nth(1).click()
